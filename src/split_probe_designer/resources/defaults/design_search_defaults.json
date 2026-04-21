@@ -1,0 +1,30 @@
+{
+  "candidate_generation": {
+    "gap_nt": 2,
+    "anchor_step_nt": 1,
+    "half_len_min_nt": 18,
+    "half_len_max_nt": 23,
+    "gc_min_fraction": 0.4,
+    "gc_max_fraction": 0.65,
+    "max_homopolymer_nt": 4,
+    "low_complexity_entropy_min": 1.5,
+    "repeat_motif_min_repeats_2mer": 4,
+    "repeat_motif_min_repeats_3mer": 3,
+    "repeat_motif_min_repeats_4mer": 3
+  },
+  "search_defaults": {
+    "bowtie2": {
+      "report_all_alignments": true,
+      "alignment_mode": "end-to-end",
+      "sensitivity_preset": "very-sensitive",
+      "no_unaligned": true
+    },
+    "blast_short": {
+      "task": "blastn-short",
+      "dust": "no",
+      "soft_masking": "false",
+      "outfmt": "6 qseqid sseqid sstart send sstrand length pident mismatch gapopen qstart qend evalue bitscore",
+      "perc_identity": 95
+    }
+  }
+}

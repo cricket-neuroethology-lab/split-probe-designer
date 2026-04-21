@@ -1,0 +1,22 @@
+name: split-probe-designer
+channels:
+  - conda-forge
+  - bioconda
+  - defaults
+
+dependencies:
+  - python=3.11
+  - pip
+  - pyqt=5.15
+  - pyyaml
+  - sqlite
+
+  # external tools installed via conda
+  - bowtie2=2.5.5
+  - blast=2.17.0
+  - primer3=2.6.1
+  - primer3-py=2.3.0
+  - viennarna
+
+  - pip:
+      - -r requirements.txt

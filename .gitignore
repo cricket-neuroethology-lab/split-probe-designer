@@ -1,0 +1,53 @@
+# Python cache and build artifacts
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE/editor files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS-specific files
+.DS_Store
+Thumbs.db
+
+# Local databases and runtime state
+*.sqlite3
+*.sqlite
+
+# Local application stores
+asset_store/
+run_history_store/
+assets/
+history/
+
+# Logs and temporary files
+*.log
+tmp/
+temp/
+
+# External tool/generated assets
+*.bt2
+*.bt2l
+*.nhr
+*.nin
+*.nsq
+*.ndb
+*.not
+*.ntf
+*.nto

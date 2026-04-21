@@ -1,0 +1,11 @@
+# [P0028] begin
+# pip-only Python dependencies for split-probe-designer
+#
+# Keep external binaries out of this file.
+# Command-line tools such as bowtie2 / BLAST+ / primer3_core belong in environment.yml.
+#
+# Add packages here only when:
+# 1) they are Python-only,
+# 2) conda/bioconda is not the preferred source,
+# 3) the package is actually imported by the app.
+# [P0028] end

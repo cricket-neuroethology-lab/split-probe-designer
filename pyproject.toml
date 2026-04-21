@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "split-probe-designer"
+version = "0.1.0"
+description = "GUI application for split-probe design, evaluation, and review."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+  { name = "Takayuki Watanabe" }
+]
+keywords = [
+  "bioinformatics",
+  "probe-design",
+  "pyqt5",
+  "in-situ-hybridization",
+  "hcr"
+]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Science/Research",
+  "License :: Other/Proprietary License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Topic :: Scientific/Engineering :: Bio-Informatics"
+]
+dependencies = [
+  "PyQt5>=5.15"
+]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
