@@ -20,6 +20,36 @@ class ResultsBaseViewerWidget(QWidget):
         self._payload = dict(payload or {})
         self.update()
 
+<<<<<<< HEAD
+=======
+    def _resolve_adapter_legend_details(self) -> tuple[str, str, str]:
+        payload = self._payload or {}
+
+        adapter_name = (
+            str(payload.get("selected_adaptor_pair_name") or "").strip()
+            or str(payload.get("selected_adaptor_pair_id") or "").strip()
+            or str(payload.get("adapter_library_id") or "").strip()
+            or "Unknown"
+        )
+        adaptor_5p = str(payload.get("adaptor_5p_asset_id") or "").strip() or "Unknown"
+        adaptor_3p = str(payload.get("adaptor_3p_asset_id") or "").strip() or "Unknown"
+        return adapter_name, adaptor_5p, adaptor_3p
+
+    def _draw_legend_segments(self, painter: QPainter, x: int, y: int, segments: list[tuple[str, QColor]]) -> None:
+        default_pen = painter.pen()
+        current_x = x
+        metrics = painter.fontMetrics()
+
+        for text_part, color in segments:
+            pen = painter.pen()
+            pen.setColor(color)
+            painter.setPen(pen)
+            painter.drawText(current_x, y, text_part)
+            current_x += metrics.horizontalAdvance(text_part)
+
+        painter.setPen(default_pen)
+
+>>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
     @staticmethod
     def _dna_complement(seq: str) -> str:
         return str(seq or "").translate(str.maketrans("ATGCatgc", "TACGtacg"))
@@ -148,6 +178,10 @@ class ResultsBaseViewerWidget(QWidget):
         p2_arm_disp = self._reverse_for_display(p2_arm)
         p2_spacer_disp = self._reverse_for_display(p2_spacer).lower()
         p2_adapter_disp = self._reverse_for_display(p2_adapter)
+<<<<<<< HEAD
+=======
+        _, adaptor_5p, adaptor_3p = self._resolve_adapter_legend_details()
+>>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
 
         p1_display_expected = self._dna_complement(p1_bound_mrna_dna)
         p2_display_expected = self._dna_complement(p2_bound_mrna_dna)
@@ -187,6 +221,16 @@ class ResultsBaseViewerWidget(QWidget):
                 x = self._draw_sequence_cells(painter, x, y_p1_split, p1_spacer_disp[1:], QColor("#E67E22"), char_w)
         if p1_adapter_disp:
             x = self._draw_sequence_cells(painter, x, y_p1_split, p1_adapter_disp, QColor("#2E8B57"), char_w)
+<<<<<<< HEAD
+=======
+            self._draw_text(
+                painter,
+                x + (3 * char_w),
+                y_p1_split - 12,
+                f"5' adaptor: {adaptor_5p}",
+                QColor("#1f5f3a"),
+            )
+>>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
         self._draw_text(painter, x, y_p1_split, "-5'", QColor("#333333"))
 
         self._draw_sequence_cells(painter, x_p1_arm_seq, y_p1_marks, p1_marks, QColor("#666666"), char_w)
@@ -243,6 +287,18 @@ class ResultsBaseViewerWidget(QWidget):
         split_text_width = (len("3'-") + len(p2_adapter_disp) + len(p2_spacer_disp)) * char_w
         x_left = x_p2_arm_seq - split_text_width
         x = x_left
+<<<<<<< HEAD
+=======
+        label_3p = f"3' adaptor: {adaptor_3p}"
+        label_3p_x = x_left - painter.fontMetrics().horizontalAdvance(label_3p) - char_w
+        self._draw_text(
+            painter,
+            label_3p_x,
+            y_p2_split - 8,
+            label_3p,
+            QColor("#1f5f3a"),
+        )
+>>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
         x = self._draw_text(painter, x, y_p2_split, "3'-", QColor("#333333"))
         if p2_adapter_disp:
             x = self._draw_sequence_cells(painter, x, y_p2_split, p2_adapter_disp, QColor("#2E8B57"), char_w)
@@ -280,11 +336,28 @@ class ResultsBaseViewerWidget(QWidget):
         )
 
         painter.setPen(self.palette().text().color())
+<<<<<<< HEAD
         legend = (
             "Purple band: gap   Blue/Red: target-complementary arms   "
             "Orange lowercase: spacer   Green uppercase: adaptor."
         )
         painter.drawText(margin_x, y_legend, legend)
+=======
+        adapter_name, adaptor_5p, adaptor_3p = self._resolve_adapter_legend_details()
+        legend_segments = [
+            ("Purple", QColor("#800080")),
+            (": gap   ", painter.pen().color()),
+            ("Blue", QColor("#1f5fbf")),
+            ("/", painter.pen().color()),
+            ("Red", QColor("#c43c3c")),
+            (": target-complementary arms   ", painter.pen().color()),
+            ("Orange", QColor("#d17a00")),
+            (": spacer   ", painter.pen().color()),
+            ("Green", QColor("#2E8B57")),
+            (f": adaptor ({adapter_name}; 5'={adaptor_5p}, 3'={adaptor_3p})", painter.pen().color()),
+        ]
+        self._draw_legend_segments(painter, margin_x, y_legend, legend_segments)
+>>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
 # [P0108] end
         # [P7_PAINT_TO] end
 

@@ -51,3 +51,6 @@ temp/
 *.not
 *.ntf
 *.nto
+
+# local patch backups
+*.bak*
