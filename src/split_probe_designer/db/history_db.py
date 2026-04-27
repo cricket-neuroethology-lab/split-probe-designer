@@ -1310,8 +1310,6 @@ def delete_run_history_records(
         connection.close()
 
 
-<<<<<<< HEAD
-=======
 
 def _load_run_adapter_provenance(output_dir: str | Path | None) -> dict[str, str]:
     normalized_output_dir = str(output_dir or "").strip()
@@ -1354,7 +1352,6 @@ def _load_run_adapter_provenance(output_dir: str | Path | None) -> dict[str, str
     }
 
 
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
 def list_recent_runs(
     db_path: str | Path,
     *,
@@ -1385,16 +1382,12 @@ def list_recent_runs(
             """,
             (int(limit),),
         ).fetchall()
-<<<<<<< HEAD
-        return [dict(row) for row in rows]
-=======
         records: list[dict[str, object]] = []
         for row in rows:
             record = dict(row)
             record.update(_load_run_adapter_provenance(record.get("output_dir")))
             records.append(record)
         return records
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
     finally:
         connection.close()
 

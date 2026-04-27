@@ -1,10 +1,4 @@
 # split-probe-designer
-<<<<<<< HEAD
-=======
-<<<<<<< HEAD
-HCR ver3 probe designer
-=======
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
 
 split-probe-designer is a PyQt-based desktop application for split-probe design workflows.  
 It is intended to support target sequence management, asset configuration, design execution, result history browsing, reloading of previous runs, and FASTA / SVG export within a GUI environment.
@@ -276,23 +270,8 @@ It is suitable for research-oriented use, but should not be interpreted as a ful
 
 ## License
 
-This project is released under the MIT License. See `LICENSE` for details.
+Insert the selected license here.
 
-## Citation / Acknowledgment
+## Acknowledgment / citation
 
-If you use this repository in research workflows, please acknowledge or cite the repository appropriately.
-
-If a related methods paper, application note, or project-specific publication is available, please cite that publication in addition to the repository when appropriate.
-
-At minimum, users are encouraged to include:
-
-- the repository name: `split-probe-designer`
-- the GitHub organization: `cricket-neuroethology-lab`
-- the repository URL:
-  `https://github.com/cricket-neuroethology-lab/split-probe-designer`
-
-If you adapt this code for derived tools or internal pipelines, please retain clear attribution to the original repository.
-<<<<<<< HEAD
-=======
->>>>>>> 1418841 (Initial public release v1)
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
+If needed, provide instructions here for acknowledging or citing the repository in research use.

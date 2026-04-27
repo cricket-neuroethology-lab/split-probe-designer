@@ -827,8 +827,6 @@ class RunSetupTab(QWidget):
             "target_count": len(effective_targets),
             "settings_origin": "app_level_defaults_snapshot",
             "selected_adaptor_pair_id": adaptor_pair_id,
-<<<<<<< HEAD
-=======
             "selected_adaptor_pair_name": (
                 str(adaptor_pair.get("pair_name", "") or adaptor_pair_id).strip()
                 if adaptor_pair_id and adaptor_pair
@@ -839,7 +837,6 @@ class RunSetupTab(QWidget):
                 if adaptor_pair_id and adaptor_pair
                 else ""
             ),
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
             "selected_adaptor_pair": adaptor_pair,
             "adaptor_5p_id": str(adaptor_ids.get("5p", "") or ""),
             "adaptor_3p_id": str(adaptor_ids.get("3p", "") or ""),

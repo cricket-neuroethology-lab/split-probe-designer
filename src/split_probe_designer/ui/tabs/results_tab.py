@@ -51,10 +51,7 @@ from split_probe_designer.paths import default_run_history_store_dir
 class SavedRunsDialog(QDialog):
     def __init__(self, parent: QWidget | None, *, history_db_path: str) -> None:
         super().__init__(parent)
-<<<<<<< HEAD
-=======
         self._run_context: dict[str, object] = {}
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
         self.setWindowTitle("Saved Results")
         self.resize(980, 520)
         self._history_db_path = str(history_db_path or "").strip()
@@ -87,11 +84,7 @@ class SavedRunsDialog(QDialog):
         layout.addLayout(controls)
 
         self._table = QTableWidget(self)
-<<<<<<< HEAD
-        self._table.setColumnCount(9)
-=======
         self._table.setColumnCount(10)
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
         self._table.setHorizontalHeaderLabels(
             ["",
                 "Run ID",
@@ -99,10 +92,7 @@ class SavedRunsDialog(QDialog):
                 "Created",
                 "Finished",
                 "Genome",
-<<<<<<< HEAD
-=======
                 "Adapter",
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
                 "Batch",
                 "#",
                 "Output Dir",
@@ -123,16 +113,10 @@ class SavedRunsDialog(QDialog):
         self._table.setColumnWidth(3, 170)
         self._table.setColumnWidth(4, 170)
         self._table.setColumnWidth(5, 120)
-<<<<<<< HEAD
-        self._table.setColumnWidth(6, 170)
-        self._table.setColumnWidth(7, 64)
-        self._table.setColumnWidth(8, 260)
-=======
         self._table.setColumnWidth(6, 120)
         self._table.setColumnWidth(7, 170)
         self._table.setColumnWidth(8, 64)
         self._table.setColumnWidth(9, 220)
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
         layout.addWidget(self._table, 1)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Close, parent=self)
@@ -180,8 +164,6 @@ class SavedRunsDialog(QDialog):
                     use_gray = not use_gray
                 previous_group_key = group_key
 
-<<<<<<< HEAD
-=======
                 adapter_display = (
                     str(record.get("selected_adaptor_pair_name") or "").strip()
                     or str(record.get("selected_adaptor_pair_id") or "").strip()
@@ -189,17 +171,13 @@ class SavedRunsDialog(QDialog):
                     or "Unknown"
                 )
 
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
                 values = [
                     str(record.get("run_id") or ""),
                     str(record.get("run_status") or ""),
                     str(record.get("created_at") or ""),
                     str(record.get("finished_at") or ""),
                     str(record.get("genome_resource_id") or ""),
-<<<<<<< HEAD
-=======
                     adapter_display,
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
                     batch_id,
                     batch_pos,
                     str(record.get("output_dir") or ""),
@@ -395,10 +373,7 @@ class ResultsTab(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-<<<<<<< HEAD
-=======
         self._run_context: dict[str, object] = {}
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
         self._history_db_path: str = ""
         self._run_id: str = ""
         self._engine_filter: str = ""
@@ -638,8 +613,6 @@ class ResultsTab(QWidget):
 
         return []
 
-<<<<<<< HEAD
-=======
     def _read_run_context_payload(self, history_db_path: str, run_id: str) -> dict[str, object]:
         output_dir = get_run_output_dir(history_db_path, run_id=run_id)
         if not output_dir:
@@ -656,7 +629,6 @@ class ResultsTab(QWidget):
 
         return payload if isinstance(payload, dict) else {}
 
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
     def _read_scoring_weights(self, history_db_path: str, run_id: str) -> dict[str, float]:
         defaults = {
             "primer3_penalty_weight": 1.0,
@@ -1034,8 +1006,6 @@ class ResultsTab(QWidget):
             "p2_spacer_seq_dna": p2_spacer,
             "p1_adapter_seq_dna": p1_adapter,
             "p2_adapter_seq_dna": p2_adapter,
-<<<<<<< HEAD
-=======
             "selected_adaptor_pair_name": (
                 str(self._run_context.get("selected_adaptor_pair_name") or "").strip()
                 or (
@@ -1056,7 +1026,6 @@ class ResultsTab(QWidget):
                 if isinstance(self._run_context.get("selected_adaptor_pair"), dict)
                 else ""
             ),
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
             "p1_arm_target_start": self._coerce_int(record.get("left_start_1based")) or tile_start,
             "p1_arm_target_end": self._coerce_int(record.get("left_end_1based")) or tile_start,
             "p2_arm_target_start": self._coerce_int(record.get("right_start_1based")) or tile_end,
@@ -1369,10 +1338,7 @@ class ResultsTab(QWidget):
             qc_map = self._read_single_structure_map(self._history_db_path, run_id)
             target_sequence_map = self._read_target_sequence_map(self._history_db_path, run_id)
             scoring_weights = self._read_scoring_weights(self._history_db_path, run_id)
-<<<<<<< HEAD
-=======
             run_context = self._read_run_context_payload(self._history_db_path, run_id)
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
             rows, stats = self._prepare_unified_rows(primer3_rows, subset_index, qc_map)
             return {
                 "run_id": run_id,
@@ -1380,10 +1346,7 @@ class ResultsTab(QWidget):
                 "stats": stats,
                 "target_sequence_map": target_sequence_map,
                 "scoring_weights": scoring_weights,
-<<<<<<< HEAD
-=======
                 "run_context": run_context,
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
             }
 
         active_result = None
@@ -1423,10 +1386,7 @@ class ResultsTab(QWidget):
         self._run_id = str(active_result["run_id"] or "").strip()
         self._target_sequence_map = dict(active_result["target_sequence_map"] or {})
         self._scoring_weights = dict(active_result["scoring_weights"] or {})
-<<<<<<< HEAD
-=======
         self._run_context = dict(active_result.get("run_context") or {})
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
         self._rows = list(active_result["rows"] or [])
         stats = dict(active_result["stats"] or {})
 
@@ -1733,9 +1693,6 @@ class ResultsTab(QWidget):
     def _build_detail_payload(self, record: dict[str, Any]) -> tuple[str, str]:
         candidate_id = str(record.get("candidate_id") or "")
         status = str(record.get("eval_status") or "")
-<<<<<<< HEAD
-        summary = f"Selected candidate: {candidate_id or 'N/A'} | Eval status: {status or 'N/A'}"
-=======
         record_selected_pair = record.get("selected_adaptor_pair") or {}
         run_context_selected_pair = self._run_context.get("selected_adaptor_pair") or {}
 
@@ -1755,7 +1712,6 @@ class ResultsTab(QWidget):
             f" | Adapter: {adapter_display}"
             f" | Eval status: {status or 'N/A'}"
         )
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
 
         def _wrap_block(text_value: str, width: int = 72) -> list[str]:
             text_value = str(text_value or "").strip()
@@ -1786,10 +1742,7 @@ class ResultsTab(QWidget):
         lines.append("Summary")
         lines.append(f"  Candidate ID: {candidate_id or 'N/A'}")
         lines.append(f"  Eval status : {status or 'N/A'}")
-<<<<<<< HEAD
-=======
         lines.append(f"  Adapter     : {adapter_display}")
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
         if rank not in (None, ""):
             lines.append(f"  Rank        : {rank}")
         if penalty not in (None, ""):
@@ -2183,8 +2136,6 @@ class ResultsTab(QWidget):
         status = str(record.get("eval_status") or "")
         target_display = str(record.get("target_display") or target_id or "").strip()
         rank_display = str(record.get("final_rank_display") or record.get("final_rank") or "").strip()
-<<<<<<< HEAD
-=======
         record_selected_pair = record.get("selected_adaptor_pair") or {}
         run_context_selected_pair = self._run_context.get("selected_adaptor_pair") or {}
 
@@ -2200,15 +2151,11 @@ class ResultsTab(QWidget):
             or "Unknown"
         )
 
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
         summary_parts = [f"Selected candidate: {candidate_id or 'N/A'}"]
         if rank_display:
             summary_parts.append(f"Rank: {rank_display}")
         summary_parts.append(f"Target: {target_display or 'N/A'}")
-<<<<<<< HEAD
-=======
         summary_parts.append(f"Adapter: {adapter_display}")
->>>>>>> 911bb93 (Update public release to v1.1 with adapter provenance visibility improvements)
         summary_parts.append(f"Eval status: {status or 'N/A'}")
         self._viewer_summary.setText(" | ".join(summary_parts))
 
