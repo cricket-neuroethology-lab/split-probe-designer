@@ -1352,6 +1352,44 @@ def _load_run_adapter_provenance(output_dir: str | Path | None) -> dict[str, str
     }
 
 
+
+def _load_run_target_summary(db_path: str | Path, run_id: str | None) -> dict[str, str]:
+    normalized_run_id = str(run_id or "").strip()
+    if not normalized_run_id:
+        return {
+            "target_id": "",
+            "target_name": "",
+        }
+
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute(
+            """
+            SELECT rt.target_id, rt.target_name
+            FROM run_target rt
+            JOIN run r ON rt.run_pk = r.run_pk
+            WHERE r.run_id = ?
+            ORDER BY rt.run_target_pk
+            LIMIT 1
+            """,
+            (normalized_run_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    if row is None:
+        return {
+            "target_id": "",
+            "target_name": "",
+        }
+
+    return {
+        "target_id": str(row["target_id"] or "").strip(),
+        "target_name": str(row["target_name"] or "").strip(),
+    }
+
+
 def list_recent_runs(
     db_path: str | Path,
     *,
@@ -1386,6 +1424,7 @@ def list_recent_runs(
         for row in rows:
             record = dict(row)
             record.update(_load_run_adapter_provenance(record.get("output_dir")))
+            record.update(_load_run_target_summary(db_path, record.get("run_id")))
             records.append(record)
         return records
     finally:

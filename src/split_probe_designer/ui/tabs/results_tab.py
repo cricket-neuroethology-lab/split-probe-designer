@@ -84,10 +84,11 @@ class SavedRunsDialog(QDialog):
         layout.addLayout(controls)
 
         self._table = QTableWidget(self)
-        self._table.setColumnCount(10)
-        self._table.setHorizontalHeaderLabels(
-            ["",
+        self._table.setColumnCount(11)
+        self._table.setHorizontalHeaderLabels([
+"",
                 "Run ID",
+                "Target",
                 "Status",
                 "Created",
                 "Finished",
@@ -96,8 +97,8 @@ class SavedRunsDialog(QDialog):
                 "Batch",
                 "#",
                 "Output Dir",
-            ]
-        )
+            
+            ])
         self._table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self._table.setSelectionMode(QAbstractItemView.SingleSelection)
         self._table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -109,14 +110,15 @@ class SavedRunsDialog(QDialog):
         header.setStretchLastSection(False)
         self._table.setColumnWidth(0, 56)
         self._table.setColumnWidth(1, 260)
-        self._table.setColumnWidth(2, 110)
-        self._table.setColumnWidth(3, 170)
+        self._table.setColumnWidth(2, 180)
+        self._table.setColumnWidth(3, 110)
         self._table.setColumnWidth(4, 170)
-        self._table.setColumnWidth(5, 120)
+        self._table.setColumnWidth(5, 170)
         self._table.setColumnWidth(6, 120)
-        self._table.setColumnWidth(7, 170)
-        self._table.setColumnWidth(8, 64)
-        self._table.setColumnWidth(9, 220)
+        self._table.setColumnWidth(7, 120)
+        self._table.setColumnWidth(8, 170)
+        self._table.setColumnWidth(9, 64)
+        self._table.setColumnWidth(10, 220)
         layout.addWidget(self._table, 1)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Close, parent=self)
@@ -170,9 +172,15 @@ class SavedRunsDialog(QDialog):
                     or str(record.get("adapter_library_id") or "").strip()
                     or "Unknown"
                 )
+                target_display = (
+                    str(record.get("target_name") or "").strip()
+                    or str(record.get("target_id") or "").strip()
+                    or "Unknown"
+                )
 
                 values = [
                     str(record.get("run_id") or ""),
+                    target_display,
                     str(record.get("run_status") or ""),
                     str(record.get("created_at") or ""),
                     str(record.get("finished_at") or ""),
