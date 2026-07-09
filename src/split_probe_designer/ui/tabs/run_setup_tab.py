@@ -37,6 +37,7 @@ from split_probe_designer.db.asset_db import (
     get_design_parameter_preset,
     get_design_run_defaults,
     get_run_selector_state,
+    list_target_annotations,
     get_selected_adaptor_ids,
     list_adaptor_pairs,
     get_selected_adaptor_pair_id,
@@ -249,8 +250,32 @@ class RunSetupTab(QWidget):
     def _open_design_parameters_dialog(self) -> None:
         from split_probe_designer.ui.dialogs.design_parameters_dialog import DesignParametersDialog
 
-        dialog = DesignParametersDialog(self)
-        dialog.exec_()
+        runtime_context = self._runtime_context()
+        if runtime_context is None:
+            QMessageBox.warning(
+                self,
+                "Design Parameters",
+                "runtime_context is not available.",
+            )
+            return
+        asset_db_path = getattr(runtime_context, "asset_db_path", None)
+        if not asset_db_path:
+            QMessageBox.warning(
+                self,
+                "Design Parameters",
+                "asset_db_path is missing from runtime_context.",
+            )
+            return
+
+        selector_state = self._selector_requirement_state()
+        dialog = DesignParametersDialog(
+            self.window(),
+            db_path=asset_db_path,
+            preset_id=str(selector_state.get("selected_sweep_preset", "") or "").strip(),
+        )
+        if dialog.exec_():
+            self.run_config_panel.refresh_from_asset_db()
+            self.refresh_validation_summary()
 
     def _build_validation_group(self) -> QGroupBox:
         group = QGroupBox("Validation / Summary")
@@ -924,6 +949,14 @@ class RunSetupTab(QWidget):
         history_db_path = getattr(runtime_context, "history_db_path", None)
         if not history_db_path:
             return
+        asset_db_path = getattr(runtime_context, "asset_db_path", None)
+        if not asset_db_path:
+            QMessageBox.critical(
+                self,
+                "Asset DB Missing",
+                "asset_db_path is missing from runtime_context.",
+            )
+            return
 
         started_at = datetime.now(timezone.utc).isoformat()
         try:
@@ -1422,6 +1455,15 @@ class RunSetupTab(QWidget):
 
         run_id = self._make_design_run_id()
         output_dir = self._run_output_root() / run_id
+        target_ids_for_run = [
+            str(getattr(record, "target_id", "") or "").strip()
+            for record in targets_for_run
+            if str(getattr(record, "target_id", "") or "").strip()
+        ]
+        annotation_rows = list_target_annotations(
+            asset_db_path,
+            target_ids=target_ids_for_run,
+        )
 
         try:
             self._write_design_run_files(
@@ -1441,6 +1483,7 @@ class RunSetupTab(QWidget):
                 batch_id=self._batch_id if self._batch_active else None,
                 batch_index=self._batch_index if self._batch_active else None,
                 batch_total=self._batch_total if self._batch_active else None,
+                annotation_rows=annotation_rows,
             )
         except Exception as exc:  # noqa: BLE001
             shutil.rmtree(output_dir, ignore_errors=True)

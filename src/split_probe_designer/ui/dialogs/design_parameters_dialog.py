@@ -892,20 +892,12 @@ class DesignParametersDialog(QDialog):
     def _apply_and_close(self) -> None:
         if not self._validate_before_apply():
             return
-        print("[P0060b-r4e] _apply_and_close called")
         preset_id = self._current_preset_id()
-        print(f"[P0060b-r4e] preset_id={preset_id!r} engine={self._current_full_probe_qc_engine()!r}")
-        print(f"[ENGINE-AUDIT][dialog] db_path={self._db_path}")
-        before_state = get_run_selector_state(self._db_path)
-        print(f"[ENGINE-AUDIT][dialog] before_save full_probe_qc_engine={before_state.get('full_probe_qc_engine')!r}")
         if not preset_id:
             QMessageBox.warning(self, "Design Parameters", "Select a preset first.")
             return
         save_design_parameters_working_json(self._working_snapshot_payload())
         self._persist_selected_preset_to_selector_state(preset_id)
-        after_state = get_run_selector_state(self._db_path)
-        print(f"[ENGINE-AUDIT][dialog] after_save full_probe_qc_engine={after_state.get('full_probe_qc_engine')!r}")
-        print("[P0060b-r4e] selector state persisted")
         self.accept()
 
     def _update_summary_label(self) -> None:

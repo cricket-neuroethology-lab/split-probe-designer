@@ -412,20 +412,14 @@ class RunConfigSelectorPanel(QGroupBox):
 
         db_path = self._resolve_asset_db_path()
         state = dict(get_run_selector_state(db_path))
-        print(f"[ENGINE-AUDIT][panel] open_dialog db_path={db_path}")
-        print(f"[ENGINE-AUDIT][panel] before_dialog full_probe_qc_engine={state.get('full_probe_qc_engine')!r}")
         dialog = DesignParametersDialog(
             self.window(),
             db_path=db_path,
             preset_id=str(state.get("selected_sweep_preset", "") or "").strip(),
         )
         if dialog.exec_():
-            refreshed_state = dict(get_run_selector_state(db_path))
-            print(f"[ENGINE-AUDIT][panel] after_dialog_before_refresh full_probe_qc_engine={refreshed_state.get('full_probe_qc_engine')!r}")
             self.summary_label.setText("Design parameters were updated.")
             self.refresh_from_asset_db()
-            refreshed_state = dict(get_run_selector_state(db_path))
-            print(f"[ENGINE-AUDIT][panel] after_refresh full_probe_qc_engine={refreshed_state.get('full_probe_qc_engine')!r}")
 
 
     def selector_state_summary(self) -> dict[str, str]:
@@ -477,4 +471,3 @@ class RunConfigSelectorPanel(QGroupBox):
             "resolved_bowtie2_index_prefix": row.get("bt2_prefix", ""),
             "resolved_blast_db_prefix": row.get("blast_prefix", ""),
         }
-

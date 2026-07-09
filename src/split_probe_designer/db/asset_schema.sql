@@ -88,6 +88,27 @@ ON score_profile_asset(score_profile_id);
 
 CREATE INDEX IF NOT EXISTS idx_primer3_profile_asset_profile_id
 ON primer3_profile_asset(primer3_profile_id);
+
+-- [P202b] begin
+CREATE TABLE IF NOT EXISTS target_annotation (
+    annotation_pk INTEGER PRIMARY KEY,
+    target_id TEXT NOT NULL,
+    annotation_type TEXT NOT NULL,
+    start_1based INTEGER NOT NULL,
+    end_1based INTEGER NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'csv_import',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_target_annotation_target_id
+ON target_annotation(target_id);
+
+CREATE INDEX IF NOT EXISTS idx_target_annotation_sort
+ON target_annotation(target_id, sort_order, annotation_pk);
+-- [P202b] end
 -- [P0017] end
 
 -- [P0006] end

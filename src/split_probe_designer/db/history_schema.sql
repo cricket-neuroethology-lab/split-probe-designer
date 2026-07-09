@@ -73,6 +73,26 @@ CREATE INDEX IF NOT EXISTS idx_run_target_target_id
 ON run_target(target_id);
 -- [P0015] end
 
+-- [P202c] begin
+CREATE TABLE IF NOT EXISTS run_target_annotation (
+    run_target_annotation_pk INTEGER PRIMARY KEY,
+    run_pk INTEGER NOT NULL,
+    target_id TEXT NOT NULL,
+    annotation_type TEXT NOT NULL,
+    start_1based INTEGER NOT NULL,
+    end_1based INTEGER NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (run_pk) REFERENCES run(run_pk) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_run_target_annotation_run_pk
+ON run_target_annotation(run_pk);
+
+CREATE INDEX IF NOT EXISTS idx_run_target_annotation_target_id
+ON run_target_annotation(run_pk, target_id, sort_order);
+-- [P202c] end
+
 -- [P0024] begin
 CREATE TABLE IF NOT EXISTS run_preview_snapshot (
     run_preview_snapshot_pk INTEGER PRIMARY KEY,

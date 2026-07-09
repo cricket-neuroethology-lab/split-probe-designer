@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from split_probe_designer.io.annotation_csv import parse_annotation_csv_text
+
 
 # [P0006] begin
 def connect_asset_db(db_path: str | Path) -> sqlite3.Connection:
@@ -96,6 +98,183 @@ def set_app_setting(db_path: str | Path, setting_key: str, setting_value: str) -
     finally:
         connection.close()
 # [P0008] end
+
+
+# [P202b] begin
+def ensure_target_annotation_schema(db_path: str | Path) -> None:
+    initialize_asset_db(db_path)
+    connection = connect_asset_db(db_path)
+    try:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS target_annotation (
+                annotation_pk INTEGER PRIMARY KEY,
+                target_id TEXT NOT NULL,
+                annotation_type TEXT NOT NULL,
+                start_1based INTEGER NOT NULL,
+                end_1based INTEGER NOT NULL,
+                label TEXT NOT NULL DEFAULT '',
+                source TEXT NOT NULL DEFAULT 'csv_import',
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_target_annotation_target_id
+            ON target_annotation(target_id)
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_target_annotation_sort
+            ON target_annotation(target_id, sort_order, annotation_pk)
+            """
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def replace_target_annotations(
+    db_path: str | Path,
+    annotations: list[dict[str, Any]],
+    *,
+    target_ids: list[str] | set[str] | tuple[str, ...] | None = None,
+    source: str = "csv_import",
+) -> None:
+    ensure_target_annotation_schema(db_path)
+    normalized_rows = [dict(row or {}) for row in annotations]
+    replace_ids = {
+        str(target_id or "").strip()
+        for target_id in (target_ids or [])
+        if str(target_id or "").strip()
+    }
+    if not replace_ids:
+        replace_ids = {
+            str(row.get("target_id") or "").strip()
+            for row in normalized_rows
+            if str(row.get("target_id") or "").strip()
+        }
+
+    now = _utc_now_iso()
+    connection = connect_asset_db(db_path)
+    try:
+        for target_id in sorted(replace_ids):
+            connection.execute("DELETE FROM target_annotation WHERE target_id = ?", (target_id,))
+
+        for index, row in enumerate(normalized_rows, start=1):
+            target_id = str(row.get("target_id") or "").strip()
+            if not target_id:
+                raise ValueError("annotation target_id is required")
+            annotation_type = str(row.get("annotation_type") or "").strip()
+            if not annotation_type:
+                raise ValueError("annotation_type is required")
+            start_1based = int(row.get("start_1based") or 0)
+            end_1based = int(row.get("end_1based") or 0)
+            if start_1based < 1 or end_1based < start_1based:
+                raise ValueError(f"invalid annotation interval for target_id={target_id}")
+
+            connection.execute(
+                """
+                INSERT INTO target_annotation (
+                    target_id,
+                    annotation_type,
+                    start_1based,
+                    end_1based,
+                    label,
+                    source,
+                    sort_order,
+                    created_at,
+                    updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    target_id,
+                    annotation_type,
+                    start_1based,
+                    end_1based,
+                    str(row.get("label") or "").strip(),
+                    str(row.get("source") or source or "csv_import").strip() or "csv_import",
+                    int(row.get("sort_order") or index),
+                    now,
+                    now,
+                ),
+            )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def list_target_annotations(
+    db_path: str | Path,
+    *,
+    target_id: str | None = None,
+    target_ids: list[str] | set[str] | tuple[str, ...] | None = None,
+) -> list[dict[str, Any]]:
+    ensure_target_annotation_schema(db_path)
+    normalized_target_id = str(target_id or "").strip()
+    normalized_target_ids = [
+        str(value or "").strip()
+        for value in (target_ids or [])
+        if str(value or "").strip()
+    ]
+
+    where = ""
+    params: list[object] = []
+    if normalized_target_id:
+        where = "WHERE target_id = ?"
+        params.append(normalized_target_id)
+    elif normalized_target_ids:
+        placeholders = ",".join("?" for _ in normalized_target_ids)
+        where = f"WHERE target_id IN ({placeholders})"
+        params.extend(normalized_target_ids)
+
+    connection = connect_asset_db(db_path)
+    try:
+        rows = connection.execute(
+            f"""
+            SELECT
+                target_id,
+                annotation_type,
+                start_1based,
+                end_1based,
+                label,
+                source,
+                sort_order
+            FROM target_annotation
+            {where}
+            ORDER BY target_id, sort_order, annotation_pk
+            """,
+            params,
+        ).fetchall()
+        return [dict(row) for row in rows]
+    finally:
+        connection.close()
+
+
+def import_target_annotation_csv(
+    db_path: str | Path,
+    csv_text: str,
+    *,
+    target_lengths: dict[str, int] | list[dict[str, Any]],
+    source: str = "csv_import",
+) -> tuple[list[dict[str, Any]], list[str]]:
+    annotations, warnings = parse_annotation_csv_text(
+        csv_text,
+        target_lengths=target_lengths,
+    )
+    replace_target_annotations(
+        db_path,
+        annotations,
+        target_ids={str(row.get("target_id") or "").strip() for row in annotations},
+        source=source,
+    )
+    return annotations, warnings
+# [P202b] end
 
 
 # [P0053c] begin
@@ -2512,6 +2691,14 @@ def _enabled_asset_ids(db_path: str | Path, asset_type: str) -> set[str]:
         connection.close()
 
 
+def _enabled_design_parameter_preset_ids(db_path: str | Path) -> set[str]:
+    return {
+        str(row.get("preset_id") or "").strip()
+        for row in list_design_parameter_presets(db_path, is_enabled=True)
+        if str(row.get("preset_id") or "").strip()
+    }
+
+
 def reconcile_run_selector_state(db_path: str | Path) -> tuple[dict[str, str], list[str]]:
     current = get_run_selector_state(db_path)
     corrected = dict(current)
@@ -2532,7 +2719,9 @@ def reconcile_run_selector_state(db_path: str | Path) -> tuple[dict[str, str], l
         corrected_keys.append("selected_annotation_mode")
 
     sweep_preset = str(current.get("selected_sweep_preset", "") or "").strip()
-    if sweep_preset not in VALID_SWEEP_PRESETS:
+    valid_sweep_presets = set(VALID_SWEEP_PRESETS)
+    valid_sweep_presets.update(_enabled_design_parameter_preset_ids(db_path))
+    if sweep_preset not in valid_sweep_presets:
         corrected["selected_sweep_preset"] = ""
         corrected_keys.append("selected_sweep_preset")
 
@@ -4146,4 +4335,3 @@ def delete_design_parameter_preset(db_path: str | Path, preset_id: str) -> None:
     finally:
         connection.close()
 # [P0059b-r2a] end
-

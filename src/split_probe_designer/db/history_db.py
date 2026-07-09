@@ -43,6 +43,7 @@ def initialize_history_db(
         _ensure_run_resource_columns(connection)
         _ensure_full_probe_single_structure_qc_tables(connection)
         _ensure_full_probe_pairwise_interaction_tables(connection)
+        _ensure_run_target_annotation_table(connection)
         connection.commit()
     finally:
         connection.close()
@@ -77,6 +78,155 @@ def _decode_json_object(raw_value: object) -> dict[str, object]:
 
 def _make_run_id() -> str:
     return datetime.now(timezone.utc).strftime("RUN_%Y%m%dT%H%M%S%fZ")
+
+
+# [P202c] begin
+def _ensure_run_target_annotation_table(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS run_target_annotation (
+            run_target_annotation_pk INTEGER PRIMARY KEY,
+            run_pk INTEGER NOT NULL,
+            target_id TEXT NOT NULL,
+            annotation_type TEXT NOT NULL,
+            start_1based INTEGER NOT NULL,
+            end_1based INTEGER NOT NULL,
+            label TEXT NOT NULL DEFAULT '',
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY (run_pk) REFERENCES run(run_pk) ON DELETE CASCADE
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_run_target_annotation_run_pk
+        ON run_target_annotation(run_pk)
+        """
+    )
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_run_target_annotation_target_id
+        ON run_target_annotation(run_pk, target_id, sort_order)
+        """
+    )
+
+
+def _insert_run_target_annotation_rows(
+    connection: sqlite3.Connection,
+    *,
+    run_pk: int,
+    annotations: Iterable[dict[str, object]],
+) -> None:
+    _ensure_run_target_annotation_table(connection)
+    connection.execute("DELETE FROM run_target_annotation WHERE run_pk = ?", (int(run_pk),))
+    for index, row in enumerate(annotations, start=1):
+        target_id = str(row.get("target_id") or "").strip()
+        if not target_id:
+            raise ValueError("annotation target_id is required")
+        annotation_type = str(row.get("annotation_type") or "").strip()
+        if not annotation_type:
+            raise ValueError("annotation_type is required")
+        start_1based = int(row.get("start_1based") or 0)
+        end_1based = int(row.get("end_1based") or 0)
+        if start_1based < 1 or end_1based < start_1based:
+            raise ValueError(f"invalid annotation interval for target_id={target_id}")
+
+        connection.execute(
+            """
+            INSERT INTO run_target_annotation (
+                run_pk,
+                target_id,
+                annotation_type,
+                start_1based,
+                end_1based,
+                label,
+                sort_order
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                int(run_pk),
+                target_id,
+                annotation_type,
+                start_1based,
+                end_1based,
+                str(row.get("label") or "").strip(),
+                int(row.get("sort_order") or index),
+            ),
+        )
+
+
+def replace_run_target_annotation_snapshot(
+    db_path: str | Path,
+    *,
+    run_id: str,
+    annotations: Iterable[dict[str, object]],
+) -> None:
+    normalized_run_id = str(run_id or "").strip()
+    if not normalized_run_id:
+        raise ValueError("run_id is required")
+
+    db_file = initialize_history_db(db_path)
+    connection = connect_history_db(db_file)
+    try:
+        row = connection.execute(
+            "SELECT run_pk FROM run WHERE run_id = ?",
+            (normalized_run_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"run not found: {normalized_run_id}")
+        _insert_run_target_annotation_rows(
+            connection,
+            run_pk=int(row["run_pk"]),
+            annotations=annotations,
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def list_run_target_annotations(
+    db_path: str | Path,
+    *,
+    run_id: str,
+    target_id: str | None = None,
+) -> list[dict[str, object]]:
+    normalized_run_id = str(run_id or "").strip()
+    if not normalized_run_id:
+        return []
+
+    db_file = initialize_history_db(db_path)
+    connection = connect_history_db(db_file)
+    try:
+        normalized_target_id = str(target_id or "").strip()
+        target_filter = ""
+        params: list[object] = [normalized_run_id]
+        if normalized_target_id:
+            target_filter = "AND a.target_id = ?"
+            params.append(normalized_target_id)
+
+        rows = connection.execute(
+            f"""
+            SELECT
+                a.target_id,
+                a.annotation_type,
+                a.start_1based,
+                a.end_1based,
+                a.label,
+                a.sort_order
+            FROM run_target_annotation AS a
+            JOIN run AS r
+              ON r.run_pk = a.run_pk
+            WHERE r.run_id = ?
+              {target_filter}
+            ORDER BY a.target_id, a.sort_order, a.run_target_annotation_pk
+            """,
+            params,
+        ).fetchall()
+        return [dict(row) for row in rows]
+    finally:
+        connection.close()
+# [P202c] end
 
 
 # [P0036] begin
@@ -943,6 +1093,7 @@ def create_design_run_skeleton(
     batch_id: str | None = None,
     batch_index: int | None = None,
     batch_total: int | None = None,
+    annotation_rows: Iterable[dict[str, object]] | None = None,
 ) -> str:
     """Create a concrete run record for the Design Run skeleton.
 
@@ -1099,6 +1250,23 @@ def create_design_run_skeleton(
                     sort_order,
                     now,
                 ),
+            )
+
+        if annotation_rows is not None:
+            target_ids = {
+                str(getattr(record, "target_id", "") or "").strip()
+                for record in records
+                if str(getattr(record, "target_id", "") or "").strip()
+            }
+            snapshot_rows = [
+                dict(row)
+                for row in annotation_rows
+                if str(row.get("target_id") or "").strip() in target_ids
+            ]
+            _insert_run_target_annotation_rows(
+                connection,
+                run_pk=run_pk,
+                annotations=snapshot_rows,
             )
 
         connection.commit()

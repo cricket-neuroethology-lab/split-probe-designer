@@ -6,6 +6,12 @@ from PyQt5.QtCore import Qt, QRectF, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPen, QBrush, QFontDatabase
 from PyQt5.QtWidgets import QWidget
 
+from split_probe_designer.ui.widgets.results_minimap_contract import (
+    annotation_color_hex,
+    annotation_label_fits,
+    minimap_scale_length,
+)
+
 
 class ResultsMinimapWidget(QWidget):
     candidateClicked = pyqtSignal(str)
@@ -16,9 +22,12 @@ class ResultsMinimapWidget(QWidget):
         self._selected_candidate_id: str = ""
         self._selected_target_id: str = ""
         self._selected_target_display: str = ""
+        self._selected_target_length: int = 0
+        self._annotations: list[dict[str, Any]] = []
         self._checked_candidate_ids: set[str] = set()
         self._hit_regions: list[tuple[QRectF, str]] = []
         self.setMinimumHeight(92)
+
     def set_rows(
         self,
         rows: list[dict[str, Any]],
@@ -26,12 +35,18 @@ class ResultsMinimapWidget(QWidget):
         selected_candidate_id: str = "",
         selected_target_id: str = "",
         selected_target_display: str = "",
+        selected_target_length: int = 0,
         checked_candidate_ids: list[str] | set[str] | tuple[str, ...] | None = None,
+        annotations: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None = None,
     ) -> None:
         self._rows = list(rows or [])
         self._selected_candidate_id = str(selected_candidate_id or "")
         self._selected_target_id = str(selected_target_id or "")
         self._selected_target_display = str(selected_target_display or self._selected_target_id or "")
+        try:
+            self._selected_target_length = max(0, int(selected_target_length or 0))
+        except Exception:
+            self._selected_target_length = 0
 
         checked_ids = checked_candidate_ids or ()
         self._checked_candidate_ids = {
@@ -39,7 +54,12 @@ class ResultsMinimapWidget(QWidget):
             for v in checked_ids
             if str(v or "").strip()
         }
+        self._annotations = [dict(row or {}) for row in (annotations or [])]
         self.update()
+
+    def _annotation_colors(self, annotation_type: str) -> tuple[QColor, QColor]:
+        fill_hex, text_hex = annotation_color_hex(annotation_type)
+        return QColor(fill_hex), QColor(text_hex)
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
@@ -71,11 +91,44 @@ class ResultsMinimapWidget(QWidget):
                 max_end = max(max_end, int(tile_end or 0))
             except Exception:
                 continue
-        max_end = max(max_end, 1)
+
+        scale_length = minimap_scale_length(
+            selected_target_length=self._selected_target_length,
+            max_tile_end=max_end,
+        )
         base_y = max(20, int((self.height() - band_h) / 2.0) - 6)
+        target_bar = QRectF(margin, base_y, width, band_h)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QBrush(QColor("#FFFFFF")))
+        painter.drawRoundedRect(target_bar, 3, 3)
+
+        sorted_annotations = sorted(
+            self._annotations,
+            key=lambda row: int(row.get("sort_order") or 0),
+        )
+        annotation_label_specs: list[tuple[QRectF, str, QColor]] = []
+        for annotation in sorted_annotations:
+            try:
+                s = max(1, int(annotation.get("start_1based") or 0))
+                e = min(scale_length, int(annotation.get("end_1based") or 0))
+            except Exception:
+                continue
+            if e < s:
+                continue
+            x0 = margin + ((s - 1) / scale_length) * width
+            x1 = margin + (e / scale_length) * width
+            fill, text_color = self._annotation_colors(str(annotation.get("annotation_type") or ""))
+            rect = QRectF(x0, base_y, max(1, x1 - x0), band_h)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(fill))
+            painter.drawRect(rect.intersected(target_bar))
+            label = str(annotation.get("label") or annotation.get("annotation_type") or "").strip()
+            if label:
+                annotation_label_specs.append((rect, label, text_color))
+
         painter.setPen(QPen(QColor("#666666"), 1))
         painter.setBrush(Qt.NoBrush)
-        painter.drawRoundedRect(QRectF(margin, base_y, width, band_h), 3, 3)
+        painter.drawRoundedRect(target_bar, 3, 3)
 
         lanes: list[list[tuple[int, int]]] = []
         assignments: list[int] = []
@@ -109,8 +162,8 @@ class ResultsMinimapWidget(QWidget):
             except Exception:
                 continue
 
-            x0 = margin + ((s - 1) / max_end) * width
-            x1 = margin + (e / max_end) * width
+            x0 = margin + ((s - 1) / scale_length) * width
+            x1 = margin + (e / scale_length) * width
             y = base_y + band_h + lane_gap + lane_idx * (lane_h + lane_gap)
 
             candidate_id = str(row.get("candidate_id") or "")
@@ -138,12 +191,25 @@ class ResultsMinimapWidget(QWidget):
             if candidate_id:
                 self._hit_regions.append((QRectF(rect), candidate_id))
 
+        label_font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
+        label_font.setPointSize(7)
+        painter.setFont(label_font)
+        label_metrics = painter.fontMetrics()
+        for rect, label, text_color in annotation_label_specs:
+            if not annotation_label_fits(
+                label_width=label_metrics.horizontalAdvance(label),
+                interval_width=rect.width(),
+            ):
+                continue
+            painter.setPen(text_color)
+            painter.drawText(rect.adjusted(2, 0, -2, 0), Qt.AlignVCenter | Qt.AlignLeft, label)
+
         painter.setPen(self.palette().text().color())
         title_font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
         title_font.setPointSize(11)
         painter.setFont(title_font)
         target_label = self._selected_target_display or self._selected_target_id or "N/A"
-        label = f"Target: {target_label}   Length~{max_end} nt   Rows: {len(rows)}"
+        label = f"Target: {target_label}   Length~{scale_length} nt   Rows: {len(rows)}"
         painter.drawText(margin, header_y, label)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802

@@ -42,6 +42,7 @@ from split_probe_designer.db.history_db import (
     delete_run_history_records,
     get_latest_run_record,
     get_run_output_dir,
+    list_run_target_annotations,
     list_full_probe_single_structure_qc,
     list_recent_runs,
 )
@@ -386,6 +387,7 @@ class ResultsTab(QWidget):
         self._run_id: str = ""
         self._engine_filter: str = ""
         self._rows: list[dict[str, Any]] = []
+        self._annotation_rows_by_target: dict[str, list[dict[str, Any]]] = {}
         self._detail_dialog: ResultDetailDialog | None = None
         self._auto_refreshed_on_first_activation = False
         self._build_ui()
@@ -861,13 +863,20 @@ class ResultsTab(QWidget):
         return str((default_run_history_store_dir() / "run_history.sqlite3").expanduser().resolve(strict=False))
 
     def _read_target_sequence_map(self, history_db_path: str, run_id: str) -> dict[str, str]:
+        def _history_run_target_sequences() -> dict[str, str]:
+            return {
+                str(row.get("target_id") or "").strip(): str(row.get("sequence") or "").strip().upper().replace("T", "U")
+                for row in self._read_run_targets(history_db_path, run_id)
+                if str(row.get("target_id") or "").strip() and str(row.get("sequence") or "").strip()
+            }
+
         output_dir = get_run_output_dir(history_db_path, run_id=run_id)
         if not output_dir:
-            return {}
+            return _history_run_target_sequences()
 
         run_db_path = Path(output_dir) / "run_db.sqlite3"
         if not run_db_path.exists():
-            return {}
+            return _history_run_target_sequences()
 
         connection = sqlite3.connect(str(run_db_path))
         connection.row_factory = sqlite3.Row
@@ -876,7 +885,7 @@ class ResultsTab(QWidget):
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='target_input'"
             ).fetchone()
             if table_row is None:
-                return {}
+                return _history_run_target_sequences()
 
             info_rows = connection.execute("PRAGMA table_info(target_input)").fetchall()
             cols = {str(r[1]) for r in info_rows}
@@ -889,7 +898,7 @@ class ResultsTab(QWidget):
             ]
             seq_col = next((c for c in seq_candidates if c in cols), "")
             if not seq_col:
-                return {}
+                return _history_run_target_sequences()
 
             rows = connection.execute(
                 f"SELECT target_id, {seq_col} AS seq FROM target_input"
@@ -900,7 +909,7 @@ class ResultsTab(QWidget):
                 seq = str(row["seq"] or "").strip().upper()
                 if target_id and seq:
                     result[target_id] = seq.replace("T", "U")
-            return result
+            return result or _history_run_target_sequences()
         finally:
             connection.close()
 
@@ -1325,6 +1334,7 @@ class ResultsTab(QWidget):
         self._run_id = requested_run_id
 
         self._rows = []
+        self._annotation_rows_by_target = {}
         self._apply_table_columns()
         self._table.setRowCount(0)
         self._update_checked_summary()
@@ -1347,6 +1357,13 @@ class ResultsTab(QWidget):
             target_sequence_map = self._read_target_sequence_map(self._history_db_path, run_id)
             scoring_weights = self._read_scoring_weights(self._history_db_path, run_id)
             run_context = self._read_run_context_payload(self._history_db_path, run_id)
+            annotation_rows = list_run_target_annotations(self._history_db_path, run_id=run_id)
+            annotation_rows_by_target: dict[str, list[dict[str, Any]]] = {}
+            for annotation_row in annotation_rows:
+                target_id = str(annotation_row.get("target_id") or "").strip()
+                if not target_id:
+                    continue
+                annotation_rows_by_target.setdefault(target_id, []).append(dict(annotation_row))
             rows, stats = self._prepare_unified_rows(primer3_rows, subset_index, qc_map)
             return {
                 "run_id": run_id,
@@ -1355,6 +1372,7 @@ class ResultsTab(QWidget):
                 "target_sequence_map": target_sequence_map,
                 "scoring_weights": scoring_weights,
                 "run_context": run_context,
+                "annotation_rows_by_target": annotation_rows_by_target,
             }
 
         active_result = None
@@ -1395,6 +1413,7 @@ class ResultsTab(QWidget):
         self._target_sequence_map = dict(active_result["target_sequence_map"] or {})
         self._scoring_weights = dict(active_result["scoring_weights"] or {})
         self._run_context = dict(active_result.get("run_context") or {})
+        self._annotation_rows_by_target = dict(active_result.get("annotation_rows_by_target") or {})
         self._rows = list(active_result["rows"] or [])
         stats = dict(active_result["stats"] or {})
 
@@ -2119,7 +2138,9 @@ class ResultsTab(QWidget):
                 self._rows,
                 selected_candidate_id="",
                 selected_target_id="",
+                selected_target_length=0,
                 checked_candidate_ids=self.get_checked_candidate_ids(),
+                annotations=[],
             )
             self._base_viewer_widget.set_payload({})
             return
@@ -2133,7 +2154,9 @@ class ResultsTab(QWidget):
                 self._rows,
                 selected_candidate_id="",
                 selected_target_id="",
+                selected_target_length=0,
                 checked_candidate_ids=self.get_checked_candidate_ids(),
+                annotations=[],
             )
             self._base_viewer_widget.set_payload({})
             return
@@ -2167,12 +2190,16 @@ class ResultsTab(QWidget):
         summary_parts.append(f"Eval status: {status or 'N/A'}")
         self._viewer_summary.setText(" | ".join(summary_parts))
 
+        selected_target_length = len(str(self._target_sequence_map.get(target_id) or ""))
+        annotations = self._annotation_rows_by_target.get(target_id, [])
         self._minimap_widget.set_rows(
             self._rows,
             selected_candidate_id=candidate_id,
             selected_target_id=target_id,
             selected_target_display=target_display,
+            selected_target_length=selected_target_length,
             checked_candidate_ids=self.get_checked_candidate_ids(),
+            annotations=annotations,
         )
         payload = self._build_viewer_payload(record)
         self._base_viewer_widget.set_payload(payload)
