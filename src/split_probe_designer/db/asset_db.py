@@ -2661,8 +2661,6 @@ SELECTOR_KEY_MAP = {
 
 VALID_ANNOTATION_MODES = {
     "none",
-    "manual import (later)",
-    "text-file import (later)",
 }
 
 VALID_SWEEP_PRESETS = {

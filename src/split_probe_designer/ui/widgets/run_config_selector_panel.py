@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Callable
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (
@@ -60,6 +61,7 @@ class RunConfigSelectorPanel(QGroupBox):
     def __init__(self, parent=None) -> None:
         super().__init__("Run Configuration", parent)
         self._resource_rows: dict[str, dict[str, str]] = {}
+        self._target_records_provider: Callable[[], list[object]] | None = None
         self._build_ui()
         self.refresh_from_asset_db()
 
@@ -81,17 +83,14 @@ class RunConfigSelectorPanel(QGroupBox):
         self.adapter_combo = QComboBox()  # legacy hidden placeholder
         self.score_profile_combo = QComboBox()
         self.primer3_profile_combo = QComboBox()
-        self.annotation_mode_combo = QComboBox()
+        self.annotation_button = QPushButton("Annotation...")
+        self.annotation_button.clicked.connect(self.open_annotation_editor_dialog)
         self.settings_button = QPushButton("Design Parameters...")
         self.settings_button.clicked.connect(self.open_design_search_settings_dialog)
 
-        self.annotation_mode_combo.addItems(
-            ["none", "manual import (later)", "text-file import (later)"]
-        )
-
         form_layout.addRow("Adaptor Pair", self.adaptor_pair_combo)
         form_layout.addRow("Genome Resource", self.resource_combo)
-        form_layout.addRow("Annotation Mode", self.annotation_mode_combo)
+        form_layout.addRow("Annotation", self.annotation_button)
         form_layout.addRow("Design Parameters", self.settings_button)
 
         root_layout.addLayout(form_layout)
@@ -122,6 +121,14 @@ class RunConfigSelectorPanel(QGroupBox):
             if asset_db_path:
                 return Path(asset_db_path).expanduser().resolve()
         return default_asset_store_dir() / "app_assets.sqlite3"
+
+    def set_target_records_provider(self, provider: Callable[[], list[object]]) -> None:
+        self._target_records_provider = provider
+
+    def _current_target_records(self) -> list[object]:
+        if self._target_records_provider is None:
+            return []
+        return list(self._target_records_provider() or [])
 
     def _populate_asset_combo(
         self,
@@ -339,7 +346,7 @@ class RunConfigSelectorPanel(QGroupBox):
             selected_adapter_library_id=str(state.get("selected_adapter_library_id", "") or ""),
             selected_score_profile_id=str(state.get("selected_score_profile_id", "") or ""),
             selected_primer3_profile_id=str(state.get("selected_primer3_profile_id", "") or ""),
-            selected_annotation_mode=str(state.get("selected_annotation_mode", "none") or "none"),
+            selected_annotation_mode="none",
             selected_sweep_preset=str(state.get("selected_sweep_preset", "managed_via_dialog") or "managed_via_dialog"),
             full_probe_qc_engine=full_probe_qc_engine,
         )
@@ -365,9 +372,6 @@ class RunConfigSelectorPanel(QGroupBox):
             resources,
             selected_id=selector_state["selected_genome_id"],
         )
-        annotation_mode = selector_state.get("selected_annotation_mode", "none")
-        annotation_index = self.annotation_mode_combo.findText(annotation_mode)
-        self.annotation_mode_combo.setCurrentIndex(annotation_index if annotation_index >= 0 else 0)
 
         summary = (
             f"Loaded {len(resources)} Genome Resource(s) with ready Bowtie2/BLAST assets. "
@@ -391,7 +395,7 @@ class RunConfigSelectorPanel(QGroupBox):
             selected_adapter_library_id="",
             selected_score_profile_id="managed_in_design_parameters_dialog",
             selected_primer3_profile_id="managed_in_design_parameters_dialog",
-            selected_annotation_mode=self.annotation_mode_combo.currentText().strip(),
+            selected_annotation_mode="none",
             selected_sweep_preset=selected_preset_id,
             full_probe_qc_engine=full_probe_qc_engine,
         )
@@ -405,6 +409,23 @@ class RunConfigSelectorPanel(QGroupBox):
         dialog = AssetPlaceholderManagerDialog(self)
         dialog.exec_()
         self.refresh_from_asset_db()
+
+
+    def open_annotation_editor_dialog(self) -> None:
+        from split_probe_designer.ui.dialogs.annotation_editor_dialog import AnnotationEditorDialog
+
+        targets = self._current_target_records()
+        if not targets:
+            self.summary_label.setText("Load at least one target before editing annotations.")
+            return
+
+        dialog = AnnotationEditorDialog(
+            self.window(),
+            db_path=self._resolve_asset_db_path(),
+            targets=targets,
+        )
+        if dialog.exec_():
+            self.summary_label.setText("Annotations were updated.")
 
 
     def open_design_search_settings_dialog(self) -> None:
@@ -430,7 +451,7 @@ class RunConfigSelectorPanel(QGroupBox):
             "adaptor_pair": self.adaptor_pair_combo.currentText().strip(),
             "genome_resource": self.resource_combo.currentText().strip(),
             "design_parameters": selected_preset_id,
-            "annotation_mode": self.annotation_mode_combo.currentText().strip(),
+            "annotation_mode": "none",
             "sweep_preset": selected_preset_id,
             "full_probe_qc_engine": full_probe_qc_engine,
         }
@@ -455,7 +476,7 @@ class RunConfigSelectorPanel(QGroupBox):
             "selected_adapter_library_id": "",
             "selected_score_profile_id": "managed_in_design_parameters_dialog",
             "selected_primer3_profile_id": "managed_in_design_parameters_dialog",
-            "selected_annotation_mode": self.annotation_mode_combo.currentText().strip(),
+            "selected_annotation_mode": "none",
             "selected_sweep_preset": selected_preset_id,
             "full_probe_qc_engine": full_probe_qc_engine,
             "has_required_genome": resource_ready,

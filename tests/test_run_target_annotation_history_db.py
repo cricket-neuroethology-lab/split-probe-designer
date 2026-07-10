@@ -32,7 +32,7 @@ def _selector_state() -> dict[str, object]:
         "selected_adapter_library_id": "",
         "selected_score_profile_id": "managed_in_design_parameters_dialog",
         "selected_primer3_profile_id": "managed_in_design_parameters_dialog",
-        "selected_annotation_mode": "text-file import (later)",
+        "selected_annotation_mode": "none",
         "selected_sweep_preset": "default",
         "resolved_bowtie2_index_id": "bt2_a",
         "resolved_blast_db_id": "blast_a",

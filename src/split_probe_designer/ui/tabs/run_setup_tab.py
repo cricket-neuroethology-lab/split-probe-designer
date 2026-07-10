@@ -238,6 +238,7 @@ class RunSetupTab(QWidget):
         layout.setSpacing(12)
 
         self.run_config_panel = RunConfigSelectorPanel()
+        self.run_config_panel.set_target_records_provider(lambda: list(self._targets))
         self.adaptor_pair_combo = self.run_config_panel.adaptor_pair_combo
         self.run_config_panel.adaptor_pair_combo.currentIndexChanged.connect(lambda _idx: self.refresh_validation_summary())
         self.run_config_panel.resource_combo.currentIndexChanged.connect(lambda _idx: self.refresh_validation_summary())
@@ -2323,10 +2324,7 @@ class RunSetupTab(QWidget):
             "Design parameters are managed in the Design Parameters dialog.",
             "info",
         )
-        self._add_validation_item(
-            f"Annotation mode: {selector_state['selected_annotation_mode'] or 'none'}",
-            "info",
-        )
+        self._add_validation_item("Annotations are managed with the Annotation dialog.", "info")
         design_defaults_snapshot = self._design_run_defaults_snapshot()
         full_probe_qc_engine = str(design_defaults_snapshot.get("full_probe_qc_engine", "none") or "none").strip().lower()
         execution_depth = (

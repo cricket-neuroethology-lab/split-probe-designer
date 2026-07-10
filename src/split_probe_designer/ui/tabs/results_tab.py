@@ -35,6 +35,10 @@ from PyQt5.QtWidgets import (
 )
 
 from split_probe_designer.ui.dialogs.export_dialog import ExportDialog
+from split_probe_designer.ui.tabs.saved_runs_selection import (
+    resolve_append_target_run_ids,
+    resolve_set_run_id,
+)
 from split_probe_designer.ui.widgets.results_base_viewer_widget import ResultsBaseViewerWidget
 from split_probe_designer.ui.widgets.results_minimap_widget import ResultsMinimapWidget
 
@@ -57,6 +61,7 @@ class SavedRunsDialog(QDialog):
         self.resize(980, 520)
         self._history_db_path = str(history_db_path or "").strip()
         self._selected_run_id = ""
+        self._selected_run_ids: list[str] = []
         self._selected_action = "set_run_id"
         self._selected_output_dir = ""
 
@@ -239,7 +244,7 @@ class SavedRunsDialog(QDialog):
             run_id = str(run_item.text() if run_item is not None else "").strip()
             if run_id:
                 run_ids.append(run_id)
-        return run_ids
+        return resolve_append_target_run_ids(run_ids)
 
     def _update_summary(self) -> None:
         total = self._table.rowCount()
@@ -305,15 +310,28 @@ class SavedRunsDialog(QDialog):
 
     def _accept_set_run_id(self) -> None:
         self._capture_selection()
+        self._selected_run_id = resolve_set_run_id(self._selected_run_id)
         if not self._selected_run_id:
             return
+        self._selected_run_ids = []
         self._selected_action = "set_run_id"
         self.accept()
 
     def _accept_append_targets(self) -> None:
         self._capture_selection()
-        if not self._selected_run_id:
+        checked_run_ids = resolve_append_target_run_ids(
+            self._checked_run_ids(),
+            current_run_id=self._selected_run_id,
+        )
+        if not checked_run_ids:
+            QMessageBox.information(
+                self,
+                "Append Targets",
+                "Check one or more saved runs before using Append Targets.",
+            )
             return
+        self._selected_run_ids = checked_run_ids
+        self._selected_run_id = checked_run_ids[0]
         self._selected_action = "append_targets"
         self.accept()
 
@@ -330,6 +348,9 @@ class SavedRunsDialog(QDialog):
 
     def selected_run_id(self) -> str:
         return self._selected_run_id
+
+    def selected_run_ids(self) -> list[str]:
+        return list(self._selected_run_ids)
 
     def selected_output_dir(self) -> str:
         return self._selected_output_dir
@@ -1281,28 +1302,39 @@ class ResultsTab(QWidget):
         if not dialog.exec_():
             return
 
-        run_id = str(dialog.selected_run_id() or "").strip()
-        if not run_id:
-            return
-
         action = str(dialog.selected_action() or "set_run_id").strip().lower()
 
         if action == "append_targets":
-            target_rows = self._read_run_targets(self._history_db_path, run_id)
+            run_ids = dialog.selected_run_ids()
+            if not run_ids:
+                return
+
+            target_rows: list[dict[str, str]] = []
+            empty_run_ids: list[str] = []
+            for run_id in run_ids:
+                rows = self._read_run_targets(self._history_db_path, run_id)
+                if rows:
+                    target_rows.extend(rows)
+                else:
+                    empty_run_ids.append(run_id)
             if not target_rows:
                 QMessageBox.information(
                     self,
                     "Append Targets",
-                    f"No target rows were found for run_id={run_id}.",
+                    "No target rows were found for the checked run(s).",
                 )
                 return
 
             box = QMessageBox(self)
             box.setIcon(QMessageBox.Question)
             box.setWindowTitle("Append Targets")
-            box.setText(
-                f"Append {len(target_rows)} target(s) from run_id={run_id} to the current target list?"
+            message = (
+                f"Append {len(target_rows)} target(s) from "
+                f"{len(run_ids)} checked run(s) to the current target list?"
             )
+            if empty_run_ids:
+                message += "\n\nNo target rows were found for: " + ", ".join(empty_run_ids)
+            box.setText(message)
             append_button = box.addButton("Append Targets", QMessageBox.AcceptRole)
             box.addButton("Cancel", QMessageBox.RejectRole)
             box.exec_()
@@ -1316,6 +1348,9 @@ class ResultsTab(QWidget):
                 restore_method(target_rows, mode="append")
             return
 
+        run_id = str(dialog.selected_run_id() or "").strip()
+        if not run_id:
+            return
         self._run_id = run_id
         self._run_id_edit.setText(run_id)
 
