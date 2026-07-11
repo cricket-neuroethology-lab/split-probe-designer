@@ -8,6 +8,7 @@ from PyQt5.QtWidgets import QWidget
 
 from split_probe_designer.ui.widgets.results_minimap_contract import (
     annotation_color_hex,
+    annotation_label_rect,
     annotation_label_fits,
     minimap_scale_length,
 )
@@ -66,7 +67,7 @@ class ResultsMinimapWidget(QWidget):
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.fillRect(self.rect(), self.palette().base())
         margin = 12
-        header_y = 24
+        header_y = 14
         lane_h = 12
         lane_gap = 5
         band_h = 8
@@ -196,13 +197,21 @@ class ResultsMinimapWidget(QWidget):
         painter.setFont(label_font)
         label_metrics = painter.fontMetrics()
         for rect, label, text_color in annotation_label_specs:
+            label_width = label_metrics.horizontalAdvance(label)
             if not annotation_label_fits(
-                label_width=label_metrics.horizontalAdvance(label),
+                label_width=label_width,
                 interval_width=rect.width(),
             ):
                 continue
+            label_x, label_y, label_w, label_h = annotation_label_rect(
+                interval_x0=rect.left(),
+                interval_x1=rect.right(),
+                bar_y=target_bar.top(),
+                label_width=label_width,
+                label_height=label_metrics.height(),
+            )
             painter.setPen(text_color)
-            painter.drawText(rect.adjusted(2, 0, -2, 0), Qt.AlignVCenter | Qt.AlignLeft, label)
+            painter.drawText(QRectF(label_x, label_y, label_w, label_h), Qt.AlignCenter, label)
 
         painter.setPen(self.palette().text().color())
         title_font = QFontDatabase.systemFont(QFontDatabase.FixedFont)

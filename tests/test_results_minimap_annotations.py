@@ -8,6 +8,7 @@ from split_probe_designer.ui.widgets.results_minimap_contract import (
     ANNOTATION_COLOR_HEX,
     MINIMAP_RENDER_LAYER_ORDER,
     annotation_color_hex,
+    annotation_label_rect,
     annotation_label_fits,
     minimap_scale_length,
 )
@@ -45,6 +46,17 @@ class ResultsMinimapAnnotationTests(unittest.TestCase):
     def test_label_width_gating_contract(self) -> None:
         self.assertTrue(annotation_label_fits(label_width=20, interval_width=24))
         self.assertFalse(annotation_label_fits(label_width=21, interval_width=24))
+
+    def test_annotation_label_rect_is_centered_above_bar(self) -> None:
+        x, y, width, height = annotation_label_rect(
+            interval_x0=100.0,
+            interval_x1=180.0,
+            bar_y=40.0,
+            label_width=30,
+            label_height=10,
+            vertical_gap=2,
+        )
+        self.assertEqual((x, y, width, height), (125.0, 28.0, 30.0, 10.0))
 
     def test_render_layer_order_contract(self) -> None:
         self.assertEqual(

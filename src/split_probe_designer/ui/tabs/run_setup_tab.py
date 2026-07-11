@@ -1422,6 +1422,13 @@ class RunSetupTab(QWidget):
             return
 
         runtime_context = self._runtime_context()
+        if isinstance(runtime_context, dict):
+            asset_db_path = runtime_context.get("asset_db_path")
+        else:
+            asset_db_path = getattr(runtime_context, "asset_db_path", None)
+        if not asset_db_path:
+            raise RuntimeError("asset_db_path is missing from runtime context")
+
         if runtime_context is None:
             QMessageBox.critical(
                 self,

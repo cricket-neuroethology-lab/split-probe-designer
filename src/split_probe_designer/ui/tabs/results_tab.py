@@ -35,6 +35,12 @@ from PyQt5.QtWidgets import (
 )
 
 from split_probe_designer.ui.dialogs.export_dialog import ExportDialog
+from split_probe_designer.ui.dialogs.run_design_parameters_model import (
+    resolve_run_design_parameters,
+)
+from split_probe_designer.ui.dialogs.run_design_parameters_viewer_dialog import (
+    RunDesignParametersViewerDialog,
+)
 from split_probe_designer.ui.tabs.saved_runs_selection import (
     resolve_append_target_run_ids,
     resolve_set_run_id,
@@ -85,6 +91,10 @@ class SavedRunsDialog(QDialog):
         self._delete_checked_button = QPushButton("Delete checked", self)
         self._delete_checked_button.clicked.connect(self._delete_checked)
         controls.addWidget(self._delete_checked_button)
+
+        self._design_parameters_button = QPushButton("Design Parameters...", self)
+        self._design_parameters_button.clicked.connect(self._open_design_parameters_for_current_row)
+        controls.addWidget(self._design_parameters_button)
 
         controls.addStretch(1)
         layout.addLayout(controls)
@@ -334,6 +344,56 @@ class SavedRunsDialog(QDialog):
         self._selected_run_id = checked_run_ids[0]
         self._selected_action = "append_targets"
         self.accept()
+
+    def _parent_with_attr(self, attr_name: str):
+        widget = self
+        while widget is not None:
+            if getattr(widget, attr_name, None) is not None:
+                return widget
+            widget = widget.parent()
+        window = self.window()
+        if getattr(window, attr_name, None) is not None:
+            return window
+        return None
+
+    def _asset_db_path_from_window(self) -> Path | None:
+        owner = self._parent_with_attr("runtime_context")
+        runtime_context = getattr(owner, "runtime_context", None)
+        asset_db_path = getattr(runtime_context, "asset_db_path", None)
+        if asset_db_path:
+            return Path(asset_db_path).expanduser().resolve()
+        return None
+
+    def _open_design_parameters_for_current_row(self) -> None:
+        self._capture_selection()
+        run_id = resolve_set_run_id(self._selected_run_id)
+        if not run_id:
+            QMessageBox.information(
+                self,
+                "Design Parameters",
+                "Select a saved run first.",
+            )
+            return
+        try:
+            snapshot = resolve_run_design_parameters(self._history_db_path, run_id)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(
+                self,
+                "Design Parameters",
+                f"Could not load design parameters for run_id={run_id}.\n\n{type(exc).__name__}: {exc}",
+            )
+            return
+        dialog = RunDesignParametersViewerDialog(
+            self,
+            snapshot=snapshot,
+            asset_db_path=self._asset_db_path_from_window(),
+        )
+        if dialog.exec_() and dialog.was_applied():
+            main_window = self._parent_with_attr("_run_setup_tab")
+            run_setup_tab = getattr(main_window, "_run_setup_tab", None)
+            refresh = getattr(run_setup_tab, "refresh_validation_summary", None)
+            if callable(refresh):
+                refresh()
 
     def _accept_current_row(self, item: QTableWidgetItem) -> None:
         if item is None:

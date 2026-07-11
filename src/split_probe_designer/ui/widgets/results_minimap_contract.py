@@ -34,3 +34,20 @@ def minimap_scale_length(*, selected_target_length: int, max_tile_end: int) -> i
 
 def annotation_label_fits(*, label_width: int, interval_width: float, horizontal_padding: int = 4) -> bool:
     return int(label_width or 0) + int(horizontal_padding or 0) <= float(interval_width or 0)
+
+
+def annotation_label_rect(
+    *,
+    interval_x0: float,
+    interval_x1: float,
+    bar_y: float,
+    label_width: int,
+    label_height: int,
+    vertical_gap: int = 2,
+) -> tuple[float, float, float, float]:
+    width = max(1.0, float(label_width or 0))
+    height = max(1.0, float(label_height or 0))
+    center_x = (float(interval_x0) + float(interval_x1)) / 2.0
+    x = center_x - width / 2.0
+    y = float(bar_y) - height - int(vertical_gap or 0)
+    return x, y, width, height
