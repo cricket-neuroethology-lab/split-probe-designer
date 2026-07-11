@@ -45,6 +45,13 @@ from split_probe_designer.ui.tabs.saved_runs_selection import (
     resolve_append_target_run_ids,
     resolve_set_run_id,
 )
+from split_probe_designer.ui.tabs.table_sorting import (
+    SORT_DATETIME,
+    SORT_NUMBER,
+    SORT_TEXT,
+    compare_table_sort_keys,
+    table_sort_key,
+)
 from split_probe_designer.ui.widgets.results_base_viewer_widget import ResultsBaseViewerWidget
 from split_probe_designer.ui.widgets.results_minimap_widget import ResultsMinimapWidget
 
@@ -59,7 +66,37 @@ from split_probe_designer.db.history_db import (
 from split_probe_designer.paths import default_run_history_store_dir
 
 
+_SORT_KEY_ROLE = int(Qt.UserRole) + 100
+_ROW_RECORD_ROLE = int(Qt.UserRole) + 101
+
+
+class SortableTableWidgetItem(QTableWidgetItem):
+    def __lt__(self, other) -> bool:
+        if not isinstance(other, QTableWidgetItem):
+            return super().__lt__(other)
+        result = compare_table_sort_keys(
+            self.data(_SORT_KEY_ROLE),
+            other.data(_SORT_KEY_ROLE),
+        )
+        if result == 0:
+            return self.text().casefold() < other.text().casefold()
+        return result < 0
+
+
 class SavedRunsDialog(QDialog):
+    _SORT_COLUMN_KINDS = {
+        1: SORT_TEXT,
+        2: SORT_TEXT,
+        3: SORT_TEXT,
+        4: SORT_DATETIME,
+        5: SORT_DATETIME,
+        6: SORT_TEXT,
+        7: SORT_TEXT,
+        8: SORT_TEXT,
+        9: SORT_NUMBER,
+        10: SORT_TEXT,
+    }
+
     def __init__(self, parent: QWidget | None, *, history_db_path: str) -> None:
         super().__init__(parent)
         self._run_context: dict[str, object] = {}
@@ -70,6 +107,8 @@ class SavedRunsDialog(QDialog):
         self._selected_run_ids: list[str] = []
         self._selected_action = "set_run_id"
         self._selected_output_dir = ""
+        self._last_sort_column = -1
+        self._last_sort_order = Qt.AscendingOrder
 
         layout = QVBoxLayout(self)
 
@@ -124,6 +163,9 @@ class SavedRunsDialog(QDialog):
         self._table.itemDoubleClicked.connect(self._accept_current_row)
         header = self._table.horizontalHeader()
         header.setStretchLastSection(False)
+        header.setSectionsClickable(True)
+        header.setSortIndicatorShown(True)
+        header.sectionClicked.connect(self._sort_by_column)
         self._table.setColumnWidth(0, 56)
         self._table.setColumnWidth(1, 260)
         self._table.setColumnWidth(2, 180)
@@ -160,13 +202,12 @@ class SavedRunsDialog(QDialog):
             previous_group_key = None
             use_gray = False
             for row_index, record in enumerate(rows):
-                checkbox_item = QTableWidgetItem("")
+                checkbox_item = SortableTableWidgetItem("")
                 checkbox_item.setFlags(
                     Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable
                 )
                 checkbox_item.setCheckState(Qt.Unchecked)
                 checkbox_item.setTextAlignment(int(Qt.AlignCenter | Qt.AlignVCenter))
-                self._table.setItem(row_index, 0, checkbox_item)
 
                 batch_id = str(record.get("batch_id") or "")
                 batch_index = record.get("batch_index")
@@ -181,6 +222,12 @@ class SavedRunsDialog(QDialog):
                 elif group_key != previous_group_key:
                     use_gray = not use_gray
                 previous_group_key = group_key
+
+                row_record = dict(record)
+                row_record["_saved_results_group_key"] = group_key
+                checkbox_item.setData(_ROW_RECORD_ROLE, row_record)
+                checkbox_item.setData(_SORT_KEY_ROLE, table_sort_key(row_index, SORT_NUMBER))
+                self._table.setItem(row_index, 0, checkbox_item)
 
                 adapter_display = (
                     str(record.get("selected_adaptor_pair_name") or "").strip()
@@ -206,9 +253,16 @@ class SavedRunsDialog(QDialog):
                     batch_pos,
                     str(record.get("output_dir") or ""),
                 ]
+                sort_values = list(values)
+                sort_values[8] = batch_index
                 for col_index, value in enumerate(values, start=1):
-                    item = QTableWidgetItem(value)
+                    item = SortableTableWidgetItem(value)
                     item.setTextAlignment(int(Qt.AlignLeft | Qt.AlignVCenter))
+                    item.setData(_ROW_RECORD_ROLE, row_record)
+                    item.setData(
+                        _SORT_KEY_ROLE,
+                        table_sort_key(sort_values[col_index - 1], self._SORT_COLUMN_KINDS.get(col_index, SORT_TEXT)),
+                    )
                     self._table.setItem(row_index, col_index, item)
 
                 self._apply_group_row_style(row_index, use_gray)
@@ -220,6 +274,38 @@ class SavedRunsDialog(QDialog):
             self._table.selectRow(0)
         self._update_summary()
         self._table.horizontalScrollBar().setValue(0)
+
+    def _sort_by_column(self, column: int) -> None:
+        if column == 0:
+            return
+        if column == self._last_sort_column and self._last_sort_order == Qt.AscendingOrder:
+            order = Qt.DescendingOrder
+        else:
+            order = Qt.AscendingOrder
+        self._last_sort_column = column
+        self._last_sort_order = order
+        self._table.sortItems(column, order)
+        self._restyle_rows_for_visible_order()
+        self._capture_selection()
+
+    def _row_record(self, row: int) -> dict[str, Any]:
+        item = self._table.item(row, 0)
+        record = item.data(_ROW_RECORD_ROLE) if item is not None else None
+        return dict(record or {}) if isinstance(record, dict) else {}
+
+    def _restyle_rows_for_visible_order(self) -> None:
+        previous_group_key = None
+        use_gray = False
+        for row_index in range(self._table.rowCount()):
+            record = self._row_record(row_index)
+            group_key = str(record.get("_saved_results_group_key") or "")
+            if row_index == 0:
+                use_gray = False
+            elif group_key != previous_group_key:
+                use_gray = not use_gray
+            previous_group_key = group_key
+            self._apply_group_row_style(row_index, use_gray)
+
     def _apply_group_row_style(self, row_index: int, use_gray: bool) -> None:
         brush = QBrush(QColor(245, 245, 245)) if use_gray else QBrush(Qt.white)
         for col in range(self._table.columnCount()):
@@ -235,7 +321,7 @@ class SavedRunsDialog(QDialog):
             return
         row = selected_ranges[0].topRow()
         run_item = self._table.item(row, 1)
-        out_item = self._table.item(row, 8)
+        out_item = self._table.item(row, 10)
         self._selected_run_id = str(run_item.text() if run_item is not None else "")
         self._selected_output_dir = str(out_item.text() if out_item is not None else "")
 
@@ -460,6 +546,15 @@ class ResultsTab(QWidget):
         ("metrics_display", "Metrics"),
         ("structure_qc_display", "Structure QC"),
     ]
+    _TABLE_SORT_KINDS = {
+        "final_rank_display": SORT_NUMBER,
+        "final_penalty_display": SORT_NUMBER,
+        "target_display": SORT_TEXT,
+        "tile_display": SORT_NUMBER,
+        "probe_pair_display": SORT_TEXT,
+        "metrics_display": SORT_TEXT,
+        "structure_qc_display": SORT_TEXT,
+    }
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -471,6 +566,8 @@ class ResultsTab(QWidget):
         self._annotation_rows_by_target: dict[str, list[dict[str, Any]]] = {}
         self._detail_dialog: ResultDetailDialog | None = None
         self._auto_refreshed_on_first_activation = False
+        self._last_sort_column = -1
+        self._last_sort_order = Qt.AscendingOrder
         self._build_ui()
         self._apply_auto_context()
 
@@ -565,6 +662,9 @@ class ResultsTab(QWidget):
         self._table.itemDoubleClicked.connect(self._open_detail_dialog_from_item)
         header = self._table.horizontalHeader()
         header.setStretchLastSection(False)
+        header.setSectionsClickable(True)
+        header.setSortIndicatorShown(True)
+        header.sectionClicked.connect(self._sort_results_by_column)
         results_layout.addWidget(self._table, 1)
         self._export_row = QHBoxLayout()
         self._export_row.setContentsMargins(0, 2, 0, 2)
@@ -1588,10 +1688,7 @@ class ResultsTab(QWidget):
             self._table.setColumnWidth(idx, min_widths.get(field, 100))
 
         self._table.setWordWrap(False)
-        try:
-            self._table.setTextElideMode(Qt.ElideNone)
-        except Exception:
-            pass
+        self._table.setTextElideMode(Qt.ElideNone)
 
         viewport_width = max(0, self._table.viewport().width())
         fixed_total = sum(min_widths.get(field, 100) for field, _label in columns if field in fixed_fields)
@@ -1624,28 +1721,55 @@ class ResultsTab(QWidget):
         header.setStretchLastSection(False)
         # [P0078l] end
 
+    def _sort_results_by_column(self, column: int) -> None:
+        if column == 0:
+            return
+        if column == self._last_sort_column and self._last_sort_order == Qt.AscendingOrder:
+            order = Qt.DescendingOrder
+        else:
+            order = Qt.AscendingOrder
+        self._last_sort_column = column
+        self._last_sort_order = order
+        self._table.sortItems(column, order)
+        self._update_checked_summary()
+        self._update_viewer_from_selection()
+
+    def _sort_value_for_field(self, record: dict[str, Any], field: str, display_value: Any) -> Any:
+        if field == "final_rank_display":
+            return record.get("final_rank")
+        if field == "final_penalty_display":
+            return record.get("final_penalty")
+        if field == "tile_display":
+            return record.get("tile_start_1based")
+        return display_value
+
+    def _record_for_table_row(self, row_index: int) -> dict[str, Any]:
+        item = self._table.item(row_index, 0)
+        record = item.data(_ROW_RECORD_ROLE) if item is not None else None
+        if isinstance(record, dict):
+            return dict(record)
+        if 0 <= row_index < len(self._rows):
+            return dict(self._rows[row_index] or {})
+        return {}
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        try:
-            self._apply_table_column_sizing()
-        except Exception:
-            pass
+        self._apply_table_column_sizing()
 
     def _populate_table(self) -> None:
         columns = self._TABLE_COLUMNS
         self._table.setWordWrap(False)
-        try:
-            self._table.setTextElideMode(Qt.ElideNone)
-        except Exception:
-            pass
+        self._table.setTextElideMode(Qt.ElideNone)
         self._table.setRowCount(len(self._rows))
         right_aligned_fields = {"final_rank_display", "final_penalty_display"}
 
         for row_index, record in enumerate(self._rows):
-            check_item = QTableWidgetItem("")
+            check_item = SortableTableWidgetItem("")
             check_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
             check_item.setCheckState(Qt.Unchecked)
             check_item.setTextAlignment(int(Qt.AlignCenter | Qt.AlignVCenter))
+            check_item.setData(_ROW_RECORD_ROLE, dict(record))
+            check_item.setData(_SORT_KEY_ROLE, table_sort_key(row_index, SORT_NUMBER))
             self._table.setItem(row_index, 0, check_item)
 
             for col_index, (field, _label) in enumerate(columns[1:], start=1):
@@ -1655,6 +1779,8 @@ class ResultsTab(QWidget):
                     row_index,
                     col_index,
                     text_value,
+                    record=record,
+                    field=field,
                     align_right=field in right_aligned_fields,
                 )
 
@@ -1675,11 +1801,28 @@ class ResultsTab(QWidget):
             QTimer.singleShot(0, self._apply_table_column_sizing)
         self._update_checked_summary()
 
-    def _set_text_cell(self, row: int, column: int, text: str, *, align_right: bool = False) -> None:
-        item = QTableWidgetItem(text)
+    def _set_text_cell(
+        self,
+        row: int,
+        column: int,
+        text: str,
+        *,
+        record: dict[str, Any],
+        field: str,
+        align_right: bool = False,
+    ) -> None:
+        item = SortableTableWidgetItem(text)
         alignment = Qt.AlignVCenter | (Qt.AlignRight if align_right else Qt.AlignLeft)
         item.setTextAlignment(int(alignment))
         item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+        item.setData(_ROW_RECORD_ROLE, dict(record))
+        item.setData(
+            _SORT_KEY_ROLE,
+            table_sort_key(
+                self._sort_value_for_field(record, field, text),
+                self._TABLE_SORT_KINDS.get(field, SORT_TEXT),
+            ),
+        )
         self._table.setItem(row, column, item)
 
     def _format_numeric(self, value: Any) -> str:
@@ -1793,12 +1936,12 @@ class ResultsTab(QWidget):
 
     def get_checked_rows(self) -> list[dict[str, Any]]:
         checked_rows: list[dict[str, Any]] = []
-        for row_index, record in enumerate(self._rows):
+        for row_index in range(self._table.rowCount()):
             item = self._table.item(row_index, 0)
             if item is None:
                 continue
             if item.checkState() == Qt.Checked:
-                checked_rows.append(record)
+                checked_rows.append(self._record_for_table_row(row_index))
         return checked_rows
 
     def get_checked_candidate_ids(self) -> list[str]:
@@ -1926,9 +2069,11 @@ class ResultsTab(QWidget):
         return self._detail_dialog
 
     def _open_detail_dialog_for_row(self, row_index: int) -> None:
-        if row_index < 0 or row_index >= len(self._rows):
+        if row_index < 0 or row_index >= self._table.rowCount():
             return
-        record = self._rows[row_index]
+        record = self._record_for_table_row(row_index)
+        if not record:
+            return
         summary, detail_text = self._build_detail_payload(record)
         dialog = self._ensure_detail_dialog()
         dialog.set_result(summary=summary, detail_text=detail_text)
@@ -1946,7 +2091,8 @@ class ResultsTab(QWidget):
         if not candidate_id:
             return
 
-        for row_index, record in enumerate(self._rows):
+        for row_index in range(self._table.rowCount()):
+            record = self._record_for_table_row(row_index)
             record_candidate_id = str(record.get("candidate_id") or "").strip()
             if record_candidate_id != candidate_id:
                 continue
@@ -1969,8 +2115,8 @@ class ResultsTab(QWidget):
         selected_ranges = self._table.selectedRanges()
         if selected_ranges:
             row_index = selected_ranges[0].topRow()
-            if 0 <= row_index < len(self._rows):
-                sample_record = dict(self._rows[row_index] or {})
+            if 0 <= row_index < self._table.rowCount():
+                sample_record = self._record_for_table_row(row_index)
         elif self._rows:
             sample_record = dict(self._rows[0] or {})
 
@@ -2241,7 +2387,7 @@ class ResultsTab(QWidget):
             return
 
         row_index = selected_ranges[0].topRow()
-        if row_index < 0 or row_index >= len(self._rows):
+        if row_index < 0 or row_index >= self._table.rowCount():
             self._viewer_summary.setText(
                 "Select a result row to inspect the target minimap and DNA/RNA hybridization view."
             )
@@ -2256,7 +2402,21 @@ class ResultsTab(QWidget):
             self._base_viewer_widget.set_payload({})
             return
 
-        record = self._rows[row_index]
+        record = self._record_for_table_row(row_index)
+        if not record:
+            self._viewer_summary.setText(
+                "Select a result row to inspect the target minimap and DNA/RNA hybridization view."
+            )
+            self._minimap_widget.set_rows(
+                self._rows,
+                selected_candidate_id="",
+                selected_target_id="",
+                selected_target_length=0,
+                checked_candidate_ids=self.get_checked_candidate_ids(),
+                annotations=[],
+            )
+            self._base_viewer_widget.set_payload({})
+            return
         candidate_id = str(record.get("candidate_id") or "")
         target_id = str(record.get("target_id") or "")
         status = str(record.get("eval_status") or "")
