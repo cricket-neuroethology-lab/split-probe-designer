@@ -12,6 +12,7 @@ from PyQt5.QtWidgets import (
     QAbstractItemView,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFormLayout,
     QGroupBox,
@@ -19,8 +20,6 @@ from PyQt5.QtWidgets import (
     QGridLayout,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QPlainTextEdit,
     QHeaderView,
     QTableWidget,
@@ -28,6 +27,7 @@ from PyQt5.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -70,6 +70,12 @@ from split_probe_designer.db.asset_db import (
     set_sequence_asset_enabled,
 )
 from split_probe_designer.ui.external_tools_widget import ExternalToolsWidget
+from split_probe_designer.ui.tabs.audit_presentation import (
+    hits_from_audit_row,
+    normalize_hit_row,
+    pair_summary_sides,
+    sequence_asset_summary_rows,
+)
 
 
 # [P0008] begin
@@ -407,7 +413,8 @@ class AssetsTab(QWidget):
 
         left_container = QWidget(self)
         left_container.setLayout(left_form)
-        detail_row.addWidget(left_container, 3)
+        left_container.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        detail_row.addWidget(left_container, 7)
 
         right_form = QFormLayout()
         right_form.setLabelAlignment(Qt.AlignRight | Qt.AlignTop)
@@ -419,23 +426,71 @@ class AssetsTab(QWidget):
         self.asset_audit_genome_combo.currentIndexChanged.connect(self._on_asset_audit_genome_changed)
         right_form.addRow("Audit Genome", self.asset_audit_genome_combo)
 
-        self.asset_audit_summary_label = QLabel("Select an audit genome to view cached sequence-asset results.")
-        self.asset_audit_summary_label.setWordWrap(True)
-        self.asset_audit_summary_label.setMaximumWidth(460)
-        right_form.addRow("Audit Summary", self.asset_audit_summary_label)
+        # [P0290] begin: structured Audit Results replaces raw summary label + hit list
+        audit_results_group = QGroupBox("Audit Results")
+        audit_results_layout = QVBoxLayout(audit_results_group)
+        audit_results_layout.setContentsMargins(8, 8, 8, 8)
+        audit_results_layout.setSpacing(6)
 
-        # [P0057f-r2] begin
-        self.asset_audit_hits_list = QListWidget(self)
-        self.asset_audit_hits_list.setMinimumHeight(140)
-        self.asset_audit_hits_list.itemDoubleClicked.connect(
+        self.asset_audit_summary_default_text = "Select an audit genome to view cached sequence-asset results."
+        self.asset_audit_summary_caption = QLabel(self.asset_audit_summary_default_text, audit_results_group)
+        self.asset_audit_summary_caption.setWordWrap(True)
+        audit_results_layout.addWidget(self.asset_audit_summary_caption)
+
+        summary_form = QFormLayout()
+        summary_form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        summary_form.setHorizontalSpacing(12)
+        summary_form.setVerticalSpacing(2)
+        self.asset_audit_genome_value = QLabel("-", audit_results_group)
+        self.asset_audit_status_value = QLabel("-", audit_results_group)
+        self.asset_audit_asset_value = QLabel("-", audit_results_group)
+        self.asset_audit_role_value = QLabel("-", audit_results_group)
+        self.asset_audit_hits_value = QLabel("-", audit_results_group)
+        summary_form.addRow("Genome", self.asset_audit_genome_value)
+        summary_form.addRow("Status", self.asset_audit_status_value)
+        summary_form.addRow("Asset", self.asset_audit_asset_value)
+        summary_form.addRow("Role", self.asset_audit_role_value)
+        summary_form.addRow("Hits", self.asset_audit_hits_value)
+        self.asset_audit_summary_widget = QWidget(audit_results_group)
+        self.asset_audit_summary_widget.setLayout(summary_form)
+        audit_results_layout.addWidget(self.asset_audit_summary_widget)
+
+        self.asset_audit_hits_table = QTableWidget(audit_results_group)
+        self.asset_audit_hits_table.setColumnCount(5)
+        self.asset_audit_hits_table.setHorizontalHeaderLabels(
+            ["Sequence / Contig", "Identity %", "Coverage %", "Position", "Mismatch"]
+        )
+        self.asset_audit_hits_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.asset_audit_hits_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.asset_audit_hits_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.asset_audit_hits_table.verticalHeader().setVisible(False)
+        asset_hits_header = self.asset_audit_hits_table.horizontalHeader()
+        asset_hits_header.setStretchLastSection(False)
+        asset_hits_header.setSectionResizeMode(0, QHeaderView.Stretch)
+        asset_hits_header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        asset_hits_header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        asset_hits_header.setSectionResizeMode(3, QHeaderView.Stretch)
+        asset_hits_header.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        self.asset_audit_hits_table.setMinimumHeight(140)
+        self.asset_audit_hits_table.itemDoubleClicked.connect(
             lambda item: self._show_alignment_dialog(item.data(Qt.UserRole) or {})
         )
-        right_form.addRow("Hits", self.asset_audit_hits_list)
-        # [P0057f-r2] end
+        audit_results_layout.addWidget(self.asset_audit_hits_table, 1)
+
+        asset_audit_raw_row = QHBoxLayout()
+        asset_audit_raw_row.addStretch(1)
+        self.asset_audit_raw_button = QPushButton("View Raw Audit...", audit_results_group)
+        self.asset_audit_raw_button.clicked.connect(self._show_asset_audit_raw_dialog)
+        asset_audit_raw_row.addWidget(self.asset_audit_raw_button)
+        audit_results_layout.addLayout(asset_audit_raw_row)
+
+        right_form.addRow(audit_results_group)
+        # [P0290] end
 
         right_container = QWidget(self)
         right_container.setLayout(right_form)
-        detail_row.addWidget(right_container, 2)
+        right_container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        detail_row.addWidget(right_container, 13)
         layout.addLayout(detail_row)
 
         detail_button_row = QHBoxLayout()
@@ -500,7 +555,8 @@ class AssetsTab(QWidget):
 
         left_container = QWidget(self)
         left_container.setLayout(left_form)
-        compact_row.addWidget(left_container, 1)
+        left_container.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        compact_row.addWidget(left_container, 7)
 
         right_form = QFormLayout()
         right_form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -512,10 +568,7 @@ class AssetsTab(QWidget):
         self.pair_audit_genome_combo.currentIndexChanged.connect(self._on_pair_audit_genome_changed)
         right_form.addRow("Audit Genome", self.pair_audit_genome_combo)
 
-        self.pair_audit_summary_label = QLabel("Select an audit genome to view cached pair summaries.")
-        self.pair_audit_summary_label.setWordWrap(True)
-        self.pair_audit_summary_label.setMaximumWidth(520)
-        right_form.addRow("Audit Summary", self.pair_audit_summary_label)
+        self.pair_audit_summary_default_text = "Select an audit genome to view cached pair summaries."
 
         self.pair_status_label = QLabel(
             "Pair status is computed live from the two member sequence-asset audits for the selected genome."
@@ -524,18 +577,91 @@ class AssetsTab(QWidget):
         self.pair_status_label.setMaximumWidth(520)
         right_form.addRow("Status Rule", self.pair_status_label)
 
-        # [P0057f-r2] begin
-        self.pair_audit_hits_list = QListWidget(self)
-        self.pair_audit_hits_list.setMinimumHeight(140)
-        self.pair_audit_hits_list.itemDoubleClicked.connect(
+        # [P0290] begin: structured Audit Results replaces raw summary label + hit list
+        audit_results_group = QGroupBox("Audit Results")
+        audit_results_layout = QVBoxLayout(audit_results_group)
+        audit_results_layout.setContentsMargins(8, 8, 8, 8)
+        audit_results_layout.setSpacing(6)
+
+        self.pair_audit_summary_caption = QLabel(self.pair_audit_summary_default_text, audit_results_group)
+        self.pair_audit_summary_caption.setWordWrap(True)
+        audit_results_layout.addWidget(self.pair_audit_summary_caption)
+
+        top_form = QFormLayout()
+        top_form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        top_form.setHorizontalSpacing(12)
+        top_form.setVerticalSpacing(2)
+        self.pair_audit_genome_value = QLabel("-", audit_results_group)
+        self.pair_audit_status_value = QLabel("-", audit_results_group)
+        top_form.addRow("Genome", self.pair_audit_genome_value)
+        top_form.addRow("Pair Status", self.pair_audit_status_value)
+        self.pair_audit_top_widget = QWidget(audit_results_group)
+        self.pair_audit_top_widget.setLayout(top_form)
+        audit_results_layout.addWidget(self.pair_audit_top_widget)
+
+        sides_grid = QGridLayout()
+        sides_grid.setHorizontalSpacing(16)
+        sides_grid.setVerticalSpacing(2)
+        side_5p_header = QLabel("5'", audit_results_group)
+        side_3p_header = QLabel("3'", audit_results_group)
+        sides_grid.addWidget(side_5p_header, 0, 1)
+        sides_grid.addWidget(side_3p_header, 0, 2)
+        sides_grid.addWidget(QLabel("Asset", audit_results_group), 1, 0)
+        sides_grid.addWidget(QLabel("Status", audit_results_group), 2, 0)
+        sides_grid.addWidget(QLabel("Hits", audit_results_group), 3, 0)
+        self.pair_audit_left_asset_value = QLabel("-", audit_results_group)
+        self.pair_audit_right_asset_value = QLabel("-", audit_results_group)
+        self.pair_audit_left_status_value = QLabel("-", audit_results_group)
+        self.pair_audit_right_status_value = QLabel("-", audit_results_group)
+        self.pair_audit_left_hits_value = QLabel("-", audit_results_group)
+        self.pair_audit_right_hits_value = QLabel("-", audit_results_group)
+        sides_grid.addWidget(self.pair_audit_left_asset_value, 1, 1)
+        sides_grid.addWidget(self.pair_audit_right_asset_value, 1, 2)
+        sides_grid.addWidget(self.pair_audit_left_status_value, 2, 1)
+        sides_grid.addWidget(self.pair_audit_right_status_value, 2, 2)
+        sides_grid.addWidget(self.pair_audit_left_hits_value, 3, 1)
+        sides_grid.addWidget(self.pair_audit_right_hits_value, 3, 2)
+        self.pair_audit_sides_widget = QWidget(audit_results_group)
+        self.pair_audit_sides_widget.setLayout(sides_grid)
+        audit_results_layout.addWidget(self.pair_audit_sides_widget)
+
+        self.pair_audit_hits_table = QTableWidget(audit_results_group)
+        self.pair_audit_hits_table.setColumnCount(6)
+        self.pair_audit_hits_table.setHorizontalHeaderLabels(
+            ["Side", "Sequence / Contig", "Identity %", "Coverage %", "Position", "Mismatch"]
+        )
+        self.pair_audit_hits_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.pair_audit_hits_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.pair_audit_hits_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.pair_audit_hits_table.verticalHeader().setVisible(False)
+        pair_hits_header = self.pair_audit_hits_table.horizontalHeader()
+        pair_hits_header.setStretchLastSection(False)
+        pair_hits_header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        pair_hits_header.setSectionResizeMode(1, QHeaderView.Stretch)
+        pair_hits_header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        pair_hits_header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        pair_hits_header.setSectionResizeMode(4, QHeaderView.Stretch)
+        pair_hits_header.setSectionResizeMode(5, QHeaderView.ResizeToContents)
+        self.pair_audit_hits_table.setMinimumHeight(140)
+        self.pair_audit_hits_table.itemDoubleClicked.connect(
             lambda item: self._show_alignment_dialog(item.data(Qt.UserRole) or {})
         )
-        right_form.addRow("Hits", self.pair_audit_hits_list)
-        # [P0057f-r2] end
+        audit_results_layout.addWidget(self.pair_audit_hits_table, 1)
+
+        pair_audit_raw_row = QHBoxLayout()
+        pair_audit_raw_row.addStretch(1)
+        self.pair_audit_raw_button = QPushButton("View Raw Audit...", audit_results_group)
+        self.pair_audit_raw_button.clicked.connect(self._show_pair_audit_raw_dialog)
+        pair_audit_raw_row.addWidget(self.pair_audit_raw_button)
+        audit_results_layout.addLayout(pair_audit_raw_row)
+
+        right_form.addRow(audit_results_group)
+        # [P0290] end
 
         right_container = QWidget(self)
         right_container.setLayout(right_form)
-        compact_row.addWidget(right_container, 1)
+        right_container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        compact_row.addWidget(right_container, 13)
 
         pair_layout.addLayout(compact_row)
 
@@ -1308,9 +1434,10 @@ class AssetsTab(QWidget):
 
         if self.pair_list.rowCount() == 0:
             self._clear_pair_editor()
-            self.pair_audit_summary_label.setText("Select an audit genome to view cached pair summaries.")
-            if hasattr(self, "pair_audit_hits_list"):
-                self.pair_audit_hits_list.clear()
+            if hasattr(self, "pair_audit_summary_caption"):
+                self.pair_audit_summary_caption.setText(self.pair_audit_summary_default_text)
+            if hasattr(self, "pair_audit_hits_table"):
+                self._populate_hit_table(self.pair_audit_hits_table, [], include_side=True)
             return
 
         if sync_selection:
@@ -1420,8 +1547,97 @@ class AssetsTab(QWidget):
             "right_audit": right_audit,
         }
 
+    def _apply_sequence_asset_summary(
+        self,
+        audit_row: dict[str, object] | None,
+        *,
+        genome_label: str,
+        asset_display_name: str,
+        asset_kind: str,
+    ) -> None:
+        rows = dict(
+            sequence_asset_summary_rows(
+                genome_label=genome_label,
+                asset_display_name=asset_display_name,
+                asset_kind=asset_kind,
+                audit_row=audit_row,
+            )
+        )
+        self.asset_audit_genome_value.setText(rows.get("Genome", "-"))
+        self.asset_audit_status_value.setText(rows.get("Status", "-"))
+        self.asset_audit_asset_value.setText(rows.get("Asset", "-"))
+        self.asset_audit_role_value.setText(rows.get("Role", "-"))
+        self.asset_audit_hits_value.setText(rows.get("Hits", "-"))
+
+    def _apply_pair_audit_summary(
+        self,
+        *,
+        pair_status: str,
+        genome_label: str,
+        left_label: str,
+        left_audit: dict[str, object] | None,
+        right_label: str,
+        right_audit: dict[str, object] | None,
+    ) -> None:
+        self.pair_audit_genome_value.setText(str(genome_label or "-"))
+        status_text = str(pair_status or "").strip()
+        self.pair_audit_status_value.setText(status_text.upper().replace("-", " ") if status_text else "-")
+        sides = pair_summary_sides(
+            left_label=left_label,
+            left_audit=left_audit,
+            right_label=right_label,
+            right_audit=right_audit,
+        )
+        self.pair_audit_left_asset_value.setText(sides["5'"]["asset"])
+        self.pair_audit_right_asset_value.setText(sides["3'"]["asset"])
+        self.pair_audit_left_status_value.setText(sides["5'"]["status"])
+        self.pair_audit_right_status_value.setText(sides["3'"]["status"])
+        self.pair_audit_left_hits_value.setText(sides["5'"]["hits"])
+        self.pair_audit_right_hits_value.setText(sides["3'"]["hits"])
+
+    def _hit_table_item(self, text: str, hit: dict[str, object]) -> QTableWidgetItem:
+        item = QTableWidgetItem(str(text))
+        item.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
+        item.setData(Qt.UserRole, hit)
+        return item
+
+    def _populate_hit_table(
+        self,
+        table: QTableWidget,
+        hits: list[dict[str, object]],
+        *,
+        include_side: bool = False,
+    ) -> None:
+        table.setRowCount(0)
+        if not hits:
+            table.setRowCount(1)
+            empty_item = QTableWidgetItem("No hits")
+            empty_item.setFlags(Qt.ItemIsEnabled)
+            table.setItem(0, 0, empty_item)
+            table.setSpan(0, 0, 1, table.columnCount())
+            return
+        table.setRowCount(len(hits))
+        for row_index, hit in enumerate(hits):
+            side = str(hit.get("_pair_side") or "") if include_side else ""
+            normalized = normalize_hit_row(hit, side=side)
+            col = 0
+            if include_side:
+                table.setItem(row_index, col, self._hit_table_item(normalized.get("side", "-"), hit))
+                col += 1
+            table.setItem(row_index, col, self._hit_table_item(normalized["sequence"], hit))
+            col += 1
+            table.setItem(row_index, col, self._hit_table_item(normalized["identity"], hit))
+            col += 1
+            table.setItem(row_index, col, self._hit_table_item(normalized["coverage"], hit))
+            col += 1
+            table.setItem(row_index, col, self._hit_table_item(normalized["position"], hit))
+            col += 1
+            table.setItem(row_index, col, self._hit_table_item(normalized["mismatch"], hit))
+        table.resizeColumnsToContents()
+
     def _refresh_sequence_asset_audit_view(self) -> None:
         genome_id = self._selected_asset_audit_genome_id()
+        genome_label = self.asset_audit_genome_combo.currentText().strip() or genome_id
         row_index = self.sequence_asset_table.currentRow()
         selected_asset_id = ""
         if row_index >= 0 and row_index < self.sequence_asset_table.rowCount():
@@ -1429,44 +1645,61 @@ class AssetsTab(QWidget):
             if item is not None:
                 selected_asset_id = str(item.data(Qt.UserRole) or item.text() or "").strip()
         self._sequence_audit_view_rows = []
-        self.asset_audit_hits_list.clear()
+
         if not genome_id:
-            self.asset_audit_summary_label.setText("Select an audit genome to view cached sequence-asset results.")
+            self.asset_audit_summary_caption.setText(self.asset_audit_summary_default_text)
+            self._apply_sequence_asset_summary(None, genome_label="-", asset_display_name="-", asset_kind="")
+            self._populate_hit_table(self.asset_audit_hits_table, [])
             return
+
         for row in self._audit_rows:
             if str(row.get("genome_id") or "") != genome_id:
                 continue
             if selected_asset_id and str(row.get("asset_id") or "") != selected_asset_id:
                 continue
             self._sequence_audit_view_rows.append(row)
-        if self._sequence_audit_view_rows:
-            row = self._sequence_audit_view_rows[0]
-            display_name = str(row.get("asset_display_name") or row.get("asset_id") or "")
-            asset_kind = str(row.get("asset_kind") or "")
-            status = str(row.get("audit_status") or "")
-            exact = int(row.get("exact_hit_count") or 0)
-            near = int(row.get("near_hit_count") or 0)
-            total = int(row.get("total_hit_count") or 0)
-            off_target = str(row.get("off_target_detected") or "")
-            self.asset_audit_summary_label.setText(
-                f"{display_name} [{asset_kind}] on {genome_id}: status={status} | off_target={off_target} | exact={exact} near={near} total={total}"
+
+        asset_row = self._sequence_asset_lookup(selected_asset_id) if selected_asset_id else {}
+        audit_row = self._sequence_audit_view_rows[0] if self._sequence_audit_view_rows else None
+
+        if audit_row is not None:
+            display_name = str(
+                audit_row.get("asset_display_name") or asset_row.get("display_name") or audit_row.get("asset_id") or "-"
             )
-            self._populate_audit_hit_list(self.asset_audit_hits_list, row)
-            return
-        if selected_asset_id:
-            self.asset_audit_summary_label.setText(
+            asset_kind = str(audit_row.get("asset_kind") or asset_row.get("asset_kind") or "")
+            self.asset_audit_summary_caption.setText(f"Cached audit result for {display_name} on {genome_label}.")
+        elif selected_asset_id:
+            display_name = str(asset_row.get("display_name") or selected_asset_id)
+            asset_kind = str(asset_row.get("asset_kind") or "")
+            self.asset_audit_summary_caption.setText(
                 f"No cached audit result for asset={selected_asset_id} on genome={genome_id}."
             )
-            return
-        self.asset_audit_summary_label.setText(f"No cached audit results for genome={genome_id}.")
+        else:
+            display_name = "-"
+            asset_kind = ""
+            self.asset_audit_summary_caption.setText(f"No cached audit results for genome={genome_id}.")
+
+        self._apply_sequence_asset_summary(
+            audit_row,
+            genome_label=genome_label,
+            asset_display_name=display_name,
+            asset_kind=asset_kind,
+        )
+        self._populate_hit_table(self.asset_audit_hits_table, hits_from_audit_row(audit_row))
 
     def _refresh_pair_audit_view(self) -> None:
         genome_id = self._selected_pair_audit_genome_id()
+        genome_label = self.pair_audit_genome_combo.currentText().strip() or genome_id
         self._pair_audit_view_rows = []
-        self.pair_audit_hits_list.clear()
+
         if not genome_id:
-            self.pair_audit_summary_label.setText("Select an audit genome to view cached pair summaries.")
+            self.pair_audit_summary_caption.setText(self.pair_audit_summary_default_text)
+            self._apply_pair_audit_summary(
+                pair_status="-", genome_label="-", left_label="-", left_audit=None, right_label="-", right_audit=None
+            )
+            self._populate_hit_table(self.pair_audit_hits_table, [], include_side=True)
             return
+
         pair_id = ""
         current_row = self.pair_list.currentRow()
         if current_row >= 0:
@@ -1482,63 +1715,81 @@ class AssetsTab(QWidget):
         if pair_row is None and self._pair_rows:
             pair_row = self._pair_rows[0]
         if pair_row is None:
-            self.pair_audit_summary_label.setText("No adaptor pairs registered.")
+            self.pair_audit_summary_caption.setText("No adaptor pairs registered.")
+            self._apply_pair_audit_summary(
+                pair_status="-",
+                genome_label=genome_label,
+                left_label="-",
+                left_audit=None,
+                right_label="-",
+                right_audit=None,
+            )
+            self._populate_hit_table(self.pair_audit_hits_table, [], include_side=True)
             return
+
         summary = self._pair_audit_summary(pair_row, genome_id)
         pair_name = str(pair_row.get("pair_name") or pair_row.get("pair_id") or "")
         left_id = str(pair_row.get("adaptor_5p_asset_id") or "")
         right_id = str(pair_row.get("adaptor_3p_asset_id") or "")
-        left_badge = self._format_asset_audit_badge(summary.get("left_audit"))
-        right_badge = self._format_asset_audit_badge(summary.get("right_audit"))
+        left_asset_row = self._sequence_asset_lookup(left_id)
+        right_asset_row = self._sequence_asset_lookup(right_id)
+        left_label = str(left_asset_row.get("display_name") or left_id or "-")
+        right_label = str(right_asset_row.get("display_name") or right_id or "-")
         self._pair_audit_view_rows.append({"pair_id": str(pair_row.get("pair_id") or ""), **summary})
-        self.pair_audit_summary_label.setText(
-            f"{pair_name} on {genome_id}: pair_status={summary['pair_status']} | 5'={left_id} ({left_badge}) | 3'={right_id} ({right_badge})"
+        self.pair_audit_summary_caption.setText(f"{pair_name} on {genome_label}.")
+        self._apply_pair_audit_summary(
+            pair_status=str(summary["pair_status"]),
+            genome_label=genome_label,
+            left_label=left_label,
+            left_audit=summary.get("left_audit"),
+            right_label=right_label,
+            right_audit=summary.get("right_audit"),
         )
         hits: list[dict[str, object]] = []
-        for hit in self._audit_hits_from_row(summary.get("left_audit")):
+        for hit in hits_from_audit_row(summary.get("left_audit")):
             tagged = dict(hit)
             tagged["_pair_side"] = "5'"
             hits.append(tagged)
-        for hit in self._audit_hits_from_row(summary.get("right_audit")):
+        for hit in hits_from_audit_row(summary.get("right_audit")):
             tagged = dict(hit)
             tagged["_pair_side"] = "3'"
             hits.append(tagged)
-        self._populate_audit_hit_list(self.pair_audit_hits_list, {"summary_json": {"hits": hits}})
+        self._populate_hit_table(self.pair_audit_hits_table, hits, include_side=True)
 
     # [P0057f-r2] begin
-    def _audit_hits_from_row(self, audit_row: dict[str, object] | None) -> list[dict[str, object]]:
-        if not audit_row:
-            return []
-        summary = audit_row.get("summary_json")
-        if isinstance(summary, str):
-            try:
-                summary = json.loads(summary)
-            except Exception:
-                summary = {}
-        if not isinstance(summary, dict):
-            return []
-        hits = summary.get("hits")
-        if isinstance(hits, list):
-            return [dict(row) for row in hits if isinstance(row, dict)]
-        return []
+    def _show_asset_audit_raw_dialog(self) -> None:
+        rows = list(self._sequence_audit_view_rows or [])
+        if not rows:
+            QMessageBox.information(self, "Raw Audit", "No cached audit result is loaded for the current selection.")
+            return
+        self._show_raw_audit_dialog("Raw Sequence Asset Audit", rows[0])
 
-    def _populate_audit_hit_list(self, target_list: QListWidget, audit_row: dict[str, object] | None) -> None:
-        target_list.clear()
-        for hit in self._audit_hits_from_row(audit_row):
-            item = QListWidgetItem(self._hit_row_label(hit))
-            item.setData(Qt.UserRole, hit)
-            target_list.addItem(item)
+    def _show_pair_audit_raw_dialog(self) -> None:
+        if not self._pair_audit_view_rows:
+            QMessageBox.information(self, "Raw Audit", "No cached pair audit summary is loaded for the current selection.")
+            return
+        self._show_raw_audit_dialog("Raw Adaptor Pair Audit", self._pair_audit_view_rows[0])
 
-    def _hit_row_label(self, hit: dict[str, object]) -> str:
-        side = str(hit.get("_pair_side") or "").strip()
-        side_prefix = f"{side} " if side else ""
-        sseqid = str(hit.get("sseqid") or "-")
-        pident = hit.get("pident", "-")
-        qcov = hit.get("qcovhsp", "-")
-        mismatch = hit.get("mismatch", "-")
-        sstart = hit.get("sstart", "-")
-        send = hit.get("send", "-")
-        return f"{side_prefix}{sseqid} | id={pident} | qcov={qcov} | mm={mismatch} | s={sstart}-{send}"
+    def _show_raw_audit_dialog(self, title: str, payload: dict[str, object]) -> None:
+        try:
+            body = json.dumps(payload, indent=2, sort_keys=True, default=str)
+        except (TypeError, ValueError) as exc:
+            body = f"Could not serialize raw audit payload: {type(exc).__name__}: {exc}"
+        dialog = QDialog(self)
+        dialog.setWindowTitle(title)
+        dialog.resize(820, 520)
+        layout = QVBoxLayout(dialog)
+        viewer = QPlainTextEdit(dialog)
+        viewer.setReadOnly(True)
+        viewer.setFont(self._fixed_width_alignment_font())
+        viewer.setPlainText(body)
+        layout.addWidget(viewer)
+        button_box = QDialogButtonBox(QDialogButtonBox.Close, parent=dialog)
+        button_box.rejected.connect(dialog.reject)
+        button_box.accepted.connect(dialog.accept)
+        button_box.button(QDialogButtonBox.Close).clicked.connect(dialog.close)
+        layout.addWidget(button_box)
+        dialog.exec_()
 
     def _fixed_width_alignment_font(self) -> QFont:
         for family in ("Menlo", "Courier New", "Courier"):
@@ -1698,9 +1949,9 @@ class AssetsTab(QWidget):
         self.pair_list.setCurrentCell(-1, -1)
         self.pair_list.blockSignals(False)
         self._clear_pair_editor()
-        self.pair_audit_summary_label.setText("Select an audit genome to view cached pair summaries.")
-        if hasattr(self, "pair_audit_hits_list"):
-            self.pair_audit_hits_list.clear()
+        self.pair_audit_summary_caption.setText(self.pair_audit_summary_default_text)
+        if hasattr(self, "pair_audit_hits_table"):
+            self._populate_hit_table(self.pair_audit_hits_table, [], include_side=True)
 
     def _checked_sequence_asset_ids(self) -> list[str]:
         ids: list[str] = []
