@@ -28,6 +28,7 @@ class ExportDialog(QDialog):
         sample_record: dict[str, Any] | None = None,
         displayed_count: int = 0,
         checked_count: int = 0,
+        adapter_display: str = "",
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Export")
@@ -36,6 +37,7 @@ class ExportDialog(QDialog):
         self._sample_record = dict(sample_record or {})
         self._displayed_count = max(0, int(displayed_count or 0))
         self._checked_count = max(0, int(checked_count or 0))
+        self._adapter_display = str(adapter_display or "").strip() or "Unknown"
 
         self._build_ui()
         self._refresh_preview()
@@ -127,10 +129,16 @@ class ExportDialog(QDialog):
         field_row_2.setSpacing(10)
         self._include_tile_checkbox = QCheckBox("tile", header_group)
         self._include_penalty_checkbox = QCheckBox("penalty", header_group)
+        self._include_adapter_checkbox = QCheckBox("adapter", header_group)
         self._include_tile_checkbox.setChecked(True)
         self._include_penalty_checkbox.setChecked(False)
+        self._include_adapter_checkbox.setChecked(False)
+        self._include_adapter_checkbox.setToolTip(
+            "Include the selected adapter pair name in FASTA headers"
+        )
         field_row_2.addWidget(self._include_tile_checkbox)
         field_row_2.addWidget(self._include_penalty_checkbox)
+        field_row_2.addWidget(self._include_adapter_checkbox)
         field_row_2.addStretch(1)
         header_layout.addLayout(field_row_2)
 
@@ -163,6 +171,7 @@ class ExportDialog(QDialog):
             self._include_target_checkbox,
             self._include_tile_checkbox,
             self._include_penalty_checkbox,
+            self._include_adapter_checkbox,
         ]
         for widget in widgets:
             if hasattr(widget, "toggled"):
@@ -241,6 +250,10 @@ class ExportDialog(QDialog):
             if penalty:
                 parts.append(f"penalty={penalty}")
 
+        if self._include_adapter_checkbox.isChecked():
+            if self._adapter_display:
+                parts.append(f"adapter={self._adapter_display}")
+
         parts.append(arm_suffix)
         return ">" + "|".join([p for p in parts if p])
 
@@ -257,6 +270,7 @@ class ExportDialog(QDialog):
             "include_target": self._include_target_checkbox.isChecked(),
             "include_tile": self._include_tile_checkbox.isChecked(),
             "include_penalty": self._include_penalty_checkbox.isChecked(),
+            "include_adapter": self._include_adapter_checkbox.isChecked(),
         }
 
     def _refresh_preview(self) -> None:

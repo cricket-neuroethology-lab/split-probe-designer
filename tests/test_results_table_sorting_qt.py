@@ -50,7 +50,7 @@ def _qt_app():
 
 class ResultsTableSortingQtTests(unittest.TestCase):
     def test_results_candidate_numeric_sort_and_checked_metadata_stability(self) -> None:
-        _qt_app()
+        self._app = _qt_app()
         from PyQt5.QtCore import Qt
 
         from split_probe_designer.ui.tabs.results_tab import ResultsTab
@@ -102,7 +102,7 @@ class ResultsTableSortingQtTests(unittest.TestCase):
         self.assertEqual(tab.get_checked_candidate_ids(), ["C10"])
 
     def test_saved_results_numeric_sort_and_checked_row_stability(self) -> None:
-        _qt_app()
+        self._app = _qt_app()
         from PyQt5.QtCore import Qt
 
         from split_probe_designer.ui.tabs.results_tab import SavedRunsDialog
@@ -145,6 +145,93 @@ class ResultsTableSortingQtTests(unittest.TestCase):
             self.assertEqual(dialog._table.item(0, 1).text(), "RUN_2")
             self.assertEqual(dialog._table.item(1, 1).text(), "RUN_10")
             self.assertEqual(dialog._checked_run_ids(), ["RUN_10"])
+
+    def test_saved_results_search_case_insensitive_partial_match_and_target_id_fallback(self) -> None:
+        self._app = _qt_app()
+        from split_probe_designer.ui.tabs.results_tab import SavedRunsDialog
+
+        with TemporaryDirectory() as tmp_dir:
+            history_db = Path(tmp_dir) / "history.sqlite3"
+            target_named = _Target("T1", "GbSerT", "ACGT", 4, 4, 0, 0, "ok")
+            target_unnamed = _Target("T2", "", "ACGT", 4, 4, 0, 0, "ok")
+            create_design_run_skeleton(
+                history_db,
+                run_id="RUN_NAMED",
+                output_dir=Path(tmp_dir) / "run_named",
+                targets=[target_named],
+                selector_state=_selector_state(),
+            )
+            create_design_run_skeleton(
+                history_db,
+                run_id="RUN_UNNAMED",
+                output_dir=Path(tmp_dir) / "run_unnamed",
+                targets=[target_unnamed],
+                selector_state=_selector_state(),
+            )
+
+            dialog = SavedRunsDialog(None, history_db_path=str(history_db))
+            self.addCleanup(dialog.close)
+
+            def visible_run_ids() -> list[str]:
+                return [
+                    dialog._table.item(row, 1).text()
+                    for row in range(dialog._table.rowCount())
+                    if not dialog._table.isRowHidden(row)
+                ]
+
+            dialog._search_edit.setText("sert")
+            self.assertEqual(visible_run_ids(), ["RUN_NAMED"])
+
+            dialog._search_edit.setText("T2")
+            self.assertEqual(visible_run_ids(), ["RUN_UNNAMED"])
+
+            dialog._search_edit.setText("")
+            self.assertEqual(sorted(visible_run_ids()), ["RUN_NAMED", "RUN_UNNAMED"])
+
+    def test_saved_results_search_coexists_with_sort_and_preserves_checked_state(self) -> None:
+        self._app = _qt_app()
+        from PyQt5.QtCore import Qt
+
+        from split_probe_designer.ui.tabs.results_tab import SavedRunsDialog
+
+        with TemporaryDirectory() as tmp_dir:
+            history_db = Path(tmp_dir) / "history.sqlite3"
+            target_a = _Target("T1", "GbSerT", "ACGT", 4, 4, 0, 0, "ok")
+            target_b = _Target("T2", "Notch1", "ACGT", 4, 4, 0, 0, "ok")
+            create_design_run_skeleton(
+                history_db,
+                run_id="RUN_SERT",
+                output_dir=Path(tmp_dir) / "run_sert",
+                targets=[target_a],
+                selector_state=_selector_state(),
+            )
+            create_design_run_skeleton(
+                history_db,
+                run_id="RUN_NOTCH",
+                output_dir=Path(tmp_dir) / "run_notch",
+                targets=[target_b],
+                selector_state=_selector_state(),
+            )
+
+            dialog = SavedRunsDialog(None, history_db_path=str(history_db))
+            self.addCleanup(dialog.close)
+
+            for row in range(dialog._table.rowCount()):
+                if dialog._table.item(row, 1).text() == "RUN_NOTCH":
+                    dialog._table.item(row, 0).setCheckState(Qt.Checked)
+
+            dialog._sort_by_column(1)
+            dialog._search_edit.setText("sert")
+
+            visible_rows = [row for row in range(dialog._table.rowCount()) if not dialog._table.isRowHidden(row)]
+            self.assertEqual([dialog._table.item(row, 1).text() for row in visible_rows], ["RUN_SERT"])
+
+            # Checked row remains checked (and part of the Append Targets scope)
+            # even though the search filter has hidden it.
+            self.assertEqual(dialog._checked_run_ids(), ["RUN_NOTCH"])
+
+            dialog._search_edit.setText("")
+            self.assertEqual(dialog._checked_run_ids(), ["RUN_NOTCH"])
 
 
 if __name__ == "__main__":

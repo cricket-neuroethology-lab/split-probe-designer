@@ -119,6 +119,15 @@ class SavedRunsDialog(QDialog):
         controls = QHBoxLayout()
         controls.setSpacing(8)
 
+        controls.addWidget(QLabel("Target search:", self))
+        self._search_edit = QLineEdit(self)
+        self._search_edit.setPlaceholderText("Filter by target / gene name")
+        self._search_edit.setClearButtonEnabled(True)
+        self._search_edit.setMinimumWidth(260)
+        self._search_edit.setMaximumWidth(340)
+        self._search_edit.textChanged.connect(self._apply_search_filter)
+        controls.addWidget(self._search_edit)
+
         self._check_all_button = QPushButton("Check all", self)
         self._check_all_button.clicked.connect(self._check_all)
         controls.addWidget(self._check_all_button)
@@ -272,8 +281,24 @@ class SavedRunsDialog(QDialog):
         self._table.resizeRowsToContents()
         if rows:
             self._table.selectRow(0)
+        self._apply_search_filter()
         self._update_summary()
         self._table.horizontalScrollBar().setValue(0)
+
+    def _row_matches_search(self, record: dict[str, Any], query: str) -> bool:
+        if not query:
+            return True
+        target_name = str(record.get("target_name") or "").strip()
+        haystack = target_name or str(record.get("target_id") or "").strip()
+        return query.casefold() in haystack.casefold()
+
+    def _apply_search_filter(self) -> None:
+        if not hasattr(self, "_search_edit"):
+            return
+        query = self._search_edit.text().strip()
+        for row in range(self._table.rowCount()):
+            record = self._row_record(row)
+            self._table.setRowHidden(row, not self._row_matches_search(record, query))
 
     def _sort_by_column(self, column: int) -> None:
         if column == 0:
@@ -286,6 +311,7 @@ class SavedRunsDialog(QDialog):
         self._last_sort_order = order
         self._table.sortItems(column, order)
         self._restyle_rows_for_visible_order()
+        self._apply_search_filter()
         self._capture_selection()
 
     def _row_record(self, row: int) -> dict[str, Any]:
@@ -2125,6 +2151,7 @@ class ResultsTab(QWidget):
             sample_record=sample_record,
             displayed_count=len(self._rows),
             checked_count=len(self.get_checked_candidate_ids()),
+            adapter_display=self._resolve_adapter_display_value(sample_record),
         )
         if dialog.exec_() != dialog.Accepted:
             return
@@ -2284,6 +2311,29 @@ class ResultsTab(QWidget):
         prefix = str(settings.get("prefix") or "").strip()
         return f"{prefix}{target_name}" if prefix else target_name
 
+    def _resolve_adapter_display_value(self, row: dict[str, Any]) -> str:
+        record_selected_pair = (row or {}).get("selected_adaptor_pair") or {}
+        run_context_selected_pair = self._run_context.get("selected_adaptor_pair") or {}
+        return (
+            str((row or {}).get("selected_adaptor_pair_name") or "").strip()
+            or (
+                str(record_selected_pair.get("pair_name") or "").strip()
+                if isinstance(record_selected_pair, dict)
+                else ""
+            )
+            or str((row or {}).get("selected_adaptor_pair_id") or "").strip()
+            or str((row or {}).get("adapter_library_id") or "").strip()
+            or str(self._run_context.get("selected_adaptor_pair_name") or "").strip()
+            or (
+                str(run_context_selected_pair.get("pair_name") or "").strip()
+                if isinstance(run_context_selected_pair, dict)
+                else ""
+            )
+            or str(self._run_context.get("selected_adaptor_pair_id") or "").strip()
+            or str(self._run_context.get("adapter_library_id") or "").strip()
+            or "Unknown"
+        )
+
     def _build_export_header(self, row: dict[str, Any], settings: dict[str, Any], arm_suffix: str) -> str:
         parts: list[str] = []
 
@@ -2318,6 +2368,11 @@ class ResultsTab(QWidget):
             ).strip()
             if penalty:
                 parts.append(f"penalty={penalty}")
+
+        if bool(settings.get("include_adapter")):
+            adapter_display = self._resolve_adapter_display_value(row)
+            if adapter_display:
+                parts.append(f"adapter={adapter_display}")
 
         parts.append(arm_suffix)
         return ">" + "|".join([p for p in parts if p])
