@@ -438,9 +438,10 @@ class AssetsTab(QWidget):
         audit_results_layout.addWidget(self.asset_audit_summary_caption)
 
         summary_form = QFormLayout()
-        summary_form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        summary_form.setContentsMargins(0, 0, 0, 0)
+        summary_form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         summary_form.setHorizontalSpacing(12)
-        summary_form.setVerticalSpacing(2)
+        summary_form.setVerticalSpacing(4)
         self.asset_audit_genome_value = QLabel("-", audit_results_group)
         self.asset_audit_status_value = QLabel("-", audit_results_group)
         self.asset_audit_asset_value = QLabel("-", audit_results_group)
@@ -527,6 +528,48 @@ class AssetsTab(QWidget):
         pair_layout.setContentsMargins(0, 0, 0, 0)
         pair_layout.setSpacing(8)
 
+        # [P306] begin: table-first workflow, matching Sequence Assets ordering
+        self.pair_list = QTableWidget(self)
+        self.pair_list.setColumnCount(8)
+        self.pair_list.setHorizontalHeaderLabels(["", "Pair ID", "Pair Name", "5' Asset", "3' Asset", "Notes", "Audit", "Enabled"])
+        self.pair_list.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.pair_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.pair_list.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.pair_list.verticalHeader().setVisible(False)
+        self.pair_list.horizontalHeader().setStretchLastSection(True)
+        self.pair_list.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.pair_list.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.pair_list.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.pair_list.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.pair_list.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        self.pair_list.horizontalHeader().setSectionResizeMode(5, QHeaderView.Interactive)
+        self.pair_list.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeToContents)
+        self.pair_list.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeToContents)
+        self.pair_list.itemSelectionChanged.connect(lambda: self._on_adaptor_pair_selected(self.pair_list.currentRow()))
+        self.pair_list.setMinimumHeight(260)
+        pair_layout.addWidget(self.pair_list, 1)
+
+        table_button_row = QHBoxLayout()
+        table_button_row.addStretch(1)
+
+        self.pair_check_all_button = QPushButton("Check All")
+        self.pair_check_all_button.clicked.connect(self._check_all_adaptor_pairs)
+        table_button_row.addWidget(self.pair_check_all_button)
+
+        self.pair_uncheck_all_button = QPushButton("Clear Checked")
+        self.pair_uncheck_all_button.clicked.connect(self._clear_checked_adaptor_pairs)
+        table_button_row.addWidget(self.pair_uncheck_all_button)
+
+        self.delete_pair_button = QPushButton("Delete Checked Pairs")
+        self.delete_pair_button.clicked.connect(self._delete_checked_adaptor_pairs)
+        table_button_row.addWidget(self.delete_pair_button)
+
+        self.pair_run_audit_button = QPushButton("Run Audit for Checked Pairs")
+        self.pair_run_audit_button.clicked.connect(self._run_sequence_asset_audit_from_pair_tab)
+        table_button_row.addWidget(self.pair_run_audit_button)
+        pair_layout.addLayout(table_button_row)
+        # [P306] end
+
         compact_row = QHBoxLayout()
         compact_row.setSpacing(20)
 
@@ -570,12 +613,11 @@ class AssetsTab(QWidget):
 
         self.pair_audit_summary_default_text = "Select an audit genome to view cached pair summaries."
 
-        self.pair_status_label = QLabel(
+        # [P307] begin: static pass/fail rule now lives as a tooltip, not a form row,
+        # so it no longer competes with the "Audit Results" heading for vertical space.
+        _pair_status_rule_text = (
             "Pair status is computed live from the two member sequence-asset audits for the selected genome."
         )
-        self.pair_status_label.setWordWrap(True)
-        self.pair_status_label.setMaximumWidth(520)
-        right_form.addRow("Status Rule", self.pair_status_label)
 
         # [P0290] begin: structured Audit Results replaces raw summary label + hit list
         audit_results_group = QGroupBox("Audit Results")
@@ -588,22 +630,32 @@ class AssetsTab(QWidget):
         audit_results_layout.addWidget(self.pair_audit_summary_caption)
 
         top_form = QFormLayout()
-        top_form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        top_form.setContentsMargins(0, 0, 0, 0)
+        top_form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         top_form.setHorizontalSpacing(12)
-        top_form.setVerticalSpacing(2)
+        top_form.setVerticalSpacing(4)
         self.pair_audit_genome_value = QLabel("-", audit_results_group)
         self.pair_audit_status_value = QLabel("-", audit_results_group)
+        self.pair_audit_status_value.setToolTip(_pair_status_rule_text)
+        pair_status_row_label = QLabel("Pair Status", audit_results_group)
+        pair_status_row_label.setToolTip(_pair_status_rule_text)
         top_form.addRow("Genome", self.pair_audit_genome_value)
-        top_form.addRow("Pair Status", self.pair_audit_status_value)
+        top_form.addRow(pair_status_row_label, self.pair_audit_status_value)
         self.pair_audit_top_widget = QWidget(audit_results_group)
         self.pair_audit_top_widget.setLayout(top_form)
         audit_results_layout.addWidget(self.pair_audit_top_widget)
+        # [P307] end
 
         sides_grid = QGridLayout()
+        sides_grid.setContentsMargins(0, 0, 0, 0)
         sides_grid.setHorizontalSpacing(16)
-        sides_grid.setVerticalSpacing(2)
+        sides_grid.setVerticalSpacing(4)
         side_5p_header = QLabel("5'", audit_results_group)
         side_3p_header = QLabel("3'", audit_results_group)
+        side_header_font = side_5p_header.font()
+        side_header_font.setBold(True)
+        side_5p_header.setFont(side_header_font)
+        side_3p_header.setFont(side_header_font)
         sides_grid.addWidget(side_5p_header, 0, 1)
         sides_grid.addWidget(side_3p_header, 0, 2)
         sides_grid.addWidget(QLabel("Asset", audit_results_group), 1, 0)
@@ -665,53 +717,28 @@ class AssetsTab(QWidget):
 
         pair_layout.addLayout(compact_row)
 
-        self.pair_list = QTableWidget(self)
-        self.pair_list.setColumnCount(8)
-        self.pair_list.setHorizontalHeaderLabels(["", "Pair ID", "Pair Name", "5' Asset", "3' Asset", "Notes", "Audit", "Enabled"])
-        self.pair_list.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.pair_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.pair_list.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.pair_list.verticalHeader().setVisible(False)
-        self.pair_list.horizontalHeader().setStretchLastSection(True)
-        self.pair_list.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.pair_list.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.pair_list.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.pair_list.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        self.pair_list.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        self.pair_list.horizontalHeader().setSectionResizeMode(5, QHeaderView.Interactive)
-        self.pair_list.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeToContents)
-        self.pair_list.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeToContents)
-        self.pair_list.itemSelectionChanged.connect(lambda: self._on_adaptor_pair_selected(self.pair_list.currentRow()))
-        self.pair_list.setMinimumHeight(260)
-        pair_layout.addWidget(self.pair_list, 1)
-
-        button_row = QHBoxLayout()
-        button_row.addStretch(1)
-
-        self.pair_check_all_button = QPushButton("Check All")
-        self.pair_check_all_button.clicked.connect(self._check_all_adaptor_pairs)
-        button_row.addWidget(self.pair_check_all_button)
-
-        self.pair_uncheck_all_button = QPushButton("Clear Checked")
-        self.pair_uncheck_all_button.clicked.connect(self._clear_checked_adaptor_pairs)
-        button_row.addWidget(self.pair_uncheck_all_button)
+        # [P306] begin: detail-level buttons, separate from table-level buttons above
+        detail_button_row = QHBoxLayout()
+        detail_button_row.addStretch(1)
 
         self.new_pair_button = QPushButton("New Pair")
         self.new_pair_button.clicked.connect(self._start_new_pair)
-        button_row.addWidget(self.new_pair_button)
+        detail_button_row.addWidget(self.new_pair_button)
 
         self.create_pair_button = QPushButton("Save / Update Pair")
         self.create_pair_button.clicked.connect(self._create_or_update_adaptor_pair)
-        button_row.addWidget(self.create_pair_button)
+        detail_button_row.addWidget(self.create_pair_button)
+        pair_layout.addLayout(detail_button_row)
+        # [P306] end
 
-        self.delete_pair_button = QPushButton("Delete Checked Pairs")
-        self.delete_pair_button.clicked.connect(self._delete_checked_adaptor_pairs)
-        button_row.addWidget(self.delete_pair_button)
-
-        self.pair_run_audit_button = QPushButton("Run Audit for Checked Pairs")
-        self.pair_run_audit_button.clicked.connect(self._run_sequence_asset_audit_from_pair_tab)
-        button_row.addWidget(self.pair_run_audit_button)
-        pair_layout.addLayout(button_row)
+        # [P307] begin: pair_status_label is dynamic Save/Delete/Audit feedback only,
+        # positioned full-width at tab root, mirroring sequence_asset_status_label.
+        self.pair_status_label = QLabel(
+            "Select or create an adaptor pair, then Save/Update, Delete, or run an audit to see status here."
+        )
+        self.pair_status_label.setWordWrap(True)
+        pair_layout.addWidget(self.pair_status_label)
+        # [P307] end
 
         layout.addLayout(pair_layout, 1)
         return tab
