@@ -110,6 +110,17 @@ def _ensure_run_target_annotation_table(connection: sqlite3.Connection) -> None:
         """
     )
 
+    # [P312] begin
+    existing_run_annotation_columns = {
+        str(row["name"])
+        for row in connection.execute("PRAGMA table_info(run_target_annotation)").fetchall()
+    }
+    if "exclude_design" not in existing_run_annotation_columns:
+        connection.execute(
+            "ALTER TABLE run_target_annotation ADD COLUMN exclude_design INTEGER NOT NULL DEFAULT 0"
+        )
+    # [P312] end
+
 
 def _insert_run_target_annotation_rows(
     connection: sqlite3.Connection,
@@ -140,9 +151,10 @@ def _insert_run_target_annotation_rows(
                 start_1based,
                 end_1based,
                 label,
-                sort_order
+                sort_order,
+                exclude_design
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 int(run_pk),
@@ -152,6 +164,7 @@ def _insert_run_target_annotation_rows(
                 end_1based,
                 str(row.get("label") or "").strip(),
                 int(row.get("sort_order") or index),
+                1 if bool(row.get("exclude_design")) else 0,
             ),
         )
 
@@ -213,7 +226,8 @@ def list_run_target_annotations(
                 a.start_1based,
                 a.end_1based,
                 a.label,
-                a.sort_order
+                a.sort_order,
+                a.exclude_design
             FROM run_target_annotation AS a
             JOIN run AS r
               ON r.run_pk = a.run_pk
@@ -223,7 +237,12 @@ def list_run_target_annotations(
             """,
             params,
         ).fetchall()
-        return [dict(row) for row in rows]
+        normalized_rows = []
+        for row in rows:
+            record = dict(row)
+            record["exclude_design"] = bool(int(record.get("exclude_design") or 0))
+            normalized_rows.append(record)
+        return normalized_rows
     finally:
         connection.close()
 # [P202c] end
@@ -319,6 +338,47 @@ def _ensure_full_probe_single_structure_qc_tables(connection: sqlite3.Connection
         """
     )
 
+    # [P311] begin
+    # These columns were added after the table's original release. The
+    # adapter payload (FullProbeSingleResult) has always included them, but
+    # the table/INSERT/SELECT did not, so they were silently dropped before
+    # ever reaching sqlite. ALTER TABLE here backfills existing databases;
+    # for brand-new databases this also fires immediately after CREATE TABLE.
+    existing_structure_columns = {
+        str(row["name"])
+        for row in connection.execute(
+            "PRAGMA table_info(full_probe_single_structure_qc)"
+        ).fetchall()
+    }
+    structure_alter_map = {
+        "mfe_kcal_mol": "ALTER TABLE full_probe_single_structure_qc ADD COLUMN mfe_kcal_mol REAL",
+        "structure_dot_bracket": (
+            "ALTER TABLE full_probe_single_structure_qc "
+            "ADD COLUMN structure_dot_bracket TEXT NOT NULL DEFAULT ''"
+        ),
+        "paired_count": (
+            "ALTER TABLE full_probe_single_structure_qc "
+            "ADD COLUMN paired_count INTEGER NOT NULL DEFAULT 0"
+        ),
+        "unpaired_count": (
+            "ALTER TABLE full_probe_single_structure_qc "
+            "ADD COLUMN unpaired_count INTEGER NOT NULL DEFAULT 0"
+        ),
+        "paired_fraction": "ALTER TABLE full_probe_single_structure_qc ADD COLUMN paired_fraction REAL",
+        "max_stem_bp": (
+            "ALTER TABLE full_probe_single_structure_qc "
+            "ADD COLUMN max_stem_bp INTEGER NOT NULL DEFAULT 0"
+        ),
+        "max_loop_nt": (
+            "ALTER TABLE full_probe_single_structure_qc "
+            "ADD COLUMN max_loop_nt INTEGER NOT NULL DEFAULT 0"
+        ),
+    }
+    for column_name, ddl in structure_alter_map.items():
+        if column_name not in existing_structure_columns:
+            connection.execute(ddl)
+    # [P311] end
+
     old_exists = connection.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='nupack_single_probe_qc'"
     ).fetchone()
@@ -410,12 +470,19 @@ def upsert_full_probe_single_structure_qc(
                 self_structure_summary,
                 score_before_self_structure,
                 score_after_self_structure,
+                mfe_kcal_mol,
+                structure_dot_bracket,
+                paired_count,
+                unpaired_count,
+                paired_fraction,
+                max_stem_bp,
+                max_loop_nt,
                 is_rejected_by_self_structure,
                 detail_json,
                 created_at,
                 updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(run_id, probe_id, engine) DO UPDATE SET
                 target_id = excluded.target_id,
                 probe_seq_full_sha256 = excluded.probe_seq_full_sha256,
@@ -425,6 +492,13 @@ def upsert_full_probe_single_structure_qc(
                 self_structure_summary = excluded.self_structure_summary,
                 score_before_self_structure = excluded.score_before_self_structure,
                 score_after_self_structure = excluded.score_after_self_structure,
+                mfe_kcal_mol = excluded.mfe_kcal_mol,
+                structure_dot_bracket = excluded.structure_dot_bracket,
+                paired_count = excluded.paired_count,
+                unpaired_count = excluded.unpaired_count,
+                paired_fraction = excluded.paired_fraction,
+                max_stem_bp = excluded.max_stem_bp,
+                max_loop_nt = excluded.max_loop_nt,
                 is_rejected_by_self_structure = excluded.is_rejected_by_self_structure,
                 detail_json = excluded.detail_json,
                 updated_at = excluded.updated_at
@@ -441,6 +515,13 @@ def upsert_full_probe_single_structure_qc(
                 str(self_structure_summary),
                 float(score_before_self_structure),
                 float(score_after_self_structure),
+                None if mfe_kcal_mol is None else float(mfe_kcal_mol),
+                str(structure_dot_bracket or ""),
+                int(paired_count or 0),
+                int(unpaired_count or 0),
+                None if paired_fraction is None else float(paired_fraction),
+                int(max_stem_bp or 0),
+                int(max_loop_nt or 0),
                 1 if bool(is_rejected_by_self_structure) else 0,
                 detail_payload,
                 now,
@@ -448,6 +529,31 @@ def upsert_full_probe_single_structure_qc(
             ),
         )
         connection.commit()
+
+        # [P311] Verify the row actually persisted with the fields we just
+        # wrote, instead of silently reporting success when a future schema
+        # drift (e.g. a column dropped again) would otherwise swallow data.
+        verify_row = connection.execute(
+            """
+            SELECT mfe_kcal_mol, structure_dot_bracket, paired_count,
+                   unpaired_count, paired_fraction, max_stem_bp, max_loop_nt
+            FROM full_probe_single_structure_qc
+            WHERE run_id = ? AND probe_id = ? AND engine = ?
+            """,
+            (str(run_id).strip(), str(probe_id).strip(), str(engine).strip() or "unknown"),
+        ).fetchone()
+        if verify_row is None:
+            raise RuntimeError(
+                "full_probe_single_structure_qc upsert verification failed: "
+                f"no row found for run_id={run_id!r} probe_id={probe_id!r} engine={engine!r}"
+            )
+        if int(verify_row["paired_count"]) != int(paired_count or 0):
+            raise RuntimeError(
+                "full_probe_single_structure_qc upsert verification failed: "
+                f"paired_count mismatch for run_id={run_id!r} probe_id={probe_id!r} "
+                f"engine={engine!r} (expected {int(paired_count or 0)}, "
+                f"stored {int(verify_row['paired_count'])})"
+            )
     finally:
         connection.close()
 
@@ -474,6 +580,13 @@ def list_full_probe_single_structure_qc(
                 self_structure_summary,
                 score_before_self_structure,
                 score_after_self_structure,
+                mfe_kcal_mol,
+                structure_dot_bracket,
+                paired_count,
+                unpaired_count,
+                paired_fraction,
+                max_stem_bp,
+                max_loop_nt,
                 is_rejected_by_self_structure,
                 detail_json,
                 created_at,

@@ -137,11 +137,22 @@ class DesignParametersDialog(QDialog):
         self,
         title: str,
         rows: list[tuple[str, QWidget]],
+        *,
+        footer_widget: QWidget | None = None,
     ) -> QGroupBox:
         group = QGroupBox(title)
-        root = QHBoxLayout(group)
-        root.setContentsMargins(12, 12, 12, 12)
-        root.setSpacing(20)
+        # [P318] The two-column parameter rows live in their own horizontal
+        # sub-layout so an optional full-width footer_widget (explanatory
+        # text) can be added below them, spanning the whole group instead of
+        # being squeezed into one narrow column. Callers that don't pass
+        # footer_widget (sweep/search/primer3 groups) are laid out exactly
+        # as before -- this only adds an extra (invisible) layout level.
+        outer = QVBoxLayout(group)
+        outer.setContentsMargins(12, 12, 12, 12)
+        outer.setSpacing(8)
+
+        columns_row = QHBoxLayout()
+        columns_row.setSpacing(20)
 
         left_form = QFormLayout()
         left_form.setContentsMargins(0, 0, 0, 0)
@@ -162,8 +173,13 @@ class DesignParametersDialog(QDialog):
         for label, widget in right_rows:
             right_form.addRow(label, widget)
 
-        root.addLayout(left_form, 1)
-        root.addLayout(right_form, 1)
+        columns_row.addLayout(left_form, 1)
+        columns_row.addLayout(right_form, 1)
+        outer.addLayout(columns_row)
+
+        if footer_widget is not None:
+            outer.addWidget(footer_widget)
+
         return group
 
     def _ordered_spinbox_guard(
@@ -200,54 +216,66 @@ class DesignParametersDialog(QDialog):
         self.half_len_min = QSpinBox(self)
         self.half_len_min.setRange(1, 200)
 
-        self.half_len_pref = QSpinBox(self)
-        self.half_len_pref.setRange(1, 200)
-
         self.half_len_max = QSpinBox(self)
         self.half_len_max.setRange(1, 200)
 
         self.scan_step = QSpinBox(self)
         self.scan_step.setRange(1, 50)
 
-        self.fixed_gap_length_label = QLabel("2 nt", self)
-        self.fixed_gap_length_label.setWordWrap(True)
+        # [P310] begin: gap length was a read-only "2 nt" label here while the
+        # algorithm's gap_nt was only ever editable via the unreachable
+        # DesignSearchSettingsDialog. Now editable directly.
+        self.gap_nt = QSpinBox(self)
+        self.gap_nt.setRange(1, 8)
+        self.gap_nt.setKeyboardTracking(False)
+
+        self.max_homopolymer_nt = QSpinBox(self)
+        self.max_homopolymer_nt.setRange(2, 20)
+
+        self.low_complexity_entropy_min = QDoubleSpinBox(self)
+        self.low_complexity_entropy_min.setDecimals(2)
+        self.low_complexity_entropy_min.setSingleStep(0.05)
+        self.low_complexity_entropy_min.setRange(0.00, 4.00)
+
+        self.repeat_motif_2mer = QSpinBox(self)
+        self.repeat_motif_2mer.setRange(2, 20)
+
+        self.repeat_motif_3mer = QSpinBox(self)
+        self.repeat_motif_3mer.setRange(2, 20)
+
+        self.repeat_motif_4mer = QSpinBox(self)
+        self.repeat_motif_4mer.setRange(2, 20)
+        # [P310] end
 
         self.derived_full_len_min_label = QLabel("N/A", self)
-        self.derived_full_len_pref_label = QLabel("N/A", self)
         self.derived_full_len_max_label = QLabel("N/A", self)
 
         self.half_len_min.setKeyboardTracking(False)
-        self.half_len_pref.setKeyboardTracking(False)
         self.half_len_max.setKeyboardTracking(False)
 
         # [P0060b-r4g] begin
+        # [P315-1] half_len_pref_nt was removed from the public UI (it never
+        # reached the candidate-generation engine, which sweeps the full
+        # min..max range with no preference bias -- see
+        # docs/algorithm_audit_v2.md). Only a plain min<=max ordering guard
+        # remains.
         self.half_len_min.editingFinished.connect(
-            lambda: self._enforce_int_triplet(
+            lambda: self._enforce_int_pair(
                 self.half_len_min,
-                self.half_len_pref,
                 self.half_len_max,
                 changed="min",
             )
         )
-        self.half_len_pref.editingFinished.connect(
-            lambda: self._enforce_int_triplet(
-                self.half_len_min,
-                self.half_len_pref,
-                self.half_len_max,
-                changed="pref",
-            )
-        )
         self.half_len_max.editingFinished.connect(
-            lambda: self._enforce_int_triplet(
+            lambda: self._enforce_int_pair(
                 self.half_len_min,
-                self.half_len_pref,
                 self.half_len_max,
                 changed="max",
             )
         )
         # [P0060b-r4g] end
 
-        for widget in (self.half_len_min, self.half_len_pref, self.half_len_max):
+        for widget in (self.half_len_min, self.half_len_max, self.gap_nt):
             widget.valueChanged.connect(self._update_geometry_summary_labels)
             widget.valueChanged.connect(self._update_summary_label)
 
@@ -255,13 +283,16 @@ class DesignParametersDialog(QDialog):
             "Split-probe Geometry / Sweep",
             [
                 ("Target-complementary arm length min (nt per side)", self.half_len_min),
-                ("Target-complementary arm length preferred (nt per side)", self.half_len_pref),
                 ("Target-complementary arm length max (nt per side)", self.half_len_max),
-                ("Gap length (fixed)", self.fixed_gap_length_label),
+                ("Gap length (nt)", self.gap_nt),
                 ("Full-probe length min (derived)", self.derived_full_len_min_label),
-                ("Full-probe length preferred (derived)", self.derived_full_len_pref_label),
                 ("Full-probe length max (derived)", self.derived_full_len_max_label),
                 ("Sweep step (nt)", self.scan_step),
+                ("Max homopolymer nt", self.max_homopolymer_nt),
+                ("Low-complexity entropy min", self.low_complexity_entropy_min),
+                ("Repeat motif min repeats (2-mer)", self.repeat_motif_2mer),
+                ("Repeat motif min repeats (3-mer)", self.repeat_motif_3mer),
+                ("Repeat motif min repeats (4-mer)", self.repeat_motif_4mer),
             ],
         )
         self._update_geometry_summary_labels()
@@ -280,6 +311,30 @@ class DesignParametersDialog(QDialog):
         self.max_hsps = QSpinBox(self)
         self.max_hsps.setRange(1, 100)
 
+        # [P310] begin: previously only editable via the unreachable
+        # DesignSearchSettingsDialog.
+        # [P315-2] "Report all alignments (-a)" was removed from this group:
+        # _run_bowtie2() never read it and always used a fixed -k contract
+        # (see docs/algorithm_audit_v2.md). Tile screening only needs to
+        # distinguish <=1 hit from >=2 hits, which -k already provides; -a
+        # would not change screening results and can blow up runtime/output
+        # for multi-copy queries.
+        self.bowtie2_no_unaligned = QCheckBox("Suppress unaligned records (--no-unal)", self)
+
+        self.bowtie2_alignment_mode = QComboBox(self)
+        self.bowtie2_alignment_mode.addItems(["end-to-end", "local"])
+
+        self.bowtie2_sensitivity_preset = QComboBox(self)
+        self.bowtie2_sensitivity_preset.addItems(
+            ["very-sensitive", "sensitive", "fast", "very-fast"]
+        )
+
+        self.blast_dust = QComboBox(self)
+        self.blast_dust.addItems(["no", "yes"])
+
+        self.blast_soft_masking = QComboBox(self)
+        self.blast_soft_masking.addItems(["false", "true"])
+        # [P310] end
 
         return self._build_two_column_group(
             "Search / Off-target",
@@ -287,6 +342,11 @@ class DesignParametersDialog(QDialog):
                 ("Percent identity", self.percent_identity),
                 ("Query coverage", self.query_coverage),
                 ("Max HSPs", self.max_hsps),
+                ("Bowtie2 alignment mode", self.bowtie2_alignment_mode),
+                ("Bowtie2 sensitivity preset", self.bowtie2_sensitivity_preset),
+                ("", self.bowtie2_no_unaligned),
+                ("BLAST dust", self.blast_dust),
+                ("BLAST soft masking", self.blast_soft_masking),
             ],
         )
 
@@ -369,105 +429,206 @@ class DesignParametersDialog(QDialog):
         self.full_probe_qc_engine_combo.setCurrentIndex(engine_index if engine_index >= 0 else 0)
         self.full_probe_qc_engine_combo.currentIndexChanged.connect(self._on_engine_changed)
 
+        # [P313] alert/reference thresholds are now actually passed through
+        # to the RNAstructure/ViennaRNA adapters (single_warn_threshold /
+        # single_reject_threshold in design_run_stub.py's full-probe QC call)
+        # -- previously these fields existed but the adapters always used
+        # their own hardcoded 3.0/8.0 kcal/mol-magnitude defaults regardless
+        # of what was entered here. Those hardcoded values are now this
+        # field's defaults, so existing behavior is unchanged until adjusted.
         self.structure_alert_threshold = QDoubleSpinBox(self)
         self.structure_alert_threshold.setRange(0.0, 100000.0)
         self.structure_alert_threshold.setDecimals(2)
 
-        self.structure_reject_threshold = QDoubleSpinBox(self)
-        self.structure_reject_threshold.setRange(0.0, 100000.0)
-        self.structure_reject_threshold.setDecimals(2)
-
-        self.structure_penalty_weight = QDoubleSpinBox(self)
-        self.structure_penalty_weight.setRange(0.0, 100000.0)
-        self.structure_penalty_weight.setDecimals(2)
+        # [P314-5] Renamed from "Reject threshold": audited and confirmed
+        # this value has never acted as a hard-reject boundary (the
+        # candidate that produced it was already selected into the subset
+        # before structure QC runs -- see _select_qc_candidate_subset's
+        # docstring) and per P314B never will. It is purely the quality
+        # ceiling structure_component_score is normalized against.
+        self.structure_score_reference = QDoubleSpinBox(self)
+        self.structure_score_reference.setRange(0.0, 100000.0)
+        self.structure_score_reference.setDecimals(2)
 
         self.structure_engine_note = QLabel(self)
         self.structure_engine_note.setWordWrap(True)
 
         for widget in (
             self.structure_alert_threshold,
-            self.structure_reject_threshold,
-            self.structure_penalty_weight,
+            self.structure_score_reference,
         ):
             widget.valueChanged.connect(self._update_summary_label)
 
+        # [P318] The explanation label is placed as a full-width footer
+        # below the parameter rows (via footer_widget) rather than as a
+        # narrow-column form row -- see _build_two_column_group.
         group = self._build_two_column_group(
             "Full-probe Structure QC",
             [
                 ("Engine", self.full_probe_qc_engine_combo),
-                ("Alert threshold (raw score)", self.structure_alert_threshold),
-                ("Reject threshold (raw score)", self.structure_reject_threshold),
-                ("Penalty weight", self.structure_penalty_weight),
-                ("", self.structure_engine_note),
+                ("Alert threshold (self-structure |MFE|, kcal/mol)", self.structure_alert_threshold),
+                ("Structure score reference (quality ceiling, |MFE| kcal/mol)", self.structure_score_reference),
             ],
+            footer_widget=self.structure_engine_note,
         )
         self._structure_qc_group = group
         self._update_structure_qc_visibility()
         return group
 
     def _build_scoring_group(self) -> QGroupBox:
-        # Keep hidden compatibility widgets for existing presets / working JSON.
-        self.offtarget_penalty = QDoubleSpinBox(self)
-        self.offtarget_penalty.setRange(0.0, 1000.0)
-        self.offtarget_penalty.setDecimals(2)
-        self.offtarget_penalty.hide()
+        # [P313] begin -- weighted_score_v1 contract.
+        # Replaces the old tm_penalty/gc_penalty/primer3_penalty_weight/
+        # tm_balance_penalty_weight/gc_balance_penalty_weight/
+        # structure_qc_penalty_weight scheme, which (per
+        # docs/phase1_audit_P313A_P313B.md) added raw values of mismatched
+        # units together, assumed an undocumented "GC 50% is ideal" target
+        # with no basis in any parameter, and had a structure-quality term
+        # that was silently always 0 (it read detail_json keys the adapters
+        # never actually wrote). Off-target and GC are hard filters only
+        # (confirmed: post-filter off-target hits are 0/1-valued only and
+        # repeat-motif count is always 0 among survivors -- neither carries
+        # continuous information worth scoring; GC has no preferred-value
+        # parameter anywhere in this codebase) and are intentionally not
+        # weighted-scoring components here.
+        #
+        # Each quality weight applies to a component already normalized to
+        # [0, 1] by design_run_stub.py (see _tm_component_quality /
+        # _primer3_component_quality / _repeat_component_quality /
+        # _structure_component_quality) -- the weights only control relative
+        # importance in the weighted average, not units. Defaults are equal
+        # (1.0 each): no component's existing default weight had a
+        # documented rationale, so this starts from a neutral baseline the
+        # user is expected to tune rather than inheriting arbitrary values.
+        self.tm_quality_weight = QDoubleSpinBox(self)
+        self.tm_quality_weight.setRange(0.0, 100.0)
+        self.tm_quality_weight.setDecimals(2)
+        self.tm_quality_weight.setValue(1.0)
 
-        self.tm_penalty = QDoubleSpinBox(self)
-        self.tm_penalty.setRange(0.0, 1000.0)
-        self.tm_penalty.setDecimals(2)
+        self.primer3_quality_weight = QDoubleSpinBox(self)
+        self.primer3_quality_weight.setRange(0.0, 100.0)
+        self.primer3_quality_weight.setDecimals(2)
+        self.primer3_quality_weight.setValue(1.0)
 
-        self.gc_penalty = QDoubleSpinBox(self)
-        self.gc_penalty.setRange(0.0, 1000.0)
-        self.gc_penalty.setDecimals(2)
+        self.repeat_quality_weight = QDoubleSpinBox(self)
+        self.repeat_quality_weight.setRange(0.0, 100.0)
+        self.repeat_quality_weight.setDecimals(2)
+        self.repeat_quality_weight.setValue(1.0)
 
-        self.repeat_penalty = QDoubleSpinBox(self)
-        self.repeat_penalty.setRange(0.0, 1000.0)
-        self.repeat_penalty.setDecimals(2)
-        self.repeat_penalty.hide()
+        self.structure_quality_weight = QDoubleSpinBox(self)
+        self.structure_quality_weight.setRange(0.0, 100.0)
+        self.structure_quality_weight.setDecimals(2)
+        self.structure_quality_weight.setValue(1.0)
 
-        self.primer3_penalty_weight = QDoubleSpinBox(self)
-        self.primer3_penalty_weight.setRange(0.0, 1000.0)
-        self.primer3_penalty_weight.setDecimals(2)
-        self.primer3_penalty_weight.setValue(1.0)
+        # [P318] Static explanation, full width (see footer_widget below) --
+        # separate from scoring_weight_total_label, which stays a short,
+        # dynamically-updated status line.
+        self.scoring_explanation_label = QLabel(
+            "Selection score is calculated from Tm, Primer3 structure, and "
+            "repeat/complexity quality. Weights do not need to sum to 1 or 100; "
+            "the weighted sum is normalized by the sum of active weights. "
+            "Full-probe structure quality is evaluated after subset selection "
+            "and contributes only to structure_adjusted_score -- it does not "
+            "change candidate selection or Rank.",
+            self,
+        )
+        self.scoring_explanation_label.setWordWrap(True)
 
-        self.tm_balance_penalty_weight = QDoubleSpinBox(self)
-        self.tm_balance_penalty_weight.setRange(0.0, 1000.0)
-        self.tm_balance_penalty_weight.setDecimals(2)
-        self.tm_balance_penalty_weight.setValue(0.8)
+        self.scoring_weight_total_label = QLabel(self)
+        self.scoring_weight_total_label.setWordWrap(True)
 
-        self.gc_balance_penalty_weight = QDoubleSpinBox(self)
-        self.gc_balance_penalty_weight.setRange(0.0, 1000.0)
-        self.gc_balance_penalty_weight.setDecimals(2)
-        self.gc_balance_penalty_weight.setValue(0.4)
+        for widget in (
+            self.tm_quality_weight,
+            self.primer3_quality_weight,
+            self.repeat_quality_weight,
+            self.structure_quality_weight,
+        ):
+            widget.valueChanged.connect(self._update_scoring_weight_total_label)
+            widget.valueChanged.connect(self._update_summary_label)
 
-        self.structure_qc_penalty_weight = QDoubleSpinBox(self)
-        self.structure_qc_penalty_weight.setRange(0.0, 1000.0)
-        self.structure_qc_penalty_weight.setDecimals(2)
-        self.structure_qc_penalty_weight.setValue(1.2)
+        # [P314A] Fixed-reference normalization: primer3_quality =
+        # clamp(1 - primer3_penalty / 150.0, 0, 1). 150.0 is not an
+        # arbitrary/provisional placeholder -- it is the empirical average
+        # per-run p95 of primer3_penalty (excluding the sentinel-value
+        # candidates rejected by primer3_metrics_valid) measured across a
+        # read-only audit of 132 real run_db.sqlite3 files (clean per-run
+        # p95 ranged 127.32-157.31; see docs/phase1_audit_P314A_P314D.md).
+        # Run-relative min-max normalization was evaluated and rejected: a
+        # single sentinel-valued candidate (observed in 13% of audited
+        # runs before the P314A0 fix) would compress an entire run's
+        # population to ~1.0 under min-max scaling.
+        self.primer3_penalty_reference_max = QDoubleSpinBox(self)
+        self.primer3_penalty_reference_max.setRange(1.0, 100000.0)
+        self.primer3_penalty_reference_max.setDecimals(1)
+        self.primer3_penalty_reference_max.setValue(150.0)
+
+        self._update_scoring_weight_total_label()
+
+        # [P318] Explanation + weight-total status stack full-width below
+        # the parameter rows, instead of being squeezed into the narrow
+        # right-hand form column -- see _build_two_column_group.
+        footer = QWidget(self)
+        footer_layout = QVBoxLayout(footer)
+        footer_layout.setContentsMargins(0, 0, 0, 0)
+        footer_layout.setSpacing(4)
+        footer_layout.addWidget(self.scoring_explanation_label)
+        footer_layout.addWidget(self.scoring_weight_total_label)
 
         return self._build_two_column_group(
-            "Scoring / Ranking",
+            "Scoring Weights (weighted_score_v1)",
             [
-                ("Tm penalty", self.tm_penalty),
-                ("GC penalty", self.gc_penalty),
-                ("Primer3 weight", self.primer3_penalty_weight),
-                ("Tm balance weight", self.tm_balance_penalty_weight),
-                ("GC balance weight", self.gc_balance_penalty_weight),
-                ("Structure QC weight", self.structure_qc_penalty_weight),
+                ("Tm quality weight", self.tm_quality_weight),
+                ("Primer3 structure quality weight", self.primer3_quality_weight),
+                ("Repeat/complexity quality weight", self.repeat_quality_weight),
+                ("Full-probe structure quality weight", self.structure_quality_weight),
+                ("Primer3 penalty reference (empirical multi-run p95)", self.primer3_penalty_reference_max),
             ],
+            footer_widget=footer,
         )
+
+    def _update_scoring_weight_total_label(self) -> None:
+        # [P318] Short dynamic status line only -- the "weights need not sum
+        # to 100" explanation now lives once, statically, in
+        # scoring_explanation_label above it.
+        total = (
+            float(self.tm_quality_weight.value())
+            + float(self.primer3_quality_weight.value())
+            + float(self.repeat_quality_weight.value())
+            + float(self.structure_quality_weight.value())
+        )
+        if total <= 0.0:
+            self.scoring_weight_total_label.setText(
+                "Warning: all scoring weights are 0. At least one must be > 0."
+            )
+        else:
+            self.scoring_weight_total_label.setText(f"Weight total: {total:.2f}.")
+        # [P313] end
 
     def _on_engine_changed(self) -> None:
         self._update_structure_qc_visibility()
         self._update_summary_label()
 
     def _update_structure_qc_visibility(self) -> None:
+        # [P318] Wording matches the current P314-P317 contract: Structure
+        # QC runs only on the already-selected subset (after Rank is
+        # decided from Tm/Primer3/Repeat quality), the alert threshold is a
+        # Results-display alert rather than a selection-time hard reject,
+        # and the structure score reference is only a quality-normalization
+        # ceiling. None of this ever changes selection_score or Rank.
         engine = self._current_full_probe_qc_engine()
         enabled = engine in {"viennarna", "rnastructure"}
         note = (
-            "Single-structure QC is disabled. Primer3 results will be used as the deepest available result layer."
+            "Full-probe Structure QC is disabled (Engine = None). Candidate selection, "
+            "selection_score, and Rank are based on Tm, Primer3, and repeat/complexity "
+            "quality only."
             if not enabled
-            else f"Single-structure QC is enabled with the {engine} engine. These thresholds control alerting, rejection, and score penalty."
+            else (
+                f"Full-probe Structure QC runs with the {engine} engine, after candidates "
+                "and Rank are already chosen -- it evaluates only the already-selected "
+                "subset and never changes selection_score or Rank. Alert threshold flags a "
+                "candidate for review in Results; it is not a selection-time hard reject. "
+                "Structure score reference is the quality-normalization ceiling used to "
+                "compute the separate, supplementary structure_adjusted_score."
+            )
         )
         if hasattr(self, "_structure_qc_group"):
             self._structure_qc_group.setEnabled(enabled)
@@ -493,12 +654,6 @@ class DesignParametersDialog(QDialog):
                     "max_hsps": 1,
                     "full_length_mode": True,
                 },
-                scoring={
-                    "offtarget_penalty": 150.0,
-                    "tm_penalty": 10.0,
-                    "gc_penalty": 10.0,
-                    "repeat_penalty": 25.0,
-                },
             )
         if "relaxed_sweep" not in existing:
             create_design_parameter_preset(
@@ -507,10 +662,8 @@ class DesignParametersDialog(QDialog):
                 preset_name="Relaxed Sweep",
                 sweep={
                     "probe_len_min": 16,
-                    "probe_len_pref": 20,
                     "probe_len_max": 28,
                     "half_len_min": 8,
-                    "half_len_pref": 10,
                     "half_len_max": 14,
                     "scan_step": 1,
                 },
@@ -619,10 +772,31 @@ class DesignParametersDialog(QDialog):
 
         self._set_widget_value_safely(min_widget, min_value)
         self._set_widget_value_safely(max_widget, max_value)
+
+    def _enforce_int_pair(
+        self,
+        min_widget: QSpinBox,
+        max_widget: QSpinBox,
+        *,
+        changed: str,
+    ) -> None:
+        min_value = int(min_widget.value())
+        max_value = int(max_widget.value())
+
+        if changed == "min":
+            max_value = max(max_value, min_value)
+        elif changed == "max":
+            min_value = min(min_value, max_value)
+
+        self._set_widget_value_safely(min_widget, min_value)
+        self._set_widget_value_safely(max_widget, max_value)
     # [P0060b-r4g] end
 
     def _fixed_gap_length_nt(self) -> int:
-        return 2
+        # [P310] No longer actually fixed -- see the "Gap length (nt)" field
+        # in the Sweep group. Name kept for minimal-diff compatibility with
+        # existing call sites; it now reflects the live gap_nt widget.
+        return int(self.gap_nt.value())
 
     def _derived_full_probe_length(self, arm_length_per_side: int) -> int:
         return int(2 * int(arm_length_per_side) + self._fixed_gap_length_nt())
@@ -630,9 +804,6 @@ class DesignParametersDialog(QDialog):
     def _update_geometry_summary_labels(self) -> None:
         self.derived_full_len_min_label.setText(
             f"{self._derived_full_probe_length(int(self.half_len_min.value()))} nt"
-        )
-        self.derived_full_len_pref_label.setText(
-            f"{self._derived_full_probe_length(int(self.half_len_pref.value()))} nt"
         )
         self.derived_full_len_max_label.setText(
             f"{self._derived_full_probe_length(int(self.half_len_max.value()))} nt"
@@ -677,14 +848,13 @@ class DesignParametersDialog(QDialog):
 
     def _validate_before_apply(self) -> bool:
         half_len_min = int(self.half_len_min.value())
-        half_len_pref = int(self.half_len_pref.value())
         half_len_max = int(self.half_len_max.value())
 
-        if not (half_len_min <= half_len_pref <= half_len_max):
+        if half_len_min > half_len_max:
             QMessageBox.warning(
                 self,
                 "Invalid design parameters",
-                "Target-complementary arm lengths must satisfy min <= preferred <= max.",
+                "Target-complementary arm lengths must satisfy min <= max.",
             )
             return False
 
@@ -711,18 +881,36 @@ class DesignParametersDialog(QDialog):
             )
             return False
 
+        weight_total = (
+            float(self.tm_quality_weight.value())
+            + float(self.primer3_quality_weight.value())
+            + float(self.repeat_quality_weight.value())
+            + float(self.structure_quality_weight.value())
+        )
+        if weight_total <= 0.0:
+            QMessageBox.warning(
+                self,
+                "Invalid design parameters",
+                "At least one Scoring Weight must be greater than 0.",
+            )
+            return False
+
         return True
 
     def _collect_sections(self) -> dict[str, dict[str, object]]:
         return {
             "sweep": {
                 "probe_len_min": self._derived_full_probe_length(int(self.half_len_min.value())),
-                "probe_len_pref": self._derived_full_probe_length(int(self.half_len_pref.value())),
                 "probe_len_max": self._derived_full_probe_length(int(self.half_len_max.value())),
                 "half_len_min": int(self.half_len_min.value()),
-                "half_len_pref": int(self.half_len_pref.value()),
                 "half_len_max": int(self.half_len_max.value()),
                 "scan_step": int(self.scan_step.value()),
+                "gap_nt": int(self.gap_nt.value()),
+                "max_homopolymer_nt": int(self.max_homopolymer_nt.value()),
+                "low_complexity_entropy_min": float(self.low_complexity_entropy_min.value()),
+                "repeat_motif_min_repeats_2mer": int(self.repeat_motif_2mer.value()),
+                "repeat_motif_min_repeats_3mer": int(self.repeat_motif_3mer.value()),
+                "repeat_motif_min_repeats_4mer": int(self.repeat_motif_4mer.value()),
             },
             "search": {
                 "bt2_enabled": True,
@@ -731,6 +919,11 @@ class DesignParametersDialog(QDialog):
                 "query_coverage": float(self.query_coverage.value()),
                 "max_hsps": int(self.max_hsps.value()),
                 "full_length_mode": True,
+                "bowtie2_alignment_mode": self.bowtie2_alignment_mode.currentText().strip(),
+                "bowtie2_sensitivity_preset": self.bowtie2_sensitivity_preset.currentText().strip(),
+                "bowtie2_no_unaligned": bool(self.bowtie2_no_unaligned.isChecked()),
+                "blast_dust": self.blast_dust.currentText().strip(),
+                "blast_soft_masking": self.blast_soft_masking.currentText().strip(),
             },
             "primer3": {
                 "tm_min": float(self.tm_min.value()),
@@ -741,17 +934,22 @@ class DesignParametersDialog(QDialog):
                 "adaptor_aware_quality": False,
             },
             "scoring": {
-                "offtarget_penalty": float(self.offtarget_penalty.value()),
-                "tm_penalty": float(self.tm_penalty.value()),
-                "gc_penalty": float(self.gc_penalty.value()),
-                "repeat_penalty": float(self.repeat_penalty.value()),
-                "primer3_penalty_weight": float(self.primer3_penalty_weight.value()),
-                "tm_balance_penalty_weight": float(self.tm_balance_penalty_weight.value()),
-                "gc_balance_penalty_weight": float(self.gc_balance_penalty_weight.value()),
-                "structure_qc_penalty_weight": float(self.structure_qc_penalty_weight.value()),
-                "self_structure_alert_threshold": float(self.structure_alert_threshold.value()),
-                "self_structure_reject_threshold": float(self.structure_reject_threshold.value()),
-                "self_structure_penalty_weight": float(self.structure_penalty_weight.value()),
+                # [P313/P314] weighted_score_v1 contract -- see _build_scoring_group.
+                "score_contract_version": "weighted_score_v1",
+                "tm_quality_weight": float(self.tm_quality_weight.value()),
+                "primer3_quality_weight": float(self.primer3_quality_weight.value()),
+                "repeat_quality_weight": float(self.repeat_quality_weight.value()),
+                "structure_quality_weight": float(self.structure_quality_weight.value()),
+                "primer3_penalty_reference_max": float(self.primer3_penalty_reference_max.value()),
+                # [P314A] fixed-reference normalization provenance -- see
+                # _score_contract_config in design_run_stub.py.
+                "primer3_normalization_method": "fixed_reference",
+                "primer3_reference_basis": "empirical_multi_run_p95_v1",
+                "structure_alert_threshold": float(self.structure_alert_threshold.value()),
+                # [P314-5] public name for what was "structure_reject_threshold"
+                # -- it is a quality-normalization ceiling, not a hard-reject
+                # boundary (structure QC only ever runs post-selection).
+                "structure_score_reference": float(self.structure_score_reference.value()),
             },
         }
 
@@ -762,14 +960,43 @@ class DesignParametersDialog(QDialog):
         scoring = dict(sections.get("scoring") or {})
 
         self.half_len_min.setValue(int(sweep.get("half_len_min", 9)))
-        self.half_len_pref.setValue(int(sweep.get("half_len_pref", 10)))
+        # [P315-1] half_len_pref (a.k.a. half_len_pref_nt) is intentionally not
+        # read here anymore -- it never reached the candidate-generation
+        # engine. A legacy working JSON/preset containing the key loads fine;
+        # the key is simply ignored.
         self.half_len_max.setValue(int(sweep.get("half_len_max", 12)))
         self.scan_step.setValue(int(sweep.get("scan_step", 1)))
+        self.gap_nt.setValue(int(sweep.get("gap_nt", 2)))
+        self.max_homopolymer_nt.setValue(int(sweep.get("max_homopolymer_nt", 4)))
+        self.low_complexity_entropy_min.setValue(
+            float(sweep.get("low_complexity_entropy_min", 1.50))
+        )
+        self.repeat_motif_2mer.setValue(int(sweep.get("repeat_motif_min_repeats_2mer", 4)))
+        self.repeat_motif_3mer.setValue(int(sweep.get("repeat_motif_min_repeats_3mer", 3)))
+        self.repeat_motif_4mer.setValue(int(sweep.get("repeat_motif_min_repeats_4mer", 3)))
         self._update_geometry_summary_labels()
 
         self.percent_identity.setValue(float(search.get("percent_identity", 85.0)))
         self.query_coverage.setValue(float(search.get("query_coverage", 100.0)))
         self.max_hsps.setValue(int(search.get("max_hsps", 1)))
+
+        # [P315-2] bowtie2_report_all_alignments is intentionally not read
+        # here anymore -- _run_bowtie2() never acted on it. A legacy working
+        # JSON/preset containing the key loads fine; the key is simply
+        # ignored.
+        self.bowtie2_no_unaligned.setChecked(bool(search.get("bowtie2_no_unaligned", True)))
+        bowtie2_alignment_mode = str(search.get("bowtie2_alignment_mode", "end-to-end"))
+        idx = self.bowtie2_alignment_mode.findText(bowtie2_alignment_mode)
+        self.bowtie2_alignment_mode.setCurrentIndex(idx if idx >= 0 else 0)
+        bowtie2_sensitivity_preset = str(search.get("bowtie2_sensitivity_preset", "very-sensitive"))
+        idx = self.bowtie2_sensitivity_preset.findText(bowtie2_sensitivity_preset)
+        self.bowtie2_sensitivity_preset.setCurrentIndex(idx if idx >= 0 else 0)
+        blast_dust = str(search.get("blast_dust", "no"))
+        idx = self.blast_dust.findText(blast_dust)
+        self.blast_dust.setCurrentIndex(idx if idx >= 0 else 0)
+        blast_soft_masking = str(search.get("blast_soft_masking", "false"))
+        idx = self.blast_soft_masking.findText(blast_soft_masking)
+        self.blast_soft_masking.setCurrentIndex(idx if idx >= 0 else 0)
 
         self.tm_min.setValue(float(primer3.get("tm_min", 58.0)))
         self.tm_pref.setValue(float(primer3.get("tm_pref", 60.0)))
@@ -777,27 +1004,30 @@ class DesignParametersDialog(QDialog):
         self.gc_min.setValue(float(primer3.get("gc_min", 35.0)))
         self.gc_max.setValue(float(primer3.get("gc_max", 65.0)))
 
-        self.offtarget_penalty.setValue(float(scoring.get("offtarget_penalty", 100.0)))
-        self.tm_penalty.setValue(float(scoring.get("tm_penalty", 10.0)))
-        self.gc_penalty.setValue(float(scoring.get("gc_penalty", 10.0)))
-        self.repeat_penalty.setValue(float(scoring.get("repeat_penalty", 25.0)))
-
-        self.primer3_penalty_weight.setValue(
-            float(scoring.get("primer3_penalty_weight", 1.0))
+        # [P313] weighted_score_v1 -- old keys (tm_penalty, gc_penalty,
+        # primer3_penalty_weight, tm_balance_penalty_weight,
+        # gc_balance_penalty_weight, structure_qc_penalty_weight,
+        # self_structure_*) are intentionally no longer read here. Presets
+        # saved before this change still load without error; those keys are
+        # simply ignored now.
+        self.tm_quality_weight.setValue(float(scoring.get("tm_quality_weight", 1.0)))
+        self.primer3_quality_weight.setValue(float(scoring.get("primer3_quality_weight", 1.0)))
+        self.repeat_quality_weight.setValue(float(scoring.get("repeat_quality_weight", 1.0)))
+        self.structure_quality_weight.setValue(float(scoring.get("structure_quality_weight", 1.0)))
+        self.primer3_penalty_reference_max.setValue(
+            float(scoring.get("primer3_penalty_reference_max", 150.0))
         )
-        self.tm_balance_penalty_weight.setValue(
-            float(scoring.get("tm_balance_penalty_weight", 0.8))
+        # Defaults match what viennarna_adapter.py / rnastructure_adapter.py
+        # hardcoded before these became reachable (see _build_structure_qc_group).
+        self.structure_alert_threshold.setValue(float(scoring.get("structure_alert_threshold", 3.0)))
+        # [P314-5] Prefer the new key; fall back to the legacy
+        # "structure_reject_threshold" key so presets/working JSON saved
+        # before this rename keep loading with the same effective value.
+        legacy_structure_reference = scoring.get(
+            "structure_score_reference", scoring.get("structure_reject_threshold", 8.0)
         )
-        self.gc_balance_penalty_weight.setValue(
-            float(scoring.get("gc_balance_penalty_weight", 0.4))
-        )
-        self.structure_qc_penalty_weight.setValue(
-            float(scoring.get("structure_qc_penalty_weight", 1.2))
-        )
-
-        self.structure_alert_threshold.setValue(float(scoring.get("self_structure_alert_threshold", 5.0)))
-        self.structure_reject_threshold.setValue(float(scoring.get("self_structure_reject_threshold", 10.0)))
-        self.structure_penalty_weight.setValue(float(scoring.get("self_structure_penalty_weight", 25.0)))
+        self.structure_score_reference.setValue(float(legacy_structure_reference))
+        self._update_scoring_weight_total_label()
         self._update_structure_qc_visibility()
 
     def _load_selected_preset_into_editor(self) -> None:
@@ -913,18 +1143,19 @@ class DesignParametersDialog(QDialog):
             depth = f"Primer3 + {engine} single-structure QC"
             qc_summary = (
                 f"Alert >= {self.structure_alert_threshold.value():.2f}, "
-                f"Reject >= {self.structure_reject_threshold.value():.2f}, "
-                f"Penalty weight = {self.structure_penalty_weight.value():.2f}."
+                f"score reference = {self.structure_score_reference.value():.2f} "
+                f"(|MFE|, kcal/mol; post-selection quality ceiling, not a "
+                f"selection-time reject boundary); structure quality weight = "
+                f"{self.structure_quality_weight.value():.2f}."
             )
         self.summary_label.setText(
             f"Preset '{self.preset_combo.currentText()}' is loaded from the asset DB. "
             f"Execution depth='{depth}'. "
-            f"Target-complementary arm length (per side): "
-            f"{int(self.half_len_min.value())}/{int(self.half_len_pref.value())}/{int(self.half_len_max.value())} nt. "
-            f"Gap length is fixed at {self._fixed_gap_length_nt()} nt. "
+            f"Target-complementary arm length (per side, exhaustively swept min..max): "
+            f"{int(self.half_len_min.value())}..{int(self.half_len_max.value())} nt. "
+            f"Gap length: {self._fixed_gap_length_nt()} nt. "
             f"Derived full-probe length: "
-            f"{self._derived_full_probe_length(int(self.half_len_min.value()))}/"
-            f"{self._derived_full_probe_length(int(self.half_len_pref.value()))}/"
+            f"{self._derived_full_probe_length(int(self.half_len_min.value()))}.."
             f"{self._derived_full_probe_length(int(self.half_len_max.value()))} nt. "
             f"{qc_summary} "
             "Apply saves the current Design Parameters as the working run snapshot. Run Design uses the applied working snapshot."

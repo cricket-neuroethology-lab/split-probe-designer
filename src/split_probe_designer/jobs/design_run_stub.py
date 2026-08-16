@@ -67,6 +67,16 @@ def _resolve_requested_full_probe_qc_engines(run_context: dict) -> tuple[str, li
 
 
 def _resolve_subset_candidate_limit(run_context: dict) -> int:
+    # [P313H] This is the single source of truth for how many candidates
+    # reach display_candidate_subset / candidate_score / the Results table.
+    # None of the four legacy override keys below are currently written by
+    # any UI (confirmed by audit -- run_setup_tab.py never sets them), so in
+    # practice every run uses the fixed default of 50. This is an
+    # intentional fixed spec for now rather than an exposed Design
+    # Parameter; results_tab.py no longer applies any separate top-N of its
+    # own (the old, independent _DEFAULT_PRIMER3_TOP_N=100 was removed --
+    # see P313 legacy cleanup), so backend and UI can no longer diverge on
+    # how many candidates are shown.
     for key in (
         "qc_subset_size",
         "display_candidate_limit",
@@ -100,6 +110,22 @@ def _resolved_thread_count(search_defaults: dict[str, object], key: str, default
         value = int(fallback)
     return max(1, value)
 # [P0052b] end
+
+
+# [P315-2] begin
+def _resolved_max_alignments_for_tile_screen(search_defaults: dict[str, object]) -> int:
+    """Resolve the bowtie2 -k value used for tile-level off-target screening.
+
+    Screening only needs to distinguish "<=1 hit" from ">=2 hits" (see the
+    hit_count<=1 gate used downstream); asking bowtie2 for fewer than 2
+    alignments per read would make that distinction impossible, so 2 is a
+    hard floor regardless of what search_defaults supplies (there is
+    currently no UI path that can set this key at all -- see
+    docs/algorithm_audit_v2.md).
+    """
+    resolved = _resolved_thread_count(search_defaults, "max_alignments_for_tile_screen", default=2)
+    return max(2, resolved)
+# [P315-2] end
 
 
 def _checkpoint_run_db(conn: sqlite3.Connection) -> None:
@@ -378,7 +404,8 @@ def _initialize_run_db(db_path: Path) -> sqlite3.Connection:
             left_pass_repeat_motif INTEGER NOT NULL,
             right_pass_repeat_motif INTEGER NOT NULL,
             pass_cheap INTEGER NOT NULL,
-            pass_pair INTEGER NOT NULL
+            pass_pair INTEGER NOT NULL,
+            reject_reason TEXT NOT NULL DEFAULT ''
         );
 
         CREATE TABLE IF NOT EXISTS search_hit_raw (
@@ -490,7 +517,9 @@ def _initialize_run_db(db_path: Path) -> sqlite3.Connection:
             base_right_hairpin_th REAL,
             base_pair_compl_any_th REAL,
             base_pair_compl_end_th REAL,
-            primer3_penalty REAL NOT NULL
+            primer3_penalty REAL NOT NULL,
+            primer3_metrics_valid INTEGER,
+            primer3_tm_valid INTEGER
         );
 
         CREATE TABLE IF NOT EXISTS display_candidate_subset (
@@ -500,7 +529,28 @@ def _initialize_run_db(db_path: Path) -> sqlite3.Connection:
             tile_start_1based INTEGER NOT NULL,
             tile_end_1based INTEGER NOT NULL,
             primer3_penalty REAL NOT NULL,
+            selection_score REAL,
+            eligible_for_ranking INTEGER NOT NULL DEFAULT 1,
+            score_contract_version TEXT,
             selection_reason TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS candidate_score (
+            candidate_id TEXT PRIMARY KEY,
+            target_id TEXT NOT NULL,
+            eligible_for_ranking INTEGER NOT NULL,
+            selection_score REAL,
+            structure_adjusted_score REAL,
+            structure_status TEXT NOT NULL DEFAULT 'not_requested',
+            structure_status_reason TEXT,
+            tm_component_score REAL,
+            primer3_component_score REAL,
+            repeat_component_score REAL,
+            structure_component_score REAL,
+            component_weights_json TEXT NOT NULL DEFAULT '{}',
+            normalization_params_json TEXT NOT NULL DEFAULT '{}',
+            score_contract_version TEXT NOT NULL,
+            stage TEXT NOT NULL DEFAULT 'pre_structure'
         );
 
         CREATE INDEX IF NOT EXISTS idx_search_hit_raw_candidate_id
@@ -597,9 +647,10 @@ def _seed_run_db_candidates(
             left_pass_repeat_motif,
             right_pass_repeat_motif,
             pass_cheap,
-            pass_pair
+            pass_pair,
+            reject_reason
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
             (
@@ -640,6 +691,7 @@ def _seed_run_db_candidates(
                 int(row["right_pass_repeat_motif"]),
                 int(row["pass_cheap"]),
                 int(row["pass_pair"]),
+                str(row.get("reject_reason", "")),
             )
             for row in child_rows
         ],
@@ -846,6 +898,13 @@ def _build_candidate_eval_rows(
             aggregate_hit_count = max(tile_hit_count, 0)
             off_target_risk_flag = 0
 
+        # [P313I] rank_score/rank_order below are legacy/informational only --
+        # confirmed by audit (docs/phase1_audit_P313A_P313B.md) to never be
+        # read by results_tab.py or anything else; the weighted_score_v1
+        # contract (candidate_score table, see _select_qc_candidate_subset)
+        # is the actual ranking source of truth. Left computed and stored
+        # as-is (not dropped) for backward-compatible reads of historical
+        # candidate_eval rows written before this change.
         rank_score = 1000.0
         if int(child["pass_cheap"]) == 0:
             rank_score -= 200.0
@@ -1118,6 +1177,32 @@ def _primer3_float(record: dict[str, str], key: str) -> float | None:
         return None
 
 
+# [P314A0] begin
+def _is_valid_primer3_metric(value: object) -> bool:
+    """Rejects sentinel/non-finite thermodynamic values Primer3 sometimes
+    emits (confirmed via a read-only audit of 132 real run_db.sqlite3 files:
+    ~13% of runs contained at least one PRIMER_*_TH value of exactly
+    -1.7976931348623157e+308, i.e. -sys.float_info.max, for ~0.5% of
+    candidates in those runs). Real SELF_ANY/SELF_END/HAIRPIN/COMPL_ANY/
+    COMPL_END_TH values observed across that audit topped out at ~250; a
+    magnitude this large is not a real thermodynamic threshold. Such
+    candidates must never contribute to primer3_penalty or be treated as
+    eval_status='completed' -- see docs/phase1_audit_P314A_P314D.md.
+    """
+    if value is None:
+        return False
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return False
+    if not math.isfinite(numeric):
+        return False
+    if abs(numeric) > 1.0e6:
+        return False
+    return True
+# [P314A0] end
+
+
 def _run_primer3_boulder_records(
     *,
     primer3_executable: str,
@@ -1231,6 +1316,8 @@ def _build_candidate_primer3_rows(
             "base_pair_compl_any_th": None,
             "base_pair_compl_end_th": None,
             "primer3_penalty": 0.0,
+            "primer3_metrics_valid": None,  # [P314A0] None = not evaluated
+            "primer3_tm_valid": None,  # [P315-3] None = not evaluated
         }
         rows.append(row)
 
@@ -1303,10 +1390,65 @@ def _build_candidate_primer3_rows(
             row["eval_message"] = primer3_warning or "Primer3 returned no valid Tm metrics."
             failed_count += 1
             continue
-        else:
-            row["eval_status"] = "completed"
-            row["eval_message"] = primer3_warning or "completed"
-            evaluated_count += 1
+
+        # [P315-3] begin: reject sentinel/non-finite Tm values before they can
+        # enter the tm_min/tm_max range filter (_apply_tm_filters_and_preference)
+        # or any selection_score arithmetic (_tm_component_quality). Reuses the
+        # same _is_valid_primer3_metric helper as the 8 structural metrics
+        # below, since base_left_tm/base_right_tm come from the same Primer3
+        # boulder-IO output and are susceptible to the identical sentinel/
+        # non-finite bug (docs/algorithm_audit_v2.md found this gap: only the
+        # 8 structural metrics were validated, not Tm). This is a distinct
+        # diagnostic contract from "Tm is a real, finite value but outside the
+        # user's tm_min/tm_max range" -- that case still reaches eval_status=
+        # "completed" here and is rejected later with its own
+        # left_empty/right_empty reason, not this one.
+        tm_valid = _is_valid_primer3_metric(row["base_left_tm"]) and _is_valid_primer3_metric(
+            row["base_right_tm"]
+        )
+        row["primer3_tm_valid"] = tm_valid
+        if not tm_valid:
+            row["eval_status"] = "invalid_primer3_tm"
+            row["eval_message"] = (
+                "Primer3 Tm was a non-finite/sentinel value (invalid_primer3_tm)."
+            )
+            failed_count += 1
+            continue
+        # [P315-3] end
+
+        # [P314A0] begin: reject sentinel/non-finite structural metrics
+        # before they can be summed into primer3_penalty. Confirmed via a
+        # read-only audit of 132 real run_db.sqlite3 files that Primer3
+        # occasionally emits -1.7976931348623157e+308 (-sys.float_info.max)
+        # for a *_TH value; treating that as 0 or silently summing it would
+        # corrupt primer3_penalty (and, downstream, any normalization of
+        # it) for the affected candidate. Such candidates are marked
+        # ineligible for ranking rather than scored.
+        primer3_metric_keys = (
+            "base_left_self_any_th",
+            "base_left_self_end_th",
+            "base_left_hairpin_th",
+            "base_right_self_any_th",
+            "base_right_self_end_th",
+            "base_right_hairpin_th",
+            "base_pair_compl_any_th",
+            "base_pair_compl_end_th",
+        )
+        metrics_valid = all(_is_valid_primer3_metric(row.get(key)) for key in primer3_metric_keys)
+        row["primer3_metrics_valid"] = metrics_valid
+        if not metrics_valid:
+            row["eval_status"] = "invalid_primer3_metric"
+            row["eval_message"] = (
+                "One or more Primer3 structural threshold metrics were "
+                "non-finite/sentinel values (invalid_primer3_metric)."
+            )
+            failed_count += 1
+            continue
+        # [P314A0] end
+
+        row["eval_status"] = "completed"
+        row["eval_message"] = primer3_warning or "completed"
+        evaluated_count += 1
 
         penalty = 0.0
         for key in (
@@ -1367,6 +1509,10 @@ def _build_candidate_primer3_rows(
         # [P0060a-r2d] end
         "failed_count": failed_count,
         "constraint_failed_count": failed_count,
+        # [P314A0]
+        "invalid_primer3_metric_count": sum(
+            1 for row in rows if str(row.get("eval_status") or "") == "invalid_primer3_metric"
+        ),
         "adaptor_5p_asset_id": adaptor_5p_id,
         "adaptor_3p_asset_id": adaptor_3p_id,
         "primer3_executable": primer3_executable,
@@ -1403,9 +1549,11 @@ def _insert_candidate_primer3_rows(conn: sqlite3.Connection, rows: list[dict[str
             base_right_hairpin_th,
             base_pair_compl_any_th,
             base_pair_compl_end_th,
-            primer3_penalty
+            primer3_penalty,
+            primer3_metrics_valid,
+            primer3_tm_valid
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
             (
@@ -1415,6 +1563,8 @@ def _insert_candidate_primer3_rows(conn: sqlite3.Connection, rows: list[dict[str
                 row["base_left_tm"], row["base_right_tm"], row["base_left_self_any_th"], row["base_left_self_end_th"], row["base_left_hairpin_th"],
                 row["base_right_self_any_th"], row["base_right_self_end_th"], row["base_right_hairpin_th"], row["base_pair_compl_any_th"], row["base_pair_compl_end_th"],
                 row["primer3_penalty"],
+                row.get("primer3_metrics_valid"),
+                row.get("primer3_tm_valid"),
             )
             for row in rows
         ],
@@ -1431,9 +1581,12 @@ def _insert_display_candidate_subset_rows(conn: sqlite3.Connection, rows: list[d
             tile_start_1based,
             tile_end_1based,
             primer3_penalty,
+            selection_score,
+            eligible_for_ranking,
+            score_contract_version,
             selection_reason
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
             (
@@ -1443,11 +1596,125 @@ def _insert_display_candidate_subset_rows(conn: sqlite3.Connection, rows: list[d
                 row["tile_start_1based"],
                 row["tile_end_1based"],
                 row["primer3_penalty"],
+                row.get("selection_score"),
+                row.get("eligible_for_ranking", 1),
+                row.get("score_contract_version", SCORE_CONTRACT_VERSION),
                 row["selection_reason"],
             )
             for row in rows
         ],
     )
+
+
+# [P313/P314] begin
+def _insert_candidate_score_rows(conn: sqlite3.Connection, rows: list[dict[str, object]]) -> None:
+    conn.executemany(
+        """
+        INSERT OR REPLACE INTO candidate_score (
+            candidate_id,
+            target_id,
+            eligible_for_ranking,
+            selection_score,
+            structure_adjusted_score,
+            structure_status,
+            tm_component_score,
+            primer3_component_score,
+            repeat_component_score,
+            structure_component_score,
+            component_weights_json,
+            normalization_params_json,
+            score_contract_version,
+            stage
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            (
+                row["candidate_id"],
+                row["target_id"],
+                row.get("eligible_for_ranking", 0),
+                row.get("selection_score"),
+                row.get("structure_adjusted_score"),
+                row.get("structure_status", "not_requested"),
+                row.get("tm_component_score"),
+                row.get("primer3_component_score"),
+                row.get("repeat_component_score"),
+                row.get("structure_component_score"),
+                row.get("component_weights_json", "{}"),
+                row.get("normalization_params_json", "{}"),
+                row.get("score_contract_version", SCORE_CONTRACT_VERSION),
+                row.get("stage", "pre_structure"),
+            )
+            for row in rows
+        ],
+    )
+
+
+def _update_candidate_score_structure_result(
+    conn: sqlite3.Connection,
+    *,
+    candidate_id: str,
+    structure_status: str,
+    structure_component_score: float | None = None,
+    structure_adjusted_score: float | None = None,
+    component_weights_json: str | None = None,
+    structure_status_reason: str | None = None,
+) -> None:
+    """[P314B/P314D/P317-2] Records the outcome of the post-selection
+    structure QC attempt for one candidate. `structure_status` must be one
+    of "completed" or "engine_failed" (callers never call this for
+    "not_requested" -- that's the row's value from insertion and is left
+    alone). On engine_failed, structure_component_score/
+    structure_adjusted_score are left NULL -- callers must NOT pass a
+    Tm+Primer3+Repeat-only fallback value as if it were structure-adjusted;
+    that would silently misrepresent a failure as success.
+
+    `structure_status_reason` is an optional machine-readable reason string
+    (e.g. "history_db_unavailable" for a runtime/configuration failure, as
+    opposed to a per-candidate engine error) -- see the
+    history_db_path-missing branch in main().
+    """
+    if component_weights_json is not None:
+        conn.execute(
+            """
+            UPDATE candidate_score
+            SET structure_status = ?,
+                structure_status_reason = ?,
+                structure_component_score = ?,
+                structure_adjusted_score = ?,
+                component_weights_json = ?,
+                stage = 'final'
+            WHERE candidate_id = ?
+            """,
+            (
+                structure_status,
+                structure_status_reason,
+                structure_component_score,
+                structure_adjusted_score,
+                component_weights_json,
+                candidate_id,
+            ),
+        )
+    else:
+        conn.execute(
+            """
+            UPDATE candidate_score
+            SET structure_status = ?,
+                structure_status_reason = ?,
+                structure_component_score = ?,
+                structure_adjusted_score = ?,
+                stage = 'final'
+            WHERE candidate_id = ?
+            """,
+            (
+                structure_status,
+                structure_status_reason,
+                structure_component_score,
+                structure_adjusted_score,
+                candidate_id,
+            ),
+        )
+# [P313/P314] end
 
 
 
@@ -1685,21 +1952,6 @@ def _apply_tm_filters_and_preference(
 
 
 
-def _subset_penalty_value(row: dict[str, object], *keys: str) -> float:
-    for key in keys:
-        try:
-            value = row.get(key)
-        except Exception:
-            value = None
-        if value in (None, ""):
-            continue
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            continue
-    return 0.0
-
-
 def _weighted_interval_schedule_rows(rows: list[dict[str, object]]) -> list[dict[str, object]]:
     if not rows:
         return []
@@ -1769,11 +2021,40 @@ def _select_qc_candidate_subset(
     run_context: dict,
     child_rows: list[dict[str, object]],
     candidate_primer3_rows: list[dict[str, object]],
-) -> tuple[list[dict[str, object]], list[dict[str, object]], dict[str, object]]:
+) -> tuple[list[dict[str, object]], list[dict[str, object]], dict[str, object], list[dict[str, object]]]:
+    """[P313/P314] Computes `selection_score` from Tm + Primer3 +
+    Repeat/complexity only (all cheap to compute for every eligible
+    candidate). This is the single source of truth for non-overlap subset
+    selection, rank_index, and (in results_tab.py) default Results ordering
+    and the "Rank" column.
+
+    Structure QC is intentionally excluded from selection_score -- it only
+    runs on the already-selected subset (external RNAfold/RNAstructure
+    process per candidate; a P314B cost estimate against a real run
+    measured ~15ms/call and found that running it on the full eligible
+    population instead of the ~50-candidate subset would take on the order
+    of 13 hours for this user's largest real run, vs. ~1.5s today -- see
+    docs/phase1_audit_P314A_P314D.md). Structure quality is folded in
+    afterward as a separate `structure_adjusted_score` (main()'s stage-2
+    update, after full-probe QC runs) that is purely a supplementary
+    display value: it never changes which candidates were selected or
+    their rank_index/Rank.
+    """
     child_by_id = {str(row["candidate_id"]): row for row in child_rows}
     subset_limit = _resolve_subset_candidate_limit(run_context)
+    score_cfg = _score_contract_config(run_context)
+    primer3_cfg = _primer3_cfg_from_run_context(run_context)
+    candidate_gen_cfg = _candidate_generation_config(run_context)
+    entropy_min = float(candidate_gen_cfg.get("low_complexity_entropy_min"))
+
+    component_weights = {
+        "tm": float(score_cfg["tm_quality_weight"]),
+        "primer3": float(score_cfg["primer3_quality_weight"]),
+        "repeat": float(score_cfg["repeat_quality_weight"]),
+    }
 
     ranked_candidates: list[dict[str, object]] = []
+    ineligible_count = 0
     for row in candidate_primer3_rows:
         if str(row.get("eval_status") or "") != "completed":
             continue
@@ -1790,61 +2071,105 @@ def _select_qc_candidate_subset(
         tile_end = max(left_end, right_end)
 
         try:
-            penalty = float(row.get("primer3_penalty") or 0.0)
+            primer3_penalty = float(row.get("primer3_penalty") or 0.0)
         except Exception:
-            penalty = 0.0
+            primer3_penalty = 0.0
 
-        tm_pref_rank = _subset_penalty_value(row, "tm_pref_rank")
-        offtarget_penalty = _subset_penalty_value(
-            row,
-            "offtarget_penalty",
-            "off_target_penalty",
-            "tile_hit_count",
+        tm_quality = _tm_component_quality(
+            _to_float_or_none(row.get("left_tm")),
+            _to_float_or_none(row.get("right_tm")),
+            tm_min=primer3_cfg.get("tm_min"),
+            tm_pref=primer3_cfg.get("tm_pref"),
+            tm_max=primer3_cfg.get("tm_max"),
         )
-        gc_penalty = _subset_penalty_value(row, "gc_penalty")
-        repeat_penalty = _subset_penalty_value(row, "repeat_penalty")
-        # [P0076a] begin: overlap-free subset selection fields
-        subset_penalty = (
-            penalty
-            + tm_pref_rank
-            + offtarget_penalty
-            + gc_penalty
-            + repeat_penalty
+        primer3_quality = _primer3_component_quality(
+            primer3_penalty, reference_max=float(score_cfg["primer3_penalty_reference_max"])
         )
-        subset_weight = 1.0 / (1.0 + subset_penalty)
-        # [P0076a] end
+        repeat_quality = _repeat_component_quality(
+            _to_float_or_none(child.get("left_low_complexity_score")),
+            _to_float_or_none(child.get("right_low_complexity_score")),
+            entropy_min=entropy_min,
+        )
+
+        component_qualities = {"tm": tm_quality, "primer3": primer3_quality, "repeat": repeat_quality}
+        eligible, selection_score, active_weights = _weighted_final_score(
+            component_qualities,
+            component_weights,
+            mandatory_components=("tm", "primer3", "repeat"),
+        )
 
         ranked = dict(row)
         ranked["tile_start_1based"] = tile_start
         ranked["tile_end_1based"] = tile_end
-        ranked["subset_penalty"] = round(subset_penalty, 4)
-        ranked["subset_weight"] = round(subset_weight, 8)
-        ranked["_subset_rank_key"] = (subset_penalty, str(row.get("candidate_id") or ""))
+        ranked["eligible_for_ranking"] = 1 if eligible else 0
+        ranked["tm_component_score"] = tm_quality
+        ranked["primer3_component_score"] = primer3_quality
+        ranked["repeat_component_score"] = repeat_quality
+        # [P314B] structure_adjusted_score/structure_status are only ever
+        # set by main()'s stage-2 update (after full-probe QC actually runs,
+        # if it does at all) -- never computed or guessed here.
+        ranked["structure_component_score"] = None
+        ranked["structure_adjusted_score"] = None
+        ranked["structure_status"] = "not_requested"
+        ranked["selection_score"] = selection_score
+        ranked["score_contract_version"] = SCORE_CONTRACT_VERSION
+        ranked["component_weights_json"] = json.dumps(active_weights, sort_keys=True)
+        ranked["normalization_params_json"] = json.dumps(
+            {
+                "tm_min": primer3_cfg.get("tm_min"),
+                "tm_pref": primer3_cfg.get("tm_pref"),
+                "tm_max": primer3_cfg.get("tm_max"),
+                "primer3_penalty_reference_max": score_cfg["primer3_penalty_reference_max"],
+                "primer3_normalization_method": score_cfg["primer3_normalization_method"],
+                "primer3_reference_basis": score_cfg["primer3_reference_basis"],
+                "low_complexity_entropy_min": entropy_min,
+                "dinucleotide_entropy_max_bits": _DINUCLEOTIDE_ENTROPY_MAX_BITS,
+                "structure_score_reference": score_cfg["structure_score_reference"],
+            },
+            sort_keys=True,
+        )
+        if not eligible:
+            ineligible_count += 1
+            continue
+
+        # subset_weight/subset_penalty feed _weighted_interval_schedule_rows,
+        # which maximizes total subset_weight among non-overlapping
+        # intervals; subset_penalty is only used there as an ascending
+        # tie-break, so lower-must-mean-better is preserved via 100-score.
+        ranked["subset_weight"] = float(selection_score)
+        ranked["subset_penalty"] = round(100.0 - float(selection_score), 4)
         ranked_candidates.append(ranked)
 
-    selected_rows: list[dict[str, object]] = []
-    selected_subset_rows: list[dict[str, object]] = []
+    dp_selected_rows: list[dict[str, object]] = []
     grouped_by_target: dict[str, list[dict[str, object]]] = {}
     for row in ranked_candidates:
         target_id = str(row.get("target_id") or "")
         grouped_by_target.setdefault(target_id, []).append(row)
 
     for target_id in sorted(grouped_by_target):
-        selected_rows.extend(_weighted_interval_schedule_rows(grouped_by_target[target_id]))
+        dp_selected_rows.extend(_weighted_interval_schedule_rows(grouped_by_target[target_id]))
 
-    selected_rows.sort(
+    # [P313/P314] Rank purely by selection_score (eligible-only population,
+    # DESC, candidate_id ASC tie-break) -- this determines both which
+    # candidates survive the subset_limit truncation and the rank_index
+    # each gets. Non-overlap membership itself was already decided by the
+    # DP pass above; this only orders/limits the DP's output. rank_index
+    # here is the sole source of truth for Results' "Rank" column --
+    # structure_adjusted_score (computed later, if at all) never
+    # re-orders this.
+    dp_selected_rows.sort(
         key=lambda row: (
-            str(row.get("target_id") or ""),
-            int(row.get("tile_start_1based") or 0),
-            int(row.get("tile_end_1based") or 0),
-            float(row.get("subset_penalty") or 0.0),
+            -(float(row.get("selection_score") or 0.0)),
             str(row.get("candidate_id") or ""),
         )
     )
 
     if subset_limit > 0:
-        selected_rows = selected_rows[:subset_limit]
+        selected_rows = dp_selected_rows[:subset_limit]
+    else:
+        selected_rows = dp_selected_rows
 
+    selected_subset_rows: list[dict[str, object]] = []
     for rank_index, row in enumerate(selected_rows, start=1):
         target_id = str(row.get("target_id") or "")
         tile_start = int(row["tile_start_1based"])
@@ -1857,20 +2182,30 @@ def _select_qc_candidate_subset(
                 "tile_start_1based": tile_start,
                 "tile_end_1based": tile_end,
                 "primer3_penalty": float(row.get("primer3_penalty") or 0.0),
-                "subset_penalty": float(row.get("subset_penalty") or 0.0),
-                "subset_weight": float(row.get("subset_weight") or 0.0),
-                "selection_reason": "weighted_interval_scheduling_after_primer3",
+                "selection_score": float(row.get("selection_score") or 0.0),
+                "eligible_for_ranking": int(row.get("eligible_for_ranking") or 0),
+                "score_contract_version": str(row.get("score_contract_version") or SCORE_CONTRACT_VERSION),
+                "selection_reason": "weighted_interval_scheduling_selection_score_v1",
             }
         )
 
     summary = {
-        "selection_mode": "weighted_interval_scheduling_after_primer3",
+        "selection_mode": "weighted_interval_scheduling_selection_score_v1",
+        "score_contract_version": SCORE_CONTRACT_VERSION,
         "subset_limit": subset_limit,
-        "raw_completed_candidate_count": len(ranked_candidates),
+        "raw_completed_candidate_count": len(ranked_candidates) + ineligible_count,
+        "eligible_for_ranking_count": len(ranked_candidates),
+        "ineligible_for_ranking_count": ineligible_count,
         "subset_candidate_count": len(selected_rows),
         "subset_target_count": len({str(row["target_id"]) for row in selected_subset_rows}),
     }
-    return selected_rows, selected_subset_rows, summary
+    # ranked_candidates (pre-DP, pre-truncation) carries the full component
+    # breakdown for every eligible candidate and is returned separately for
+    # candidate_score persistence -- selected_rows (first return value)
+    # remains just the DP-selected + subset_limit-truncated population, since
+    # that's what the (expensive, external-process-driven) full-probe
+    # structure QC loop iterates over.
+    return selected_rows, selected_subset_rows, summary, ranked_candidates
 
 
 def _write_candidate_primer3_tsv(path: Path, rows: list[dict[str, object]]) -> None:
@@ -2751,6 +3086,231 @@ def _candidate_generation_config(run_context: dict) -> dict[str, object]:
     }
 
 
+# [P313] begin
+SCORE_CONTRACT_VERSION = "weighted_score_v1"
+
+
+def _score_contract_config(run_context: dict) -> dict[str, object]:
+    scoring = dict((run_context.get("design_defaults_snapshot") or {}).get("scoring") or {})
+
+    # [P314] begin: fixed_reference normalization for primer3_penalty,
+    # empirically grounded in a read-only audit of 132 real run_db.sqlite3
+    # files (see docs/phase1_audit_P314A_P314D.md): clean (sentinel-excluded)
+    # per-run p95 ranged 127.32-157.31 across the 20 largest runs, average
+    # 147.92. 150.0 is fixed as the multi-run empirical p95 reference --
+    # run-relative min-max normalization was evaluated and rejected (a
+    # single sentinel-valued candidate, present in 13% of audited runs,
+    # would compress the rest of that run's population to ~1.0 under
+    # min-max scaling). This is not user-adjustable via a "reference_max"
+    # framing anymore; the provenance fields below make the fixed choice
+    # and its basis explicit and reproducible.
+    primer3_reference_max = float(
+        scoring.get("primer3_penalty_reference_max", 150.0) or 150.0
+    )
+    primer3_normalization_method = str(
+        scoring.get("primer3_normalization_method", "fixed_reference") or "fixed_reference"
+    )
+    primer3_reference_basis = str(
+        scoring.get("primer3_reference_basis", "empirical_multi_run_p95_v1")
+        or "empirical_multi_run_p95_v1"
+    )
+
+    # [P314A-5] structure_score_reference replaces the confusing
+    # "reject_threshold" framing: this value has never been a hard-reject
+    # boundary (confirmed by audit -- is_rejected_by_self_structure is
+    # write-only) and, per P314B, structure quality only ever runs on
+    # already-selected candidates, so it cannot act as a selection-time
+    # reject boundary even in principle. It is purely the quality-ceiling
+    # used to normalize structure_component_score. The legacy
+    # "structure_reject_threshold" key is still honored as a fallback so
+    # old run_context.json / presets keep working.
+    structure_score_reference = scoring.get("structure_score_reference")
+    if structure_score_reference is None:
+        structure_score_reference = scoring.get("structure_reject_threshold", 8.0)
+    # [P314] end
+
+    return {
+        "tm_quality_weight": float(scoring.get("tm_quality_weight", 1.0) or 0.0),
+        "primer3_quality_weight": float(scoring.get("primer3_quality_weight", 1.0) or 0.0),
+        "repeat_quality_weight": float(scoring.get("repeat_quality_weight", 1.0) or 0.0),
+        "structure_quality_weight": float(scoring.get("structure_quality_weight", 1.0) or 0.0),
+        "primer3_penalty_reference_max": primer3_reference_max,
+        "primer3_normalization_method": primer3_normalization_method,
+        "primer3_reference_basis": primer3_reference_basis,
+        # These match the values that were previously hardcoded inside
+        # viennarna_adapter.py / rnastructure_adapter.py (_single_alert_level)
+        # and never actually reachable from run_context. Now sourced from here
+        # and passed through to the adapter config (see call site in main()).
+        "structure_alert_threshold": float(scoring.get("structure_alert_threshold", 3.0) or 3.0),
+        "structure_score_reference": float(structure_score_reference or 8.0),
+    }
+
+
+def _clamp01(value: float) -> float:
+    if value < 0.0:
+        return 0.0
+    if value > 1.0:
+        return 1.0
+    return value
+
+
+def _tm_arm_quality(
+    tm: float | None,
+    *,
+    tm_min: float | None,
+    tm_pref: float | None,
+    tm_max: float | None,
+) -> float | None:
+    """1.0 at tm_pref, degrading linearly to 0.0 at tm_min/tm_max (the same
+    boundaries already enforced as a hard filter by
+    _apply_tm_filters_and_preference). Grounded entirely in the existing
+    tm_min/tm_pref/tm_max parameters -- no invented range.
+    """
+    if tm is None or tm_min is None or tm_pref is None or tm_max is None:
+        return None
+    if tm <= tm_pref:
+        span = tm_pref - tm_min
+        quality = 1.0 if span <= 0 else 1.0 - (tm_pref - tm) / span
+    else:
+        span = tm_max - tm_pref
+        quality = 1.0 if span <= 0 else 1.0 - (tm - tm_pref) / span
+    return _clamp01(quality)
+
+
+def _tm_component_quality(
+    left_tm: float | None,
+    right_tm: float | None,
+    *,
+    tm_min: float | None,
+    tm_pref: float | None,
+    tm_max: float | None,
+) -> float | None:
+    left_quality = _tm_arm_quality(left_tm, tm_min=tm_min, tm_pref=tm_pref, tm_max=tm_max)
+    right_quality = _tm_arm_quality(right_tm, tm_min=tm_min, tm_pref=tm_pref, tm_max=tm_max)
+    if left_quality is None or right_quality is None:
+        return None
+    return round((left_quality + right_quality) / 2.0, 6)
+
+
+def _primer3_component_quality(primer3_penalty: float | None, *, reference_max: float) -> float | None:
+    if primer3_penalty is None or reference_max <= 0:
+        return None
+    return round(_clamp01(1.0 - float(primer3_penalty) / reference_max), 6)
+
+
+# log2(16): the Shannon-entropy maximum for a uniform distribution over the 16
+# possible dinucleotides, matching the base-2 log used by _dinucleotide_entropy.
+# This is a mathematical fact, not a tuned/invented constant.
+_DINUCLEOTIDE_ENTROPY_MAX_BITS = 4.0
+
+
+def _repeat_arm_quality(entropy: float | None, *, entropy_min: float | None) -> float | None:
+    if entropy is None or entropy_min is None:
+        return None
+    span = _DINUCLEOTIDE_ENTROPY_MAX_BITS - entropy_min
+    if span <= 0:
+        return None
+    return _clamp01((entropy - entropy_min) / span)
+
+
+def _repeat_component_quality(
+    left_entropy: float | None,
+    right_entropy: float | None,
+    *,
+    entropy_min: float | None,
+) -> float | None:
+    left_quality = _repeat_arm_quality(left_entropy, entropy_min=entropy_min)
+    right_quality = _repeat_arm_quality(right_entropy, entropy_min=entropy_min)
+    if left_quality is None or right_quality is None:
+        return None
+    return round((left_quality + right_quality) / 2.0, 6)
+
+
+def _structure_component_quality(score_raw: float | None, *, reject_threshold: float) -> float | None:
+    if score_raw is None or reject_threshold <= 0:
+        return None
+    return round(_clamp01(1.0 - float(score_raw) / reject_threshold), 6)
+
+
+def _weighted_final_score(
+    component_qualities: dict[str, float | None],
+    component_weights: dict[str, float],
+    *,
+    mandatory_components: tuple[str, ...],
+) -> tuple[bool, float | None, dict[str, float]]:
+    """Combine normalized [0,1] component qualities into a 0-100 final_score.
+
+    A missing mandatory component makes the candidate ineligible for ranking
+    entirely (it must not be silently scored as 0). A missing optional
+    component is simply excluded from the weighted average's denominator --
+    it does not drag the score down. Returns
+    (eligible_for_ranking, final_score_or_None, active_weights_used).
+    """
+    for name in mandatory_components:
+        if component_qualities.get(name) is None:
+            return False, None, {}
+
+    weighted_sum = 0.0
+    weight_total = 0.0
+    active_weights: dict[str, float] = {}
+    for name, quality in component_qualities.items():
+        if quality is None:
+            continue
+        weight = float(component_weights.get(name, 0.0) or 0.0)
+        if weight <= 0.0:
+            continue
+        weighted_sum += weight * quality
+        weight_total += weight
+        active_weights[name] = weight
+
+    if weight_total <= 0.0:
+        return False, None, {}
+
+    final_score = round(100.0 * (weighted_sum / weight_total), 4)
+    return True, final_score, active_weights
+# [P313] end
+
+
+# [P312] begin
+def _exclude_design_intervals_by_target(run_context: dict) -> dict[str, list[tuple[int, int]]]:
+    """Build {target_id: [(start_1based, end_1based), ...]} from the
+    run_context.json annotation snapshot, restricted to annotations flagged
+    exclude_design=true. The snapshot is frozen at run-creation time
+    (run_setup_tab.py:_write_design_run_files) so this reflects exactly what
+    the user had marked when the run was launched, independent of later
+    edits in the annotation editor.
+    """
+    intervals_by_target: dict[str, list[tuple[int, int]]] = {}
+    for row in run_context.get("target_annotations") or []:
+        if not bool(row.get("exclude_design")):
+            continue
+        target_id = str(row.get("target_id") or "").strip()
+        if not target_id:
+            continue
+        try:
+            start_1based = int(row.get("start_1based") or 0)
+            end_1based = int(row.get("end_1based") or 0)
+        except (TypeError, ValueError):
+            continue
+        if start_1based < 1 or end_1based < start_1based:
+            continue
+        intervals_by_target.setdefault(target_id, []).append((start_1based, end_1based))
+    return intervals_by_target
+
+
+def _overlaps_any_interval(
+    intervals: list[tuple[int, int]] | tuple[tuple[int, int], ...],
+    start_1based: int,
+    end_1based: int,
+) -> bool:
+    """1-based, inclusive-inclusive closed-interval overlap check."""
+    for interval_start, interval_end in intervals:
+        if start_1based <= interval_end and end_1based >= interval_start:
+            return True
+    return False
+# [P312] end
+
+
 def _generate_split_probe_candidates(
     *,
     targets_fasta: Path,
@@ -2777,6 +3337,7 @@ def _generate_split_probe_candidates(
         4: int(config["repeat_motif_min_repeats_4mer"]),
     }
     gap_spacer_filter_ctx = _optional_gap_spacer_filter_context(run_context)
+    exclude_intervals_by_target = _exclude_design_intervals_by_target(run_context)  # [P312]
 
     anchor_rows: list[dict[str, object]] = []
     child_rows: list[dict[str, object]] = []
@@ -2787,6 +3348,7 @@ def _generate_split_probe_candidates(
     total_child_pass_cheap = 0
     total_child_pass_pair = 0
     total_anchor_gap_spacer_reject = 0
+    total_child_excluded_annotation = 0  # [P312]
 
     for target in targets:
         target_id = str(target["record_id"])
@@ -2951,14 +3513,30 @@ def _generate_split_probe_candidates(
                     pair_pass_cheap = left_pass_cheap and right_pass_cheap
                     if left_pass_cheap:
                         pass
-                    if pair_pass_cheap:
-                        total_child_pass_pair += 1
-                        n_pass_pair += 1
                     if pair_pass_cheap or left_pass_cheap or right_pass_cheap:
                         pass
                     if left_pass_cheap and right_pass_cheap:
                         n_pass_cheap += 1
                         total_child_pass_cheap += 1
+
+                    # [P312] Reject candidates whose full genomic span
+                    # (left arm start .. right arm end) overlaps a target
+                    # region the user flagged exclude_design=true. Checked
+                    # here, before the candidate is written to the
+                    # BLAST/Bowtie2 FASTA input, so excluded candidates never
+                    # reach the expensive downstream screening/Primer3 steps.
+                    excluded_by_annotation = _overlaps_any_interval(
+                        exclude_intervals_by_target.get(target_id, ()),
+                        left_start_0based + 1,
+                        right_end_0based + 1,
+                    )
+                    reject_reason = "excluded_annotation" if excluded_by_annotation else ""
+                    effective_pass_pair = pair_pass_cheap and not excluded_by_annotation
+                    if excluded_by_annotation:
+                        total_child_excluded_annotation += 1
+                    if effective_pass_pair:
+                        total_child_pass_pair += 1
+                        n_pass_pair += 1
 
                     candidate_id = f"{anchor_id}__L{left_len}_R{right_len}"
                     child_row = {
@@ -2998,11 +3576,12 @@ def _generate_split_probe_candidates(
                         "left_pass_repeat_motif": 1 if left_pass_repeat_motif else 0,
                         "right_pass_repeat_motif": 1 if right_pass_repeat_motif else 0,
                         "pass_cheap": 1 if pair_pass_cheap else 0,
-                        "pass_pair": 1 if pair_pass_cheap else 0,
+                        "pass_pair": 1 if effective_pass_pair else 0,
+                        "reject_reason": reject_reason,
                     }
                     child_rows.append(child_row)
 
-                    if pair_pass_cheap:
+                    if effective_pass_pair:
                         fasta_records.append((f"{candidate_id}__L", left_seq))
                         fasta_records.append((f"{candidate_id}__R", right_seq))
 
@@ -3105,6 +3684,7 @@ def _generate_split_probe_candidates(
                 "right_pass_repeat_motif",
                 "pass_cheap",
                 "pass_pair",
+                "reject_reason",
             ]
         )
         for row in child_rows:
@@ -3147,6 +3727,7 @@ def _generate_split_probe_candidates(
                     row["right_pass_repeat_motif"],
                     row["pass_cheap"],
                     row["pass_pair"],
+                    row.get("reject_reason", ""),
                 ]
             )
 
@@ -3162,6 +3743,7 @@ def _generate_split_probe_candidates(
         "adaptor_5p_spacer_seq": str(gap_spacer_filter_ctx.get("spacer_5p") or ""),
         "adaptor_3p_spacer_seq": str(gap_spacer_filter_ctx.get("spacer_3p") or ""),
         "adaptor_gap_filter_reject_count": total_anchor_gap_spacer_reject,
+        "annotation_exclusion_reject_count": total_child_excluded_annotation,
         "child_candidate_count": len(child_rows),
         "pass_pair_candidate_count": sum(1 for row in child_rows if row["pass_pair"] == 1),
         "query_sequence_count": len(fasta_records),
@@ -3346,7 +3928,7 @@ def _run_bowtie2(
         "-p",
         str(_resolved_thread_count(search_defaults, "threads")),
         "-k",
-        str(_resolved_thread_count(search_defaults, "max_alignments_for_tile_screen", default=2)),
+        str(_resolved_max_alignments_for_tile_screen(search_defaults)),
     ]
 
     alignment_mode = str(search_defaults.get("alignment_mode", "end-to-end") or "end-to-end").strip()
@@ -3865,12 +4447,15 @@ def main() -> int:
             emit=emit,
         )
 
-        subset_candidate_rows, subset_table_rows, subset_candidate_summary = _select_qc_candidate_subset(
-            run_context=run_context,
-            child_rows=child_rows,
-            candidate_primer3_rows=tm_filtered_candidate_rows,
+        subset_candidate_rows, subset_table_rows, subset_candidate_summary, scored_candidate_rows = (
+            _select_qc_candidate_subset(
+                run_context=run_context,
+                child_rows=child_rows,
+                candidate_primer3_rows=tm_filtered_candidate_rows,
+            )
         )
         _insert_display_candidate_subset_rows(conn, subset_table_rows)
+        _insert_candidate_score_rows(conn, scored_candidate_rows)  # [P313]
         conn.commit()
         _write_json(output_dir / "display_candidate_subset_summary.json", subset_candidate_summary)
         emit(
@@ -3910,6 +4495,9 @@ def main() -> int:
                 upsert_full_probe_single_structure_qc,
             )
 
+            score_cfg = _score_contract_config(run_context)  # [P313]
+            structure_score_reference = float(score_cfg["structure_score_reference"])  # [P314-5]
+
             for engine_name in executed_full_probe_qc_engines:
                 delete_full_probe_single_structure_qc(
                     history_db_path,
@@ -3923,11 +4511,17 @@ def main() -> int:
                     target_id = str(row.get("target_id", "") or "").strip()
                     candidate_id = str(row.get("candidate_id", "") or "").strip()
                     score_before = float(row.get("primer3_penalty", 0.0) or 0.0)
+                    # [P314D] Track expected vs. succeeded strand outcomes
+                    # explicitly so a partial/total failure can never be
+                    # silently reinterpreted as "structure not requested".
+                    strand_score_raws: list[float] = []
+                    strand_any_failure = False
 
                     strand_rows = [
                         ("P1", str(row.get("left_augmented_seq", "") or "").strip()),
                         ("P2", str(row.get("right_augmented_seq", "") or "").strip()),
                     ]
+                    expected_strand_count = sum(1 for _name, seq in strand_rows if seq)
                     for strand_name, probe_seq_full in strand_rows:
                         if not probe_seq_full:
                             continue
@@ -3947,10 +4541,18 @@ def main() -> int:
                                 probe_id=probe_id,
                                 probe_seq_full=probe_seq_full,
                                 work_dir=output_dir / "tmp" / "full_probe_qc",
-                                config={"asset_db_path": str(asset_db_path)},
+                                config={
+                                    "asset_db_path": str(asset_db_path),
+                                    # [P313] previously hardcoded inside the adapter
+                                    # and unreachable from run_context; now sourced
+                                    # from design_defaults_snapshot.scoring.
+                                    "single_warn_threshold": float(score_cfg["structure_alert_threshold"]),
+                                    "single_reject_threshold": structure_score_reference,
+                                },
                             )
                             score_after = score_before + float(single_result["penalty"])
                             alert_level = str(single_result["alert_level"])
+                            strand_score_raws.append(float(single_result["score_raw"]))
                             upsert_full_probe_single_structure_qc(
                                 history_db_path,
                                 run_id=run_id,
@@ -3977,10 +4579,71 @@ def main() -> int:
                             engine_saved_rows += 1
                             saved_full_probe_stub_rows += 1
                         except Exception as exc:
+                            strand_any_failure = True
                             engine_errors.append(f"{probe_id}: {exc}")
                             emit(
                                 f"[design-run][full-probe-qc] engine={engine_name} probe_id={probe_id} failed: {exc}"
                             )
+
+                    # [P314B/P314D] Stage-2: fold structure quality into a
+                    # separate structure_adjusted_score now that it's known,
+                    # without altering which candidates were selected into
+                    # the subset or their rank_index (that was already
+                    # decided using only Tm+Primer3+Repeat -- see
+                    # _select_qc_candidate_subset's docstring). Three
+                    # distinct, explicit outcomes -- never a silent
+                    # fallback:
+                    if expected_strand_count == 0:
+                        # Nothing to evaluate for this candidate (e.g. no
+                        # augmented sequence); leave the row's inserted
+                        # default of structure_status="not_requested" alone.
+                        pass
+                    elif strand_any_failure or len(strand_score_raws) < expected_strand_count:
+                        # [P314D] requested but failed: explicit engine_failed
+                        # state, structure_adjusted_score stays NULL. This
+                        # must NOT be computed as a Tm+Primer3+Repeat-only
+                        # score under the "structure_adjusted" name -- that
+                        # would misrepresent a failure as a real result.
+                        emit(
+                            f"[design-run][full-probe-qc][P314D] candidate={candidate_id} "
+                            f"engine={engine_name} structure_status=engine_failed "
+                            f"({len(strand_score_raws)}/{expected_strand_count} strands succeeded)"
+                        )
+                        _update_candidate_score_structure_result(
+                            conn,
+                            candidate_id=candidate_id,
+                            structure_status="engine_failed",
+                        )
+                    else:
+                        structure_quality = _structure_component_quality(
+                            round(sum(strand_score_raws) / len(strand_score_raws), 4),
+                            reject_threshold=structure_score_reference,
+                        )
+                        component_qualities = {
+                            "tm": row.get("tm_component_score"),
+                            "primer3": row.get("primer3_component_score"),
+                            "repeat": row.get("repeat_component_score"),
+                            "structure": structure_quality,
+                        }
+                        component_weights = {
+                            "tm": float(score_cfg["tm_quality_weight"]),
+                            "primer3": float(score_cfg["primer3_quality_weight"]),
+                            "repeat": float(score_cfg["repeat_quality_weight"]),
+                            "structure": float(score_cfg["structure_quality_weight"]),
+                        }
+                        _still_eligible, structure_adjusted_score, active_weights = _weighted_final_score(
+                            component_qualities,
+                            component_weights,
+                            mandatory_components=("tm", "primer3", "repeat"),
+                        )
+                        _update_candidate_score_structure_result(
+                            conn,
+                            candidate_id=candidate_id,
+                            structure_status="completed",
+                            structure_component_score=structure_quality,
+                            structure_adjusted_score=structure_adjusted_score,
+                            component_weights_json=json.dumps(active_weights, sort_keys=True),
+                        )
 
                 if engine_errors and engine_saved_rows == 0:
                     engine_status = "engine_failed"
@@ -4019,6 +4682,37 @@ def main() -> int:
                         "message": "history_db_path was missing; single-structure QC results were not saved.",
                     }
                 )
+            # [P317-2] A requested engine that never ran because
+            # history_db_path was missing/invalid is a runtime/configuration
+            # failure, not a per-candidate biological outcome -- it must not
+            # be left indistinguishable from "structure QC was never
+            # requested" (candidate_score rows are inserted with
+            # structure_status="not_requested" by default). Mark every
+            # selected-subset candidate explicitly as engine_failed with a
+            # machine-readable reason. selection_score/rank_index/subset
+            # membership are untouched -- only structure_status(_reason)/
+            # structure_component_score/structure_adjusted_score are
+            # updated, via the same helper the normal per-candidate
+            # engine_failed path uses.
+            emit(
+                "[design-run][full-probe-qc][P317-2] full_probe_qc_engine requested "
+                f"({','.join(executed_full_probe_qc_engines)}) but history_db_path is "
+                "missing/invalid -- recording structure_status=engine_failed "
+                "(reason=history_db_unavailable) for the selected subset instead of "
+                "leaving it as not_requested."
+            )
+            for row in subset_candidate_rows:
+                candidate_id = str(row.get("candidate_id", "") or "").strip()
+                if not candidate_id:
+                    continue
+                _update_candidate_score_structure_result(
+                    conn,
+                    candidate_id=candidate_id,
+                    structure_status="engine_failed",
+                    structure_status_reason="history_db_unavailable",
+                )
+
+        conn.commit()  # [P313] persist stage-2 candidate_score structure-component updates
 
         if not executed_full_probe_qc_engines:
             full_probe_qc_status = "skipped"

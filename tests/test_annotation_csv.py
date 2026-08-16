@@ -73,8 +73,43 @@ class AnnotationCsvTests(unittest.TestCase):
             ]
         )
 
-        self.assertTrue(text.startswith("target_id,annotation_type,start_1based,end_1based,label\n"))
-        self.assertIn("T001,exon,3,8,exon 1\n", text)
+        self.assertTrue(
+            text.startswith("target_id,annotation_type,start_1based,end_1based,label,exclude_design\n")
+        )
+        self.assertIn("T001,exon,3,8,exon 1,0\n", text)
+
+    def test_export_round_trips_exclude_design_flag(self) -> None:
+        text = annotation_rows_to_csv_text(
+            [
+                {
+                    "target_id": "T001",
+                    "annotation_type": "exon",
+                    "start_1based": 3,
+                    "end_1based": 8,
+                    "label": "exon 1",
+                    "exclude_design": True,
+                }
+            ]
+        )
+        self.assertIn("T001,exon,3,8,exon 1,1\n", text)
+
+    def test_import_parses_optional_exclude_design_column(self) -> None:
+        csv_text = (
+            "target_id,annotation_type,start_1based,end_1based,label,exclude_design\n"
+            "T001,UTR5,1,20,leader,1\n"
+            "T001,ORF,15,80,coding,\n"
+        )
+        rows, _warnings = parse_annotation_csv_text(csv_text, target_lengths={"T001": 100})
+        self.assertTrue(rows[0]["exclude_design"])
+        self.assertFalse(rows[1]["exclude_design"])
+
+    def test_import_defaults_exclude_design_false_when_column_absent(self) -> None:
+        csv_text = (
+            "target_id,annotation_type,start_1based,end_1based,label\n"
+            "T001,UTR5,1,20,leader\n"
+        )
+        rows, _warnings = parse_annotation_csv_text(csv_text, target_lengths={"T001": 100})
+        self.assertFalse(rows[0]["exclude_design"])
 
 
 if __name__ == "__main__":

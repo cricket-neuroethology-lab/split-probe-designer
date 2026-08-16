@@ -40,9 +40,9 @@ from split_probe_designer.paths import default_asset_store_dir
 from split_probe_designer.ui.dialogs.asset_placeholder_manager_dialog import (
     AssetPlaceholderManagerDialog,
 )
-from split_probe_designer.ui.dialogs.design_search_settings_dialog import (
-    DesignSearchSettingsDialog,
-)
+# [P310] DesignSearchSettingsDialog is deprecated (see that module for why) and
+# is intentionally not opened from any live UI path anymore -- do not import it
+# here. DesignParametersDialog is the single reachable settings dialog.
 
 
 # [P0034] begin
@@ -86,7 +86,7 @@ class RunConfigSelectorPanel(QGroupBox):
         self.annotation_button = QPushButton("Annotation...")
         self.annotation_button.clicked.connect(self.open_annotation_editor_dialog)
         self.settings_button = QPushButton("Design Parameters...")
-        self.settings_button.clicked.connect(self.open_design_search_settings_dialog)
+        self.settings_button.clicked.connect(self.open_design_parameters_dialog)
 
         form_layout.addRow("Adaptor Pair", self.adaptor_pair_combo)
         form_layout.addRow("Genome Resource", self.resource_combo)
@@ -428,7 +428,18 @@ class RunConfigSelectorPanel(QGroupBox):
             self.summary_label.setText("Annotations were updated.")
 
 
-    def open_design_search_settings_dialog(self) -> None:
+    def open_design_parameters_dialog(self) -> None:
+        """Open the single, live design-parameters settings dialog.
+
+        [P310] This used to be named open_design_search_settings_dialog while
+        actually opening DesignParametersDialog -- a naming/routing mismatch
+        that left DesignSearchSettingsDialog's real algorithm parameters
+        (arm length, gap, homopolymer/low-complexity/repeat-motif filters,
+        Bowtie2/BLAST detail flags) unreachable from the UI even though the
+        pipeline read them. Those fields have since been folded into
+        DesignParametersDialog (see design_parameters_dialog.py), so this is
+        now the one settings entry point, correctly named.
+        """
         from split_probe_designer.ui.dialogs.design_parameters_dialog import DesignParametersDialog
 
         db_path = self._resolve_asset_db_path()

@@ -27,6 +27,27 @@ from split_probe_designer.db.asset_db import (
 
 
 class DesignSearchSettingsDialog(QDialog):
+    """[P310][DEPRECATED] Not opened from any live UI path anymore.
+
+    This dialog used to be the only editor for the candidate-generation and
+    Bowtie2/BLAST parameters that design_run_stub.py actually reads (via
+    asset_db.get_design_run_defaults / set_design_run_defaults), but nothing
+    in the running app ever instantiated it -- the "Design Parameters..."
+    button opened DesignParametersDialog instead, so these settings were only
+    editable by directly manipulating the asset DB. All of this dialog's
+    fields have been added to DesignParametersDialog (see
+    design_parameters_dialog.py's "Split-probe Geometry / Sweep" and
+    "Search / Off-target" groups), which now writes them into
+    run_context.json via run_setup_tab.py's
+    _build_run_ready_design_defaults_snapshot merge helpers.
+
+    Kept in the codebase (not deleted) for backward compatibility with any
+    code that still imports it and because set_design_run_defaults/
+    get_design_run_defaults remain the legacy-defaults fallback layer that
+    DesignParametersDialog's values are merged on top of. Do not wire this
+    dialog back into the UI -- extend DesignParametersDialog instead.
+    """
+
     def __init__(self, asset_db_path: str | Path, parent=None) -> None:
         super().__init__(parent)
         self._asset_db_path = Path(asset_db_path).expanduser().resolve()

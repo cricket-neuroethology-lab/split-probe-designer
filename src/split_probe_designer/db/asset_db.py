@@ -133,6 +133,18 @@ def ensure_target_annotation_schema(db_path: str | Path) -> None:
             ON target_annotation(target_id, sort_order, annotation_pk)
             """
         )
+
+        # [P312] begin
+        existing_annotation_columns = {
+            str(row["name"])
+            for row in connection.execute("PRAGMA table_info(target_annotation)").fetchall()
+        }
+        if "exclude_design" not in existing_annotation_columns:
+            connection.execute(
+                "ALTER TABLE target_annotation ADD COLUMN exclude_design INTEGER NOT NULL DEFAULT 0"
+            )
+        # [P312] end
+
         connection.commit()
     finally:
         connection.close()
@@ -187,10 +199,11 @@ def replace_target_annotations(
                     label,
                     source,
                     sort_order,
+                    exclude_design,
                     created_at,
                     updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     target_id,
@@ -200,6 +213,7 @@ def replace_target_annotations(
                     str(row.get("label") or "").strip(),
                     str(row.get("source") or source or "csv_import").strip() or "csv_import",
                     int(row.get("sort_order") or index),
+                    1 if bool(row.get("exclude_design")) else 0,
                     now,
                     now,
                 ),
@@ -244,14 +258,20 @@ def list_target_annotations(
                 end_1based,
                 label,
                 source,
-                sort_order
+                sort_order,
+                exclude_design
             FROM target_annotation
             {where}
             ORDER BY target_id, sort_order, annotation_pk
             """,
             params,
         ).fetchall()
-        return [dict(row) for row in rows]
+        normalized_rows = []
+        for row in rows:
+            record = dict(row)
+            record["exclude_design"] = bool(int(record.get("exclude_design") or 0))
+            normalized_rows.append(record)
+        return normalized_rows
     finally:
         connection.close()
 
@@ -4009,10 +4029,8 @@ def _default_design_parameter_sections() -> dict[str, dict[str, object]]:
     return {
         "sweep": {
             "probe_len_min": 18,
-            "probe_len_pref": 20,
             "probe_len_max": 24,
             "half_len_min": 9,
-            "half_len_pref": 10,
             "half_len_max": 12,
             "scan_step": 1,
         },

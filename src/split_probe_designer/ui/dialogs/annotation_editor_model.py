@@ -51,6 +51,8 @@ def normalize_editor_annotation_rows(
                 "end_1based": end_1based,
                 "label": str(row.get("label") or "").strip(),
                 "sort_order": len(normalized_rows) + 1,
+                # [P312] "Exclude from probe design" — reject overlapping candidates
+                "exclude_design": bool(row.get("exclude_design")),
             }
         )
 

@@ -43,6 +43,15 @@ def _parse_int(value: object, *, field_name: str, row_number: int) -> int:
         raise ValueError(f"row {row_number}: {field_name} must be an integer: {text}") from exc
 
 
+# [P312] begin
+_TRUE_TOKENS = {"1", "true", "yes", "y"}
+
+
+def _parse_bool(value: object) -> bool:
+    return str(value or "").strip().lower() in _TRUE_TOKENS
+# [P312] end
+
+
 def parse_annotation_csv_text(
     csv_text: str,
     *,
@@ -108,6 +117,8 @@ def parse_annotation_csv_text(
                 "end_1based": end_1based,
                 "label": str(row.get("label") or "").strip(),
                 "sort_order": len(annotations) + 1,
+                # [P312] optional column; absent/empty in older CSVs means "not excluded"
+                "exclude_design": _parse_bool(row.get("exclude_design")),
             }
         )
 
@@ -136,6 +147,7 @@ def annotation_rows_to_csv_text(rows: Iterable[dict[str, Any]]) -> str:
             "start_1based",
             "end_1based",
             "label",
+            "exclude_design",
         ],
         lineterminator="\n",
     )
@@ -148,6 +160,7 @@ def annotation_rows_to_csv_text(rows: Iterable[dict[str, Any]]) -> str:
                 "start_1based": int(row.get("start_1based") or 0),
                 "end_1based": int(row.get("end_1based") or 0),
                 "label": str(row.get("label") or "").strip(),
+                "exclude_design": "1" if bool(row.get("exclude_design")) else "0",
             }
         )
     return buffer.getvalue()

@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (
     QComboBox,
     QDialog,
@@ -79,9 +80,9 @@ class AnnotationEditorDialog(QDialog):
         example.setWordWrap(True)
         root.addWidget(example)
 
-        self.table = QTableWidget(0, 4, self)
+        self.table = QTableWidget(0, 5, self)
         self.table.setHorizontalHeaderLabels(
-            ["annotation_type", "start_1based", "end_1based", "label"]
+            ["annotation_type", "start_1based", "end_1based", "label", "Exclude from probe design"]
         )
         self.table.horizontalHeader().setStretchLastSection(True)
         root.addWidget(self.table, 1)
@@ -163,6 +164,14 @@ class AnnotationEditorDialog(QDialog):
         self.table.setItem(row_index, 1, QTableWidgetItem(str(payload.get("start_1based") or "")))
         self.table.setItem(row_index, 2, QTableWidgetItem(str(payload.get("end_1based") or "")))
         self.table.setItem(row_index, 3, QTableWidgetItem(str(payload.get("label") or "")))
+        exclude_item = QTableWidgetItem()
+        exclude_item.setFlags(
+            (exclude_item.flags() | Qt.ItemIsUserCheckable) & ~Qt.ItemIsEditable
+        )
+        exclude_item.setCheckState(
+            Qt.Checked if bool(payload.get("exclude_design")) else Qt.Unchecked
+        )
+        self.table.setItem(row_index, 4, exclude_item)
 
     def _add_empty_row(self) -> None:
         self._append_row({})
@@ -197,12 +206,16 @@ class AnnotationEditorDialog(QDialog):
             start_item = self.table.item(row_index, 1)
             end_item = self.table.item(row_index, 2)
             label_item = self.table.item(row_index, 3)
+            exclude_item = self.table.item(row_index, 4)
             rows.append(
                 {
                     "annotation_type": annotation_type,
                     "start_1based": start_item.text().strip() if start_item is not None else "",
                     "end_1based": end_item.text().strip() if end_item is not None else "",
                     "label": label_item.text().strip() if label_item is not None else "",
+                    "exclude_design": (
+                        exclude_item is not None and exclude_item.checkState() == Qt.Checked
+                    ),
                 }
             )
         return rows

@@ -588,12 +588,11 @@ class RunSetupTab(QWidget):
             target=candidate_generation,
             target_key="half_len_min_nt",
         )
-        self._copy_int_setting_if_present(
-            source=sweep_section,
-            source_key="half_len_pref",
-            target=candidate_generation,
-            target_key="half_len_pref_nt",
-        )
+        # [P315-1] half_len_pref_nt is intentionally no longer copied: the
+        # candidate-generation engine never reads it (it exhaustively sweeps
+        # half_len_min_nt..half_len_max_nt with no preference bias -- see
+        # docs/algorithm_audit_v2.md). A legacy sweep_section may still carry
+        # the key; it is simply not propagated into new run_context snapshots.
         self._copy_int_setting_if_present(
             source=sweep_section,
             source_key="half_len_max",
@@ -607,11 +606,45 @@ class RunSetupTab(QWidget):
             target_key="anchor_step_nt",
         )
 
-        derived_gap = self._derive_gap_nt_from_sweep(sweep_section)
-        if derived_gap is not None:
-            candidate_generation["gap_nt"] = derived_gap
-        elif "gap_nt" not in candidate_generation:
-            candidate_generation["gap_nt"] = 2
+        # [P310] "gap_nt" is now a directly editable field in
+        # DesignParametersDialog's Sweep group; prefer it explicitly.
+        # _derive_gap_nt_from_sweep is kept as a fallback for older working
+        # JSON / presets saved before gap_nt existed as its own key (it only
+        # had probe_len_*/half_len_* to infer gap from).
+        if "gap_nt" in sweep_section:
+            self._copy_int_setting_if_present(
+                source=sweep_section,
+                source_key="gap_nt",
+                target=candidate_generation,
+                target_key="gap_nt",
+            )
+        else:
+            derived_gap = self._derive_gap_nt_from_sweep(sweep_section)
+            if derived_gap is not None:
+                candidate_generation["gap_nt"] = derived_gap
+            elif "gap_nt" not in candidate_generation:
+                candidate_generation["gap_nt"] = 2
+
+        self._copy_int_setting_if_present(
+            source=sweep_section,
+            source_key="max_homopolymer_nt",
+            target=candidate_generation,
+            target_key="max_homopolymer_nt",
+        )
+        self._copy_float_setting_if_present(
+            source=sweep_section,
+            source_key="low_complexity_entropy_min",
+            target=candidate_generation,
+            target_key="low_complexity_entropy_min",
+        )
+        for mer in ("2mer", "3mer", "4mer"):
+            key = f"repeat_motif_min_repeats_{mer}"
+            self._copy_int_setting_if_present(
+                source=sweep_section,
+                source_key=key,
+                target=candidate_generation,
+                target_key=key,
+            )
 
         return candidate_generation
 
@@ -641,9 +674,12 @@ class RunSetupTab(QWidget):
     ) -> dict[str, object]:
         search_defaults = self._as_dict_section(existing_section)
         blast_short = self._as_dict_section(search_defaults.get("blast_short"))
+        bowtie2 = self._as_dict_section(search_defaults.get("bowtie2"))  # [P310]
         if not search_section:
             if blast_short:
                 search_defaults["blast_short"] = blast_short
+            if bowtie2:
+                search_defaults["bowtie2"] = bowtie2
             return search_defaults
 
         self._copy_float_setting_if_present(
@@ -664,8 +700,48 @@ class RunSetupTab(QWidget):
             target=blast_short,
             target_key="max_hsps",
         )
+        # [P310] begin: Bowtie2/BLAST detail flags, previously only editable
+        # via the unreachable DesignSearchSettingsDialog.
+        self._copy_str_setting_if_present(
+            source=search_section,
+            source_key="blast_dust",
+            target=blast_short,
+            target_key="dust",
+        )
+        self._copy_str_setting_if_present(
+            source=search_section,
+            source_key="blast_soft_masking",
+            target=blast_short,
+            target_key="soft_masking",
+        )
+        # [P315-2] bowtie2_report_all_alignments is intentionally no longer
+        # copied: _run_bowtie2() never reads report_all_alignments (it always
+        # uses a fixed -k contract -- see docs/algorithm_audit_v2.md). A
+        # legacy search_section may still carry the key; it is simply not
+        # propagated into new run_context snapshots.
+        self._copy_bool_setting_if_present(
+            source=search_section,
+            source_key="bowtie2_no_unaligned",
+            target=bowtie2,
+            target_key="no_unaligned",
+        )
+        self._copy_str_setting_if_present(
+            source=search_section,
+            source_key="bowtie2_alignment_mode",
+            target=bowtie2,
+            target_key="alignment_mode",
+        )
+        self._copy_str_setting_if_present(
+            source=search_section,
+            source_key="bowtie2_sensitivity_preset",
+            target=bowtie2,
+            target_key="sensitivity_preset",
+        )
+        # [P310] end
         if blast_short:
             search_defaults["blast_short"] = blast_short
+        if bowtie2:
+            search_defaults["bowtie2"] = bowtie2
         return search_defaults
 
     def _derive_gap_nt_from_sweep(self, sweep_section: dict[str, object]) -> int | None:
@@ -712,6 +788,35 @@ class RunSetupTab(QWidget):
         if value is None:
             return
         target[target_key] = value
+
+    # [P310] begin
+    def _copy_bool_setting_if_present(
+        self,
+        *,
+        source: dict[str, object],
+        source_key: str,
+        target: dict[str, object],
+        target_key: str,
+    ) -> None:
+        if source_key not in source:
+            return
+        target[target_key] = bool(source.get(source_key))
+
+    def _copy_str_setting_if_present(
+        self,
+        *,
+        source: dict[str, object],
+        source_key: str,
+        target: dict[str, object],
+        target_key: str,
+    ) -> None:
+        if source_key not in source:
+            return
+        value = str(source.get(source_key) or "").strip()
+        if not value:
+            return
+        target[target_key] = value
+    # [P310] end
 
     def _to_int_or_none(self, value: object) -> int | None:
         if value in (None, ""):
@@ -831,6 +936,18 @@ class RunSetupTab(QWidget):
         asset_db_path = str(getattr(runtime_context, "asset_db_path", "") or "") if runtime_context else ""
         history_db_path = str(getattr(runtime_context, "history_db_path", "") or "") if runtime_context else ""
 
+        # [P312] Snapshot annotations (including exclude_design flags) into
+        # run_context.json at run-creation time so the design-run subprocess
+        # sees a fixed view, independent of later edits in the annotation
+        # editor. This preserves the run's reproducibility contract, the
+        # same way adaptor_records/design_defaults_snapshot are frozen here.
+        target_annotations: list[dict[str, object]] = []
+        if asset_db_path:
+            target_annotations = list_target_annotations(
+                asset_db_path,
+                target_ids=[str(record.target_id) for record in effective_targets],
+            )
+
         run_context = {
             "run_id": run_id,
             "display_name": self._resource_snapshot_display_name("Design run", selector_state),
@@ -868,6 +985,7 @@ class RunSetupTab(QWidget):
             "adaptor_3p_id": str(adaptor_ids.get("3p", "") or ""),
             "adaptor_records": adaptor_records,
             "selected_sequence_assets": selected_sequence_assets,
+            "target_annotations": target_annotations,
             "design_defaults_snapshot": design_defaults,
             "created_at_utc": datetime.now(timezone.utc).isoformat(),
             "status": "prepared",
@@ -992,6 +1110,25 @@ class RunSetupTab(QWidget):
         self._update_action_states()
         self._poll_run_status()
 
+    def _completion_target_display_name(self, records: list) -> str:
+        # [P319B] A single Run Design covers whichever targets were loaded
+        # at launch time (self._targets), not necessarily just one -- show
+        # the single name when there's exactly one, otherwise a short
+        # summary rather than silently picking just the first.
+        names = [
+            str(getattr(record, "target_name", "") or getattr(record, "target_id", "") or "").strip()
+            for record in records
+        ]
+        names = [name for name in names if name]
+        if not names:
+            return "(unknown)"
+        if len(names) == 1:
+            return names[0]
+        preview = ", ".join(names[:3])
+        if len(names) > 3:
+            preview += f", +{len(names) - 3} more"
+        return f"{len(names)} targets ({preview})"
+
     def _on_design_run_finished(self, exit_code: int, exit_status) -> None:
         self._append_design_run_output()
 
@@ -1037,21 +1174,32 @@ class RunSetupTab(QWidget):
                 self._set_runtime_status_for_records(targets_for_status, "completed")
                 self._refresh_target_table()
                 if self._batch_active:
+                    # [P319C] Individual batch-target completions never show
+                    # a modal and never touch Results -- the run_id is only
+                    # queued (pending_new_result state) for the batch-level
+                    # summary in _finalize_batch_run.
                     self._batch_completed_run_ids.append(active_run_id)
                 else:
+                    # [P319B] Completion only *offers* to show the new
+                    # result; Results is never changed just by this dialog
+                    # appearing, and "Keep current results" is the default
+                    # button (Enter/Esc/closing the box does nothing).
                     completion_box = QMessageBox(self)
                     completion_box.setIcon(QMessageBox.Information)
-                    completion_box.setWindowTitle("Design Run Completed")
+                    completion_box.setWindowTitle("Run completed")
                     completion_box.setText(
-                        "Design Run finished.\n\n"
-                        f"run_id={active_run_id}\n"
-                        f"output_dir={active_output_dir}"
+                        "Run completed\n\n"
+                        f"Target: {self._completion_target_display_name(targets_for_status)}\n"
+                        f"Run ID: {active_run_id}\n\n"
+                        "The new result has been saved.\n\n"
+                        "Display this run in Results?"
                     )
-                    show_results_button = completion_box.addButton("Show Results", QMessageBox.AcceptRole)
-                    completion_box.addButton("Close", QMessageBox.RejectRole)
+                    keep_button = completion_box.addButton("Keep current results", QMessageBox.RejectRole)
+                    show_new_button = completion_box.addButton("Show new results", QMessageBox.AcceptRole)
+                    completion_box.setDefaultButton(keep_button)
                     completion_box.exec_()
 
-                    if completion_box.clickedButton() is show_results_button:
+                    if completion_box.clickedButton() is show_new_button:
                         main_window = self.window()
                         show_results = getattr(main_window, "show_results_tab_for_run", None)
                         if callable(show_results):
@@ -1311,6 +1459,11 @@ class RunSetupTab(QWidget):
         failed = len(self._batch_failures)
         cancelled_remaining = len(self._batch_queue)
         stopped_by_user = bool(self._batch_stop_requested)
+        # [P319D] Captured before batch state is cleared below -- both are
+        # needed for the summary dialog's "Show latest completed run" /
+        # "Open batch results..." actions.
+        batch_id = self._batch_id
+        latest_completed_run_id = self._batch_completed_run_ids[-1] if self._batch_completed_run_ids else ""
 
         self._batch_active = False
         self._batch_queue = []
@@ -1328,10 +1481,13 @@ class RunSetupTab(QWidget):
         summary_lines = [
             "Run Design stopped by user." if stopped_by_user else "Run Design finished.",
             "",
+            f"Batch: {batch_id or '(unknown)'}",
             f"Completed: {completed}",
             f"Failed: {failed}",
             f"Cancelled remaining: {cancelled_remaining}",
         ]
+        if latest_completed_run_id:
+            summary_lines.append(f"Latest completed run: {latest_completed_run_id}")
         if self._batch_failures:
             summary_lines.append("")
             summary_lines.append("Failed targets:")
@@ -1344,11 +1500,70 @@ class RunSetupTab(QWidget):
                 else f"Run Design completed: completed={completed}, failed={failed}, cancelled_remaining={cancelled_remaining}"
             )
         )
-        QMessageBox.information(
-            self,
-            "Run Design Completed",
-            "\n".join(summary_lines),
+
+        # [P319D] One summary dialog for the whole batch. Results is never
+        # changed just by this dialog appearing -- "Keep current results"
+        # is the default button, and "Show latest completed run" is only
+        # offered at all when at least one target actually succeeded
+        # (P319G: zero-success batches must not offer it).
+        summary_box = QMessageBox(self)
+        summary_box.setIcon(QMessageBox.Information)
+        summary_box.setWindowTitle("Run Design Batch Completed")
+        summary_box.setText("\n".join(summary_lines))
+
+        keep_button = summary_box.addButton("Keep current results", QMessageBox.RejectRole)
+        show_latest_button = (
+            summary_box.addButton("Show latest completed run", QMessageBox.AcceptRole)
+            if latest_completed_run_id
+            else None
         )
+        open_batch_button = summary_box.addButton("Open batch results...", QMessageBox.ActionRole)
+        summary_box.setDefaultButton(keep_button)
+        summary_box.exec_()
+
+        clicked = summary_box.clickedButton()
+        if show_latest_button is not None and clicked is show_latest_button:
+            main_window = self.window()
+            show_results = getattr(main_window, "show_results_tab_for_run", None)
+            if callable(show_results):
+                show_results(latest_completed_run_id, refresh_now=True)
+        elif clicked is open_batch_button:
+            self._open_batch_results(batch_id)
+
+    def _open_batch_results(self, batch_id: str | None) -> None:
+        # [P319D/E] Reuses the existing Saved Results dialog (no new
+        # history-browsing dialog) and highlights this batch's rows rather
+        # than adding new filter UI.
+        runtime_context = self._runtime_context()
+        history_db_path = (
+            getattr(runtime_context, "history_db_path", None) if runtime_context is not None else None
+        )
+        if not history_db_path:
+            return
+
+        from split_probe_designer.ui.tabs.results_tab import SavedRunsDialog
+
+        dialog = SavedRunsDialog(
+            self,
+            history_db_path=str(history_db_path),
+            initial_batch_id=str(batch_id or ""),
+        )
+        if not dialog.exec_():
+            return
+
+        action = str(dialog.selected_action() or "set_run_id").strip().lower()
+        if action != "set_run_id":
+            # Append Targets from this entry point is out of scope for
+            # P319 -- the dialog simply closes with no further action.
+            return
+
+        run_id = str(dialog.selected_run_id() or "").strip()
+        if not run_id:
+            return
+        main_window = self.window()
+        show_results = getattr(main_window, "show_results_tab_for_run", None)
+        if callable(show_results):
+            show_results(run_id, refresh_now=True)
 
     def _update_stop_run_button_state(self) -> None:
         active = self.has_active_design_worker()

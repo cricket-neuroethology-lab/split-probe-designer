@@ -97,12 +97,24 @@ class SavedRunsDialog(QDialog):
         10: SORT_TEXT,
     }
 
-    def __init__(self, parent: QWidget | None, *, history_db_path: str) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None,
+        *,
+        history_db_path: str,
+        initial_batch_id: str = "",
+    ) -> None:
         super().__init__(parent)
         self._run_context: dict[str, object] = {}
         self.setWindowTitle("Saved Results")
         self.resize(980, 520)
         self._history_db_path = str(history_db_path or "").strip()
+        # [P319E] Optional: highlight (select + scroll to) an already-known
+        # batch's rows after loading, without adding new filter UI or
+        # touching the existing search/sort/checked-row/Append-Targets/
+        # Set-Run-ID contracts. Empty string (the default) preserves
+        # existing behavior exactly for every pre-P319 caller.
+        self._initial_batch_id = str(initial_batch_id or "").strip()
         self._selected_run_id = ""
         self._selected_run_ids: list[str] = []
         self._selected_action = "set_run_id"
@@ -281,9 +293,23 @@ class SavedRunsDialog(QDialog):
         self._table.resizeRowsToContents()
         if rows:
             self._table.selectRow(0)
+        self._highlight_initial_batch_if_requested()
         self._apply_search_filter()
         self._update_summary()
         self._table.horizontalScrollBar().setValue(0)
+
+    def _highlight_initial_batch_if_requested(self) -> None:
+        # [P319E] Select + scroll to this batch's most recent row, reusing
+        # the existing row/selection machinery -- no new filter, no change
+        # to search/sort/checked-row semantics.
+        if not self._initial_batch_id:
+            return
+        for row_index in range(self._table.rowCount()):
+            record = self._row_record(row_index)
+            if str(record.get("batch_id") or "") == self._initial_batch_id:
+                self._table.selectRow(row_index)
+                self._table.scrollToItem(self._table.item(row_index, 1))
+                break
 
     def _row_matches_search(self, record: dict[str, Any], query: str) -> bool:
         if not query:
@@ -371,7 +397,10 @@ class SavedRunsDialog(QDialog):
     def _update_summary(self) -> None:
         total = self._table.rowCount()
         checked = len(self._checked_run_ids())
-        self._summary.setText(f"Loaded {total} saved runs. Checked: {checked}.")
+        text = f"Loaded {total} saved runs. Checked: {checked}."
+        if self._initial_batch_id:
+            text += f" Highlighted: batch {self._initial_batch_id}."
+        self._summary.setText(text)
 
     def _check_all(self) -> None:
         self._table.blockSignals(True)
@@ -560,12 +589,16 @@ class ResultDetailDialog(QDialog):
 class ResultsTab(QWidget):
     """Unified Results / Viewer tab."""
 
-    _DEFAULT_PRIMER3_TOP_N = 100
+    # [P313H] The old independent UI-side top-N (100) was removed: the
+    # displayed population is now gated entirely by the backend's
+    # display_candidate_subset (see _resolve_subset_candidate_limit in
+    # design_run_stub.py, default 50) via subset_index membership in
+    # _prepare_unified_rows. Backend and UI can no longer diverge.
     _PRIMER3_ROW_HEIGHT = 40
     _TABLE_COLUMNS = [
         ("select", ""),
         ("final_rank_display", "Rank"),
-        ("final_penalty_display", "Penalty"),
+        ("selection_score_display", "Score"),
         ("target_display", "Target"),
         ("tile_display", "Tile"),
         ("probe_pair_display", "Probe Pair"),
@@ -574,7 +607,7 @@ class ResultsTab(QWidget):
     ]
     _TABLE_SORT_KINDS = {
         "final_rank_display": SORT_NUMBER,
-        "final_penalty_display": SORT_NUMBER,
+        "selection_score_display": SORT_NUMBER,
         "target_display": SORT_TEXT,
         "tile_display": SORT_NUMBER,
         "probe_pair_display": SORT_TEXT,
@@ -586,6 +619,10 @@ class ResultsTab(QWidget):
         super().__init__(parent)
         self._run_context: dict[str, object] = {}
         self._history_db_path: str = ""
+        # [P317-1] When set (non-empty), refresh_results() must not overwrite
+        # _history_db_path with the auto-resolved default -- see
+        # set_history_context()/_apply_auto_history_db_path().
+        self._explicit_history_db_path: str = ""
         self._run_id: str = ""
         self._engine_filter: str = ""
         self._rows: list[dict[str, Any]] = []
@@ -846,36 +883,73 @@ class ResultsTab(QWidget):
 
         return payload if isinstance(payload, dict) else {}
 
-    def _read_scoring_weights(self, history_db_path: str, run_id: str) -> dict[str, float]:
-        defaults = {
-            "primer3_penalty_weight": 1.0,
-            "tm_balance_penalty_weight": 0.8,
-            "gc_balance_penalty_weight": 0.4,
-            "structure_qc_penalty_weight": 1.2,
-        }
+    def _read_candidate_scores(
+        self, history_db_path: str, run_id: str
+    ) -> tuple[dict[str, dict[str, Any]], bool]:
+        """[P313/P314] Reads the weighted_score_v1 results computed by
+        design_run_stub.py's _select_qc_candidate_subset /
+        _update_candidate_score_structure_result and persisted to the
+        run-specific candidate_score table. This replaces the old
+        UI-side-only, never-persisted _compute_final_penalty system.
 
+        Returns (rows_by_candidate_id, table_exists). table_exists
+        distinguishes "this is a legacy (pre-P313) run with no
+        candidate_score table at all" from "this is a weighted_score_v1 run
+        that happens to have zero eligible candidates" -- callers must not
+        conflate the two (see P314C: legacy runs must still display their
+        candidates via the pre-P313 primer3_penalty ranking path, not be
+        shown as having 0 candidates).
+        """
         output_dir = get_run_output_dir(history_db_path, run_id=run_id)
         if not output_dir:
-            return defaults
+            return {}, False
 
-        run_context_path = Path(output_dir) / "run_context.json"
-        if not run_context_path.exists():
-            return defaults
+        run_db_path = Path(output_dir) / "run_db.sqlite3"
+        if not run_db_path.exists():
+            return {}, False
 
+        connection = sqlite3.connect(str(run_db_path))
+        connection.row_factory = sqlite3.Row
         try:
-            payload = json.loads(run_context_path.read_text(encoding="utf-8"))
-        except Exception:
-            return defaults
+            exists = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='candidate_score'"
+            ).fetchone()
+            if exists is None:
+                return {}, False
 
-        scoring = dict((payload.get("design_defaults_snapshot") or {}).get("scoring") or {})
-        resolved = dict(defaults)
-        for key in defaults:
-            try:
-                value = scoring.get(key, defaults[key])
-                resolved[key] = float(value)
-            except Exception:
-                resolved[key] = defaults[key]
-        return resolved
+            rows = connection.execute(
+                """
+                SELECT
+                    candidate_id,
+                    target_id,
+                    eligible_for_ranking,
+                    selection_score,
+                    structure_adjusted_score,
+                    structure_status,
+                    tm_component_score,
+                    primer3_component_score,
+                    repeat_component_score,
+                    structure_component_score,
+                    component_weights_json,
+                    normalization_params_json,
+                    score_contract_version
+                FROM candidate_score
+                """
+            ).fetchall()
+            result: dict[str, dict[str, Any]] = {}
+            for row in rows:
+                candidate_id = str(row["candidate_id"] or "").strip()
+                if not candidate_id:
+                    continue
+                record = dict(row)
+                try:
+                    record["component_weights"] = json.loads(record.get("component_weights_json") or "{}")
+                except Exception:
+                    record["component_weights"] = {}
+                result[candidate_id] = record
+            return result, True
+        finally:
+            connection.close()
 
     def _read_display_subset_index(self, history_db_path: str, run_id: str) -> dict[str, dict[str, Any]]:
         output_dir = get_run_output_dir(history_db_path, run_id=run_id)
@@ -922,110 +996,16 @@ class ResultsTab(QWidget):
         finally:
             connection.close()
 
-    def _compute_structure_qc_penalty(self, qc_entry: dict[str, dict[str, Any]]) -> float:
-        penalty = 0.0
-        for side in ("P1", "P2"):
-            rec = qc_entry.get(side, {}) if qc_entry else {}
-            detail = rec.get("detail_json") or {}
-            mfe = self._optional_float(rec.get("mfe_kcal_mol"))
-            paired_pct = self._optional_float(detail.get("paired_percent"))
-            stem_count = self._optional_float(detail.get("stem_count"))
-            has_alert = bool(detail.get("has_alert"))
-
-            if paired_pct is not None:
-                if paired_pct >= 60.0:
-                    penalty += 4.0
-                elif paired_pct >= 40.0:
-                    penalty += 2.0
-
-            if stem_count is not None and stem_count >= 8.0:
-                penalty += 1.0
-
-            if mfe is not None and mfe <= -3.0:
-                penalty += 1.0
-
-            if has_alert:
-                penalty += 5.0
-        return penalty
-
-    def _compute_final_penalty(self, row: dict[str, Any], qc_entry: dict[str, dict[str, Any]]) -> float:
-        weights = getattr(
-            self,
-            "_scoring_weights",
-            {
-                "primer3_penalty_weight": 1.0,
-                "tm_balance_penalty_weight": 0.8,
-                "gc_balance_penalty_weight": 0.4,
-                "structure_qc_penalty_weight": 1.2,
-            },
-        )
-
-        primer3_penalty = self._optional_float(row.get("primer3_penalty")) or 0.0
-
-        left_tm = self._optional_float(row.get("base_left_tm"))
-        right_tm = self._optional_float(row.get("base_right_tm"))
-        tm_balance_penalty = abs(left_tm - right_tm) if left_tm is not None and right_tm is not None else 0.0
-
-        left_gc = self._optional_float(row.get("left_gc_fraction"))
-        right_gc = self._optional_float(row.get("right_gc_fraction"))
-        gc_balance_penalty = 0.0
-        if left_gc is not None:
-            gc_balance_penalty += abs(left_gc * 100.0 - 50.0) / 10.0
-        if right_gc is not None:
-            gc_balance_penalty += abs(right_gc * 100.0 - 50.0) / 10.0
-
-        structure_qc_penalty = self._compute_structure_qc_penalty(qc_entry)
-
-        penalty = (
-            float(weights.get("primer3_penalty_weight", 1.0)) * primer3_penalty
-            + float(weights.get("tm_balance_penalty_weight", 0.8)) * tm_balance_penalty
-            + float(weights.get("gc_balance_penalty_weight", 0.4)) * gc_balance_penalty
-            + float(weights.get("structure_qc_penalty_weight", 1.2)) * structure_qc_penalty
-        )
-        return round(penalty, 4)
-
-    def _compute_penalty_breakdown(self, row: dict[str, Any], qc_entry: dict[str, dict[str, Any]]) -> dict[str, float]:
-        weights = getattr(
-            self,
-            "_scoring_weights",
-            {
-                "primer3_penalty_weight": 1.0,
-                "tm_balance_penalty_weight": 0.8,
-                "gc_balance_penalty_weight": 0.4,
-                "structure_qc_penalty_weight": 1.2,
-            },
-        )
-
-        primer3_penalty = self._optional_float(row.get("primer3_penalty")) or 0.0
-
-        left_tm = self._optional_float(row.get("base_left_tm"))
-        right_tm = self._optional_float(row.get("base_right_tm"))
-        tm_balance_penalty = abs(left_tm - right_tm) if left_tm is not None and right_tm is not None else 0.0
-
-        left_gc = self._optional_float(row.get("left_gc_fraction"))
-        right_gc = self._optional_float(row.get("right_gc_fraction"))
-        gc_balance_penalty = 0.0
-        if left_gc is not None:
-            gc_balance_penalty += abs(left_gc * 100.0 - 50.0) / 10.0
-        if right_gc is not None:
-            gc_balance_penalty += abs(right_gc * 100.0 - 50.0) / 10.0
-
-        structure_qc_penalty = self._compute_structure_qc_penalty(qc_entry)
-
-        return {
-            "primer3_penalty_component": round(
-                float(weights.get("primer3_penalty_weight", 1.0)) * primer3_penalty, 4
-            ),
-            "tm_balance_penalty_component": round(
-                float(weights.get("tm_balance_penalty_weight", 0.8)) * tm_balance_penalty, 4
-            ),
-            "gc_balance_penalty_component": round(
-                float(weights.get("gc_balance_penalty_weight", 0.4)) * gc_balance_penalty, 4
-            ),
-            "structure_qc_penalty_component": round(
-                float(weights.get("structure_qc_penalty_weight", 1.2)) * structure_qc_penalty, 4
-            ),
-        }
+    # [P313] _compute_structure_qc_penalty / _compute_final_penalty /
+    # _compute_penalty_breakdown were removed: this UI-side-only scoring
+    # system (a) added raw values of mismatched units together, (b) assumed
+    # an undocumented "GC 50% is ideal" target with no basis in any
+    # parameter, (c) had a structure-quality term that was silently always 0
+    # (it read detail_json keys the adapters never wrote -- confirmed via
+    # real run_history data, see docs/phase1_audit_P313A_P313B.md), and
+    # (d) was never persisted anywhere, so it could not be reproduced from a
+    # saved run. It is replaced by the weighted_score_v1 contract computed
+    # once in design_run_stub.py and read back via _read_candidate_scores.
 
     def _read_single_structure_map(self, history_db_path: str, run_id: str) -> dict[str, dict[str, dict[str, Any]]]:
         try:
@@ -1283,7 +1263,19 @@ class ResultsTab(QWidget):
         primer3_rows: list[dict[str, Any]],
         subset_index: dict[str, dict[str, Any]],
         qc_map: dict[str, dict[str, dict[str, Any]]],
+        candidate_scores: dict[str, dict[str, Any]] | None = None,
+        candidate_score_table_exists: bool = False,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """[P314C] `candidate_score_table_exists=False` means this run
+        predates P313 (no weighted_score_v1 data exists for it at all) --
+        such runs must still show their candidates, ranked the way they
+        always were (ascending primer3_penalty), with the Score column
+        marked "Legacy" rather than silently returning zero rows. Past runs
+        are never retroactively scored under weighted_score_v1 -- their
+        original design_defaults_snapshot.scoring did not necessarily even
+        contain the parameters the v1 contract needs.
+        """
+        candidate_scores = candidate_scores or {}
         completed_rows = [dict(row) for row in primer3_rows if str(row.get("eval_status") or "") == "completed"]
 
         ranked: list[dict[str, Any]] = []
@@ -1360,37 +1352,88 @@ class ResultsTab(QWidget):
             if subset_meta is None:
                 continue
 
-            row["selection_reason"] = str(subset_meta.get("selection_reason") or "")
-            row["subset_penalty"] = subset_meta.get("subset_penalty")
-            row["subset_weight"] = subset_meta.get("subset_weight")
-            row["tile_start_1based"] = self._coerce_int(subset_meta.get("tile_start_1based")) or row.get("tile_start_1based")
-            row["tile_end_1based"] = self._coerce_int(subset_meta.get("tile_end_1based")) or row.get("tile_end_1based")
-            row["_display_rank"] = self._coerce_int(subset_meta.get("rank_index")) or 10**9
+            if candidate_score_table_exists:
+                # [P313/P314] New run: selection_score (design_run_stub.py's
+                # weighted_score_v1, Tm+Primer3+Repeat only) is the sole
+                # source of truth for Rank/default order -- it's exactly
+                # what determined this candidate's subset membership.
+                # structure_adjusted_score (if structure_status=="completed")
+                # is supplementary only; it never reorders anything here.
+                score_entry = candidate_scores.get(candidate_id)
+                if score_entry is None or int(score_entry.get("eligible_for_ranking") or 0) != 1:
+                    continue
+                selection_score = self._optional_float(score_entry.get("selection_score"))
+                if selection_score is None:
+                    continue
 
-            breakdown = self._compute_penalty_breakdown(row, qc_entry)
-            row.update(breakdown)
-            row["final_penalty"] = self._compute_final_penalty(row, qc_entry)
+                row["is_legacy_score"] = False
+                row["selection_reason"] = str(subset_meta.get("selection_reason") or "")
+                row["tile_start_1based"] = self._coerce_int(subset_meta.get("tile_start_1based")) or row.get("tile_start_1based")
+                row["tile_end_1based"] = self._coerce_int(subset_meta.get("tile_end_1based")) or row.get("tile_end_1based")
+                row["selection_score"] = round(selection_score, 4)
+                row["structure_adjusted_score"] = self._optional_float(score_entry.get("structure_adjusted_score"))
+                row["structure_status"] = str(score_entry.get("structure_status") or "not_requested")
+                row["score_contract_version"] = str(score_entry.get("score_contract_version") or "")
+                row["tm_component_score"] = self._optional_float(score_entry.get("tm_component_score"))
+                row["primer3_component_score"] = self._optional_float(score_entry.get("primer3_component_score"))
+                row["repeat_component_score"] = self._optional_float(score_entry.get("repeat_component_score"))
+                row["structure_component_score"] = self._optional_float(score_entry.get("structure_component_score"))
+                row["component_weights"] = dict(score_entry.get("component_weights") or {})
+            else:
+                # [P314C] Legacy (pre-P313) run: no candidate_score data
+                # exists and none is computed retroactively (the original
+                # design_defaults_snapshot.scoring for this run may not even
+                # contain the parameters weighted_score_v1 needs). Fall back
+                # to the pre-P313 ranking population/ordering: gated only by
+                # subset_index membership, ordered by raw primer3_penalty.
+                row["is_legacy_score"] = True
+                row["selection_reason"] = str(subset_meta.get("selection_reason") or "")
+                row["tile_start_1based"] = self._coerce_int(subset_meta.get("tile_start_1based")) or row.get("tile_start_1based")
+                row["tile_end_1based"] = self._coerce_int(subset_meta.get("tile_end_1based")) or row.get("tile_end_1based")
+                row["selection_score"] = None
+                row["structure_adjusted_score"] = None
+                row["structure_status"] = "legacy_run"
+                row["score_contract_version"] = ""
+
             ranked.append(row)
 
-        ranked.sort(
-            key=lambda r: (
-                float(r.get("final_penalty") or 0.0),
-                int(r.get("_display_rank") or 10**9),
-                str(r.get("target_id") or ""),
-                str(r.get("candidate_id") or ""),
+        if candidate_score_table_exists:
+            # [P313/P314] Default sort contract: eligible_for_ranking is
+            # already enforced by the `continue` above, so this is
+            # selection_score DESC, candidate_id ASC -- identical to the
+            # criteria that actually produced the subset in
+            # design_run_stub.py's _select_qc_candidate_subset.
+            ranked.sort(
+                key=lambda r: (
+                    -(float(r.get("selection_score") or 0.0)),
+                    str(r.get("candidate_id") or ""),
+                )
             )
-        )
+        else:
+            # [P314C] Pre-P313 behavior: ascending primer3_penalty.
+            ranked.sort(
+                key=lambda r: (
+                    float(r.get("primer3_penalty") or 0.0),
+                    str(r.get("candidate_id") or ""),
+                )
+            )
 
         for final_rank, row in enumerate(ranked, start=1):
             row["final_rank"] = final_rank
             row["final_rank_display"] = str(final_rank)
-            row["final_penalty_display"] = self._fmt_opt(row.get("final_penalty"), 2)
+            if row.get("is_legacy_score"):
+                row["selection_score_display"] = "Legacy"
+            elif row.get("selection_score") is None:
+                row["selection_score_display"] = "N/A"
+            else:
+                row["selection_score_display"] = self._fmt_opt(row.get("selection_score"), 2)
 
         return ranked, {
             "raw_count_all_statuses": len(primer3_rows),
             "raw_count": len(completed_rows),
             "group_count": len(ranked),
             "display_count": len(ranked),
+            "is_legacy_run": not candidate_score_table_exists,
         }
 
     def _resolve_run_setup_tab(self):
@@ -1418,10 +1461,16 @@ class ResultsTab(QWidget):
 
 
     def _apply_auto_history_db_path(self) -> None:
+        # [P317-1] Explicit callback (Saved Runs / Restore Targets) for
+        # "give me the default history DB regardless of any prior explicit
+        # context" -- clears the explicit override so refresh_results()
+        # doesn't fight it.
+        self._explicit_history_db_path = ""
         self._history_db_path = self._default_history_db_path()
         self._history_db_path_edit.setText(self._history_db_path)
 
     def _apply_auto_context(self) -> None:
+        self._explicit_history_db_path = ""
         self._history_db_path = self._default_history_db_path()
         self._history_db_path_edit.setText(self._history_db_path)
         auto_run_id = self._resolve_auto_run_id()
@@ -1542,6 +1591,10 @@ class ResultsTab(QWidget):
 
     def set_history_context(self, *, history_db_path: str, run_id: str, engine: str = "") -> None:
         self._history_db_path = str(history_db_path or "").strip()
+        # [P317-1] A non-empty explicit path must survive refresh_results();
+        # an empty string means "no explicit path", so refresh_results()
+        # falls back to the auto-resolved default as before.
+        self._explicit_history_db_path = self._history_db_path
         self._run_id = str(run_id or "").strip()
         self._engine_filter = str(engine or "").strip()
         self._history_db_path_edit.setText(self._history_db_path)
@@ -1549,7 +1602,16 @@ class ResultsTab(QWidget):
         self.refresh_results()
 
     def refresh_results(self) -> None:
-        self._apply_auto_history_db_path()
+        # [P317-1] Only auto-resolve the default history DB path when no
+        # explicit path is currently active (set via set_history_context());
+        # this preserves the existing default-path behavior for every real
+        # caller today (on_tab_activated, the Saved Runs dialog, etc.),
+        # which never sets an explicit path.
+        if self._explicit_history_db_path:
+            self._history_db_path = self._explicit_history_db_path
+            self._history_db_path_edit.setText(self._history_db_path)
+        else:
+            self._apply_auto_history_db_path()
         self._history_db_path = self._history_db_path_edit.text().strip()
         requested_run_id = self._run_id_edit.text().strip()
         self._run_id = requested_run_id
@@ -1576,7 +1638,10 @@ class ResultsTab(QWidget):
             subset_index = self._read_display_subset_index(self._history_db_path, run_id)
             qc_map = self._read_single_structure_map(self._history_db_path, run_id)
             target_sequence_map = self._read_target_sequence_map(self._history_db_path, run_id)
-            scoring_weights = self._read_scoring_weights(self._history_db_path, run_id)
+            # [P313/P314C]
+            candidate_scores, candidate_score_table_exists = self._read_candidate_scores(
+                self._history_db_path, run_id
+            )
             run_context = self._read_run_context_payload(self._history_db_path, run_id)
             annotation_rows = list_run_target_annotations(self._history_db_path, run_id=run_id)
             annotation_rows_by_target: dict[str, list[dict[str, Any]]] = {}
@@ -1585,13 +1650,14 @@ class ResultsTab(QWidget):
                 if not target_id:
                     continue
                 annotation_rows_by_target.setdefault(target_id, []).append(dict(annotation_row))
-            rows, stats = self._prepare_unified_rows(primer3_rows, subset_index, qc_map)
+            rows, stats = self._prepare_unified_rows(
+                primer3_rows, subset_index, qc_map, candidate_scores, candidate_score_table_exists
+            )
             return {
                 "run_id": run_id,
                 "rows": rows,
                 "stats": stats,
                 "target_sequence_map": target_sequence_map,
-                "scoring_weights": scoring_weights,
                 "run_context": run_context,
                 "annotation_rows_by_target": annotation_rows_by_target,
             }
@@ -1632,7 +1698,6 @@ class ResultsTab(QWidget):
 
         self._run_id = str(active_result["run_id"] or "").strip()
         self._target_sequence_map = dict(active_result["target_sequence_map"] or {})
-        self._scoring_weights = dict(active_result["scoring_weights"] or {})
         self._run_context = dict(active_result.get("run_context") or {})
         self._annotation_rows_by_target = dict(active_result.get("annotation_rows_by_target") or {})
         self._rows = list(active_result["rows"] or [])
@@ -1683,7 +1748,7 @@ class ResultsTab(QWidget):
         min_widths = {
             "select": 24,
             "final_rank_display": 44,
-            "final_penalty_display": 58,
+            "selection_score_display": 58,
             "target_display": 92,
             "tile_display": 96,
             "probe_pair_display": 360,
@@ -1702,7 +1767,7 @@ class ResultsTab(QWidget):
         fixed_fields = {
             "select",
             "final_rank_display",
-            "final_penalty_display",
+            "selection_score_display",
             "tile_display",
         }
 
@@ -1763,8 +1828,8 @@ class ResultsTab(QWidget):
     def _sort_value_for_field(self, record: dict[str, Any], field: str, display_value: Any) -> Any:
         if field == "final_rank_display":
             return record.get("final_rank")
-        if field == "final_penalty_display":
-            return record.get("final_penalty")
+        if field == "selection_score_display":
+            return record.get("selection_score")
         if field == "tile_display":
             return record.get("tile_start_1based")
         return display_value
@@ -1787,7 +1852,7 @@ class ResultsTab(QWidget):
         self._table.setWordWrap(False)
         self._table.setTextElideMode(Qt.ElideNone)
         self._table.setRowCount(len(self._rows))
-        right_aligned_fields = {"final_rank_display", "final_penalty_display"}
+        right_aligned_fields = {"final_rank_display", "selection_score_display"}
 
         for row_index, record in enumerate(self._rows):
             check_item = SortableTableWidgetItem("")
@@ -2021,7 +2086,10 @@ class ResultsTab(QWidget):
         lines: list[str] = []
 
         rank = record.get("final_rank_display") or record.get("final_rank")
-        penalty = record.get("final_penalty_display") or record.get("final_penalty")
+        is_legacy_score = bool(record.get("is_legacy_score"))
+        selection_score = record.get("selection_score")
+        structure_adjusted_score = record.get("structure_adjusted_score")
+        structure_status = str(record.get("structure_status") or "")
         target = str(record.get("target_display") or record.get("target_id") or "").strip()
         tile = str(record.get("tile_display") or "").strip()
         metrics = str(record.get("metrics_display") or "").strip()
@@ -2036,8 +2104,25 @@ class ResultsTab(QWidget):
         lines.append(f"  Adapter     : {adapter_display}")
         if rank not in (None, ""):
             lines.append(f"  Rank        : {rank}")
-        if penalty not in (None, ""):
-            lines.append(f"  Penalty     : {penalty}")
+        # [P314-3/E] "Rank" is always ordered by selection_score (or, for a
+        # legacy run, by the pre-P313 primer3_penalty ordering) -- shown
+        # here explicitly rather than under an ambiguous "Final Score"
+        # label. structure_adjusted_score is a separate, supplementary
+        # value that never affects Rank or subset membership.
+        if is_legacy_score:
+            lines.append("  Selection Score : Legacy run (weighted_score_v1 not available)")
+        elif selection_score not in (None, ""):
+            lines.append(f"  Selection Score : {self._fmt_opt(self._optional_float(selection_score), 2)}")
+        if not is_legacy_score:
+            if structure_status == "completed" and structure_adjusted_score not in (None, ""):
+                lines.append(
+                    f"  Structure-adjusted Score: {self._fmt_opt(self._optional_float(structure_adjusted_score), 2)} "
+                    "(supplementary; does not affect Rank)"
+                )
+            elif structure_status == "engine_failed":
+                lines.append("  Structure-adjusted Score: N/A (structure QC engine failed)")
+            elif structure_status == "not_requested":
+                lines.append("  Structure-adjusted Score: N/A (structure QC not requested)")
         if target:
             lines.append(f"  Target      : {target}")
         if tile:
@@ -2047,17 +2132,25 @@ class ResultsTab(QWidget):
                 for extra in tile_lines[1:]:
                     lines.append(f"                {extra}")
 
-        primer3_component = self._optional_float(record.get("primer3_penalty_component"))
-        tm_component = self._optional_float(record.get("tm_balance_penalty_component"))
-        gc_component = self._optional_float(record.get("gc_balance_penalty_component"))
-        structure_component = self._optional_float(record.get("structure_qc_penalty_component"))
-
-        lines.append("")
-        lines.append("Penalty Breakdown")
-        lines.append(f"  Primer3      : {self._fmt_opt(primer3_component, 2)}")
-        lines.append(f"  Tm balance   : {self._fmt_opt(tm_component, 2)}")
-        lines.append(f"  GC balance   : {self._fmt_opt(gc_component, 2)}")
-        lines.append(f"  Structure QC : {self._fmt_opt(structure_component, 2)}")
+        # [P313/P314] Only components that were actually computed (weight > 0
+        # and not missing) appear here -- GC and off-target are hard filters
+        # only in the weighted_score_v1 contract and have no quality
+        # component to show (see docs/phase1_audit_P313A_P313B.md).
+        if not is_legacy_score:
+            component_weights = dict(record.get("component_weights") or {})
+            component_rows = [
+                ("Tm quality", record.get("tm_component_score"), component_weights.get("tm")),
+                ("Primer3 quality", record.get("primer3_component_score"), component_weights.get("primer3")),
+                ("Repeat quality", record.get("repeat_component_score"), component_weights.get("repeat")),
+                ("Structure quality", record.get("structure_component_score"), component_weights.get("structure")),
+            ]
+            lines.append("")
+            lines.append("Score Breakdown (selection components)")
+            for label, quality, weight in component_rows:
+                quality_value = self._optional_float(quality)
+                if quality_value is None or weight is None:
+                    continue
+                lines.append(f"  {label:<18}{quality_value:.2f}   weight {float(weight):.2f}")
 
         if p1 or p2:
             lines.append("")
