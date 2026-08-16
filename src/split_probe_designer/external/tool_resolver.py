@@ -2,6 +2,7 @@ from __future__ import annotations
 
 # [P0011] begin
 import json
+import os
 import shlex
 import shutil
 from dataclasses import asdict, dataclass
@@ -92,6 +93,15 @@ def _tool_result(
 # [P0011c] begin
 def find_conda_candidates() -> List[Path]:
     candidates: List[Path] = []
+
+    # CONDA_EXE is set by conda itself (activate scripts, or inherited from
+    # a parent shell) and is authoritative when present -- checked before
+    # PATH since it can point at the right conda even when PATH doesn't
+    # (e.g. a launcher invoked outside an interactive/activated shell that
+    # still inherited this one env var). [P324O-4]
+    conda_exe_env = os.environ.get("CONDA_EXE", "").strip()
+    if conda_exe_env:
+        candidates.append(Path(conda_exe_env).expanduser().resolve())
 
     which_path = shutil.which("conda")
     if which_path:
