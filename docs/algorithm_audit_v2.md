@@ -245,3 +245,10 @@ P316実runの主要契約(history_db_path有効/無効の両シナリオ)を再�
 **Algorithm Audit v2: PASS(P317時点)。**
 
 Algorithm Description(研究者向けアルゴリズム解説文書)の作成に進んでよい状態にある。
+
+## 19. Documentation / publication status (P320)
+
+- Researcher-facing HTML documentation (`docs/index.html`, `docs/algorithm_description_for_experimental_researchers_en.html`) has been generated from the audited Markdown and separately audited -- see `docs/html_publication_audit.md`.
+- GitHub Pages deployment is deferred while the repository remains private (current GitHub plan does not support Pages for a private repository under this account). This is a hosting/process status, not a documentation-quality or algorithm-correctness finding.
+- Deployment status does not affect the Algorithm Audit v2 **PASS** verdict above (Sections 1-18) -- no algorithm, scoring, off-target, Structure QC, or other audited content changed as part of this note.
+- A future transition of this repository to public should trigger the Pages publication activation procedure and re-audit documented in `docs/html_publication_audit.md`.
