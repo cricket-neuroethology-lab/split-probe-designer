@@ -7,7 +7,11 @@ from dataclasses import dataclass
 from typing import Mapping, Sequence
 
 
-@dataclass(slots=True)
+# No slots=True: this module is imported by scripts/audit_runtime_environment.py,
+# which must run under whatever bootstrap python3 is found (e.g. macOS's
+# system /usr/bin/python3, which can be older than 3.10 and lacks the
+# dataclass slots= kwarg) before the conda env is confirmed to exist.
+@dataclass
 class ProcessResult:
     returncode: int
     stdout: str

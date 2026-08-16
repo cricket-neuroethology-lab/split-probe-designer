@@ -12,7 +12,9 @@ from split_probe_designer.db.asset_db import get_external_tool_definitions
 from split_probe_designer.external.process_utils import run_command
 
 
-@dataclass(slots=True)
+# No slots=True: see the comment in process_utils.py -- this module is
+# on scripts/audit_runtime_environment.py's bootstrap-python import path.
+@dataclass
 class ToolTestResult:
     tool_name: str
     available: bool
@@ -103,6 +105,15 @@ def find_conda_candidates() -> List[Path]:
         home / "mambaforge" / "bin" / "conda",
         home / "miniforge3" / "bin" / "conda",
         Path("/opt/conda/bin/conda"),
+        # System-wide (multi-user) install roots, distinct from the
+        # per-user ~/anaconda3 and the miniforge-style /opt/conda above.
+        # Not covered by PATH under a Finder-launched process (no shell
+        # rc file sourced), only under an interactive shell -- found
+        # missing during P323R-15 real Finder-launch testing.
+        Path("/opt/anaconda3/bin/conda"),
+        Path("/opt/anaconda3/condabin/conda"),
+        Path("/opt/miniconda3/bin/conda"),
+        Path("/opt/miniconda3/condabin/conda"),
     ]
     candidates.extend(path.expanduser().resolve() for path in typical_paths)
 

@@ -8,12 +8,22 @@ dependencies:
   - python=3.11
   - pip
   - pyqt=5.15
-  - pyyaml
   - sqlite
 
   # external tools installed via conda
   - bowtie2=2.5.5
-  - blast=2.17.0
+  # [P322C] Unpinned from the previously declared blast=2.17.0: the
+  # current release-validated environment actually resolves blast=2.16.0
+  # (conda solver did not honor the 2.17.0 pin in practice), and the full
+  # test suite (186 tests) plus a real end-to-end pipeline run
+  # (docs/P316_real_run_validation.md) both pass against 2.16.0. No
+  # blastn/makeblastdb option used by this codebase is 2.17-specific.
+  # Left unpinned (matching viennarna below) rather than re-pinned to
+  # 2.16.0, since the exact version was never a deliberate contract --
+  # trade-off: a future `conda env create` may resolve a different patch
+  # version than the one actually validated; re-run the test suite after
+  # any environment.yml-driven env (re)creation to confirm.
+  - blast
   - primer3=2.6.1
   - primer3-py=2.3.0
   - viennarna

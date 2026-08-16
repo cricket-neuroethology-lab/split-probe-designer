@@ -33,8 +33,18 @@ Thumbs.db
 # Local application stores
 asset_store/
 run_history_store/
-assets/
 history/
+
+# assets/ holds local runtime state by convention, EXCEPT assets/app_icon/
+# (see exception below) -- a versioned repo asset, not runtime-generated
+# local state, that must ship with the repo (see
+# assets/app_icon/split_probe_designer_icon.png). Ignoring children with
+# assets/* rather than assets/ itself so the !assets/app_icon/ negation
+# below can actually take effect (git does not descend into a directory
+# excluded via a trailing-slash pattern).
+assets/*
+!assets/app_icon/
+!assets/app_icon/**
 
 # Logs and temporary files
 *.log
