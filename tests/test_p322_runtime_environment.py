@@ -27,6 +27,7 @@ def _passing_checks() -> list[CheckResult]:
     return [
         CheckResult("PYQT5", "PASS", "PyQt5 5.15.11"),
         CheckResult("APP_IMPORT", "PASS", "ok"),
+        CheckResult("OPENPYXL", "PASS", "openpyxl 3.1.5"),
         CheckResult("BOWTIE2", "PASS", "ok"),
         CheckResult("BLAST", "PASS", "ok"),
         CheckResult("PRIMER3", "PASS", "ok"),
@@ -51,6 +52,8 @@ class AuditOrchestrationTests(unittest.TestCase):
             rt, "probe_pyqt5", return_value=next(c for c in checks if c.name == "PYQT5")
         ), patch.object(
             rt, "probe_app_import", return_value=next(c for c in checks if c.name == "APP_IMPORT")
+        ), patch.object(
+            rt, "probe_openpyxl", return_value=next(c for c in checks if c.name == "OPENPYXL")
         ), patch.object(
             rt,
             "probe_analysis_tools",
@@ -79,6 +82,31 @@ class AuditOrchestrationTests(unittest.TestCase):
         result = self._run_with_mocks(checks=checks)
         self.assertEqual(result.env_status, STATUS_REPAIR_REQUIRED)
         self.assertEqual(result.exit_code, 1)
+
+    def test_openpyxl_present_contributes_to_ready(self) -> None:
+        # [P326C/P326D] _passing_checks() already includes a PASS-ing
+        # OPENPYXL entry; this pins that an env with openpyxl importable
+        # is (still) READY.
+        result = self._run_with_mocks()
+        self.assertEqual(result.check("OPENPYXL").status, "PASS")
+        self.assertEqual(result.env_status, STATUS_READY)
+
+    def test_openpyxl_missing_still_yields_ready(self) -> None:
+        # [P326D] Reclassified from P326C's original "required" judgment:
+        # OPENPYXL only backs XLSX export (idt_workbook.py); CSV/TSV
+        # export (idt_delimited.py) needs no external package, so an
+        # otherwise-healthy env missing openpyxl must remain READY, not
+        # REPAIR_REQUIRED. `--format xlsx` itself still fails explicitly
+        # when openpyxl is absent (see idt_workbook.py's own ImportError
+        # guard) -- that is enforced at CLI/import time, not by this
+        # whole-application readiness check.
+        checks = _passing_checks()
+        for i, c in enumerate(checks):
+            if c.name == "OPENPYXL":
+                checks[i] = CheckResult("OPENPYXL", "OPTIONAL_MISSING", "No module named 'openpyxl'")
+        result = self._run_with_mocks(checks=checks)
+        self.assertEqual(result.env_status, STATUS_READY)
+        self.assertEqual(result.check("OPENPYXL").status, "OPTIONAL_MISSING")
 
     def test_app_import_failure_yields_repair_required(self) -> None:
         checks = _passing_checks()
@@ -149,6 +177,31 @@ class RepairPlanTests(unittest.TestCase):
         self.assertEqual(packages, ["bowtie2=2.5.5"])
         # PyQt5 already PASS -- must not be included.
         self.assertNotIn("pyqt=5.15", packages)
+
+    def test_repair_does_not_auto_include_openpyxl(self) -> None:
+        # [P326D] Reclassified from P326C's original "existing env repair
+        # includes openpyxl" expectation: since OPENPYXL is no longer in
+        # REQUIRED_CHECK_NAMES, an env missing only openpyxl is READY
+        # (see AuditOrchestrationTests.test_openpyxl_missing_still_yields_ready),
+        # never REPAIR_REQUIRED -- so repair_packages() has nothing to do
+        # regardless of OPENPYXL's own status. This does NOT remove
+        # OPENPYXL from CHECK_TO_CONDA_PACKAGES (see that mapping's own
+        # P326D comment for why the entry is kept anyway); it only
+        # confirms the auto-repair *decision* no longer acts on it.
+        checks = _passing_checks()
+        for i, c in enumerate(checks):
+            if c.name == "OPENPYXL":
+                checks[i] = CheckResult("OPENPYXL", "OPTIONAL_MISSING", "No module named 'openpyxl'")
+        result = RuntimeAuditResult(
+            env_status=STATUS_READY,
+            conda_executable="/fake/conda",
+            conda_found=True,
+            env_name="split-probe-designer",
+            env_exists=True,
+            python_version="3.11.15",
+            checks=checks,
+        )
+        self.assertEqual(repair_packages(result), [])
 
     def test_app_import_failure_yields_no_repair_package(self) -> None:
         checks = _passing_checks()
@@ -268,8 +321,18 @@ class EnvironmentYmlContractTests(unittest.TestCase):
         self.assertFalse(any(dep.startswith("pyyaml") for dep in deps))
 
     def test_repair_package_specs_are_consistent_with_declared_dependencies(self) -> None:
+        # [P326C] OPENPYXL is excluded here on purpose: its canonical
+        # declaration is requirements.txt (pip), not environment.yml's own
+        # conda dependencies list -- see
+        # test_openpyxl_declared_via_pip_requirements_not_conda_dependencies
+        # for that check's own consistency test, and CHECK_TO_CONDA_PACKAGES's
+        # own comment for why repair still goes through `conda install`
+        # from conda-forge regardless (reusing the existing repair
+        # mechanism rather than adding a new pip-install code path).
         deps = set(self.spec["dependencies"])
         for check_name, packages in rt.CHECK_TO_CONDA_PACKAGES.items():
+            if check_name == "OPENPYXL":
+                continue
             for package in packages:
                 base_name = package.split("=")[0]
                 matches = [dep for dep in deps if dep == package or dep.split("=")[0] == base_name]
@@ -278,6 +341,20 @@ class EnvironmentYmlContractTests(unittest.TestCase):
                     f"repair package {package!r} for {check_name} has no matching "
                     f"environment.yml dependency",
                 )
+
+    def test_openpyxl_declared_via_pip_requirements_not_conda_dependencies(self) -> None:
+        # [P326C] openpyxl must not be double-declared in environment.yml's
+        # own conda dependencies list -- it is already covered by this
+        # same environment.yml's `pip: -r requirements.txt`, and
+        # requirements.txt is where it is actually declared.
+        deps = self.spec["dependencies"]
+        self.assertFalse(
+            any(dep == "openpyxl" or dep.split("=")[0] == "openpyxl" for dep in deps),
+            "openpyxl must not be double-declared in environment.yml's conda "
+            "dependencies -- it is already covered via pip: -r requirements.txt",
+        )
+        requirements_text = (environment_yml_path().parent / "requirements.txt").read_text(encoding="utf-8")
+        self.assertIn("openpyxl", requirements_text)
 
     def test_pip_requirements_file_referenced(self) -> None:
         self.assertIn("-r requirements.txt", self.spec["pip"])

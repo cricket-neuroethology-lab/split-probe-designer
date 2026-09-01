@@ -69,7 +69,11 @@ CHECK_STATUS_OPTIONAL_MISSING = "OPTIONAL_MISSING"
 
 # [P322B] Required (GUI_REQUIRED / ANALYSIS_REQUIRED) check names --
 # these, and only these, determine READY vs REPAIR_REQUIRED. RNASTRUCTURE
-# is deliberately excluded (ANALYSIS_OPTIONAL).
+# is deliberately excluded (ANALYSIS_OPTIONAL); so, as of P326D, is
+# OPENPYXL (see probe_openpyxl's own docstring for why P326C's original
+# "required" classification was superseded: XLSX export is one of three
+# output formats, not core application functionality, and CSV/TSV export
+# -- idt_delimited.py -- needs no external package at all).
 REQUIRED_CHECK_NAMES = ("PYQT5", "APP_IMPORT", "BOWTIE2", "BLAST", "PRIMER3", "RNAFOLD")
 
 # [P322G] Conda package specs used for targeted repair. Kept in sync with
@@ -77,8 +81,21 @@ REQUIRED_CHECK_NAMES = ("PYQT5", "APP_IMPORT", "BOWTIE2", "BLAST", "PRIMER3", "R
 # consistency test. APP_IMPORT is deliberately absent: it reflects
 # whether the app's own source tree imports cleanly, not a conda
 # package, so no repair package can fix it (see repair_packages()).
+# [P326D] OPENPYXL is kept here even though it is no longer in
+# REQUIRED_CHECK_NAMES (so repair_packages() never auto-includes it any
+# more): the mapping itself is harmless, requires no new installer logic
+# to retain, and stays available for a possible future feature-specific
+# "install this to enable XLSX export" prompt (e.g. from a GUI format
+# picker) without re-deriving the package name at that point. Its
+# canonical declaration is requirements.txt (pip, referenced by
+# environment.yml's own `pip: -r requirements.txt`), not environment.yml's
+# conda dependencies list -- see
+# EnvironmentYmlContractTests.test_repair_package_specs_are_consistent_with_declared_dependencies's
+# own P326C comment for why that one entry's repair source and canonical
+# declaration source deliberately differ.
 CHECK_TO_CONDA_PACKAGES: dict[str, tuple[str, ...]] = {
     "PYQT5": ("pyqt=5.15",),
+    "OPENPYXL": ("openpyxl",),
     "BOWTIE2": ("bowtie2=2.5.5",),
     "BLAST": ("blast",),
     "PRIMER3": ("primer3=2.6.1", "primer3-py=2.3.0"),
@@ -262,6 +279,38 @@ def probe_app_import(conda_executable: str, env_name: str, src_dir: Path) -> Che
     return CheckResult("APP_IMPORT", CHECK_STATUS_PASS, "import split_probe_designer OK")
 
 
+def probe_openpyxl(conda_executable: str, env_name: str) -> CheckResult:
+    """[P326D] OPENPYXL is an OPTIONAL feature dependency: it backs only
+    XLSX read/write (split_probe_designer.export.idt_plate.idt_workbook).
+    P326C originally classified it as a required, READY-blocking check --
+    reconsidered here because the same converter's CSV/TSV output
+    (idt_delimited.py) is fully functional with no external package at
+    all, and `import split_probe_designer.export.idt_plate` itself no
+    longer even imports openpyxl eagerly (P326D's own lazy-loading
+    change to that package's __init__.py). Blocking the *entire*
+    application's READY status on a dependency only one specific export
+    format needs would overstate what is actually broken. Still actively
+    probed (not skipped) so its presence/absence is visible in the audit
+    -- see REQUIRED_CHECK_NAMES's own comment for why it is nonetheless
+    excluded from the READY/REPAIR_REQUIRED decision. `--format xlsx`
+    itself still fails with an explicit, actionable error when openpyxl
+    is absent (idt_workbook.py's own ImportError guard) -- this check
+    does not need to enforce that.
+    """
+    code = "import openpyxl; print(openpyxl.__version__)"
+    result = _run_in_env(conda_executable, env_name, code)
+    if result.returncode != 0:
+        return CheckResult(
+            "OPENPYXL",
+            CHECK_STATUS_OPTIONAL_MISSING,
+            "openpyxl not installed -- XLSX export (--format xlsx) is unavailable; "
+            "CSV/TSV export is unaffected. Install via 'pip install -r requirements.txt' "
+            "or 'conda install -c conda-forge openpyxl' to enable XLSX.",
+        )
+    version = _first_line(result.stdout) or "unknown"
+    return CheckResult("OPENPYXL", CHECK_STATUS_PASS, f"openpyxl {version}")
+
+
 def probe_analysis_tools(conda_executable: str, env_name: str) -> list[CheckResult]:
     # [P322I] Reuses tool_resolver.test_tools_conda_env verbatim -- the
     # exact same per-tool probing logic the app's own Assets/Settings tab
@@ -382,6 +431,7 @@ def audit_runtime_environment(
     checks = [
         probe_pyqt5(conda_executable, env_name),
         probe_app_import(conda_executable, env_name, src_dir),
+        probe_openpyxl(conda_executable, env_name),
         *probe_analysis_tools(conda_executable, env_name),
         probe_rnastructure(),
     ]

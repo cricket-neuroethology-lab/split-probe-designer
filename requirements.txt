@@ -9,3 +9,9 @@
 # 2) conda/bioconda is not the preferred source,
 # 3) the package is actually imported by the app.
 # [P0028] end
+
+# [P326B] openpyxl: reads and writes the IDT 96-well plate ordering
+# workbook (src/split_probe_designer/export/idt_plate/idt_workbook.py).
+# Read support is required, not just write: the CLI's own verification
+# step re-opens a generated workbook to check well mapping.
+openpyxl>=3.1
