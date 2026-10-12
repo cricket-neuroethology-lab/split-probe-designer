@@ -36,3 +36,12 @@ package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"split_probe_designer.db" = [
+  "asset_schema.sql",
+  "history_schema.sql",
+]
+"split_probe_designer.resources.defaults" = [
+  "design_search_defaults.json",
+]
