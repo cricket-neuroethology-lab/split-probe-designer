@@ -2475,6 +2475,9 @@ class ResultsTab(QWidget):
                 "adapter_library_id": str(self._run_context.get("adapter_library_id") or "").strip(),
             },
         }
+        from split_probe_designer.jobs.structure_selection import enabled
+        if enabled(self._run_context):
+            payload["source_candidate_ids_in_export_order"] = candidate_ids
         record_export(sidecar_path, payload)
         self._record_fasta_export_trace(out_file, export_sha256, unique_candidate_ids, payload)
         return sidecar_path
@@ -2504,6 +2507,9 @@ class ResultsTab(QWidget):
             has_manifest = verification["status"] == "VERIFIED"
             if has_manifest:
                 begin_finalization(Path(output_dir))
+            from split_probe_designer.jobs.structure_selection import enabled, archive_native_export
+            if enabled(self._run_context):
+                archive_native_export(Path(output_dir), conn, out_file, payload)
             conn.execute(
                 """
                 INSERT OR REPLACE INTO provenance_export_trace (
@@ -2695,6 +2701,18 @@ class ResultsTab(QWidget):
         return ">" + "|".join([p for p in parts if p])
 
     def _build_fasta_export_text(self, rows: list[dict[str, Any]], settings: dict[str, Any]) -> str:
+        from split_probe_designer.jobs.structure_selection import enabled, validate_export_rows
+        history = self.__dict__.get("_history_db_path", "") or str(self._run_context.get("history_db_path", ""))
+        run_id = self.__dict__.get("_run_id", "") or str(self._run_context.get("run_id", ""))
+        output = get_run_output_dir(history, run_id=run_id) if history and run_id else ""
+        stored_r5 = False
+        if output and (Path(output) / "run_db.sqlite3").is_file():
+            with closing(sqlite3.connect((Path(output) / "run_db.sqlite3").as_uri() + "?mode=ro", uri=True)) as conn:
+                stored_r5 = bool(conn.execute("SELECT 1 FROM sqlite_master WHERE name='r5_selection_contract'").fetchone())
+        if stored_r5 or enabled(self._run_context):
+            if not output:
+                raise ProvenanceError("R5 export requires a qualified persisted run")
+            validate_export_rows(Path(output), rows, settings)
         records: list[str] = []
 
         arm_specs = [

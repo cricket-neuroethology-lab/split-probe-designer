@@ -3426,7 +3426,8 @@ def _select_qc_candidate_subset(
     their rank_index/Rank.
     """
     child_by_id = {str(row["candidate_id"]): row for row in child_rows}
-    subset_limit = _resolve_subset_candidate_limit(run_context)
+    from .structure_selection import enabled as structure_aware_enabled
+    subset_limit = None if structure_aware_enabled(run_context) else _resolve_subset_candidate_limit(run_context)
     score_cfg = _score_contract_config(run_context)
     primer3_cfg = _primer3_cfg_from_run_context(run_context)
     candidate_gen_cfg = _candidate_generation_config(run_context)
@@ -3558,7 +3559,7 @@ def _select_qc_candidate_subset(
         )
     )
 
-    if subset_limit > 0:
+    if subset_limit is not None and subset_limit > 0:
         selected_rows = dp_selected_rows[:subset_limit]
     else:
         selected_rows = dp_selected_rows
@@ -5578,6 +5579,10 @@ def main() -> int:
     run_id = str(args.run_id).strip()
     output_dir = Path(args.output_dir).expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
+    from .structure_selection import existing_run_guard
+    replay = existing_run_guard(output_dir, run_id)
+    if replay is not None:
+        return replay
 
     status_path = output_dir / "worker_status.json"
     phase_path = output_dir / "worker_phase.json"
@@ -6101,276 +6106,298 @@ def main() -> int:
                 candidate_primer3_rows=tm_filtered_candidate_rows,
             )
         )
-        _insert_display_candidate_subset_rows(conn, subset_table_rows)
-        _insert_candidate_score_rows(conn, scored_candidate_rows)  # [P313]
-        _record_candidate_trace_provenance(
-            conn,
-            run_id=run_id,
-            candidate_eval_rows=candidate_eval_rows,
-            subset_table_rows=subset_table_rows,
-            design_defaults=design_defaults,
-        )
-        conn.commit()
-        _write_json(output_dir / "display_candidate_subset_summary.json", subset_candidate_summary)
-        emit(
-            f"[design-run][timing] subset_qc_pipeline done "
-            f"subset_candidate_count={subset_candidate_summary.get('subset_candidate_count', 0)} "
-            f"subset_target_count={subset_candidate_summary.get('subset_target_count', 0)}"
-        )
-
-        # [P0060b-r5b-2] begin
-        full_probe_qc_summary_path = output_dir / "full_probe_qc_summary.json"
-
-        requested_full_probe_qc_engine, executed_full_probe_qc_engines = (
-            _resolve_requested_full_probe_qc_engines(run_context)
-        )
-
-        history_db_path = ""
-        for key in (
-            "history_db_path",
-            "history_db",
-            "history_db_file",
-            "history_store_db_path",
-        ):
-            value = str(run_context.get(key, "") or "").strip()
-            if value:
-                history_db_path = value
-                break
-
-        asset_db_path = str(run_context.get("asset_db_path", "") or "").strip()
-
-        saved_full_probe_stub_rows = 0
-        full_probe_qc_engine_results = []
-
-        if executed_full_probe_qc_engines and history_db_path:
-            import hashlib
-            from split_probe_designer.db.history_db import (
-                delete_full_probe_single_structure_qc,
-                upsert_full_probe_single_structure_qc,
+        from .structure_selection import enabled as structure_aware_enabled, production_select
+        structure_aware = structure_aware_enabled(run_context)
+        if structure_aware:
+            _insert_candidate_score_rows(conn, scored_candidate_rows)
+            conn.commit()
+            subset_candidate_rows, subset_table_rows, subset_candidate_summary, saved_full_probe_stub_rows = production_select(
+                conn=conn, context=run_context, ranked=scored_candidate_rows,
+                output_dir=output_dir, run_id=run_id, emit=emit,
+            )
+            _record_candidate_trace_provenance(conn, run_id=run_id,
+                candidate_eval_rows=candidate_eval_rows, subset_table_rows=subset_table_rows,
+                design_defaults=design_defaults)
+            _write_json(output_dir / "display_candidate_subset_summary.json", subset_candidate_summary)
+            full_probe_qc_summary_path = output_dir / "full_probe_qc_summary.json"
+            requested_full_probe_qc_engine = "viennarna"
+            executed_full_probe_qc_engines = ["viennarna"]
+            history_db_path = run_context["history_db_path"]
+            asset_db_path = str(run_context.get("asset_db_path", ""))
+            full_probe_qc_engine_results = [{"engine":"viennarna", "status":"saved_to_history_db",
+                "saved_row_count":saved_full_probe_stub_rows, "error_count":0,
+                "message":"R5 candidate-local eligibility QC with uncapped reselection"}]
+        else:
+            _insert_display_candidate_subset_rows(conn, subset_table_rows)
+            _insert_candidate_score_rows(conn, scored_candidate_rows)  # [P313]
+            _record_candidate_trace_provenance(
+                conn,
+                run_id=run_id,
+                candidate_eval_rows=candidate_eval_rows,
+                subset_table_rows=subset_table_rows,
+                design_defaults=design_defaults,
+            )
+            conn.commit()
+            _write_json(output_dir / "display_candidate_subset_summary.json", subset_candidate_summary)
+            emit(
+                f"[design-run][timing] subset_qc_pipeline done "
+                f"subset_candidate_count={subset_candidate_summary.get('subset_candidate_count', 0)} "
+                f"subset_target_count={subset_candidate_summary.get('subset_target_count', 0)}"
             )
 
-            score_cfg = _score_contract_config(run_context)  # [P313]
-            structure_score_reference = float(score_cfg["structure_score_reference"])  # [P314-5]
+            # [P0060b-r5b-2] begin
+            full_probe_qc_summary_path = output_dir / "full_probe_qc_summary.json"
 
-            for engine_name in executed_full_probe_qc_engines:
-                delete_full_probe_single_structure_qc(
-                    history_db_path,
-                    run_id=run_id,
-                    engine=engine_name,
+            requested_full_probe_qc_engine, executed_full_probe_qc_engines = (
+                _resolve_requested_full_probe_qc_engines(run_context)
+            )
+
+            history_db_path = ""
+            for key in (
+                "history_db_path",
+                "history_db",
+                "history_db_file",
+                "history_store_db_path",
+            ):
+                value = str(run_context.get(key, "") or "").strip()
+                if value:
+                    history_db_path = value
+                    break
+
+            asset_db_path = str(run_context.get("asset_db_path", "") or "").strip()
+
+            saved_full_probe_stub_rows = 0
+            full_probe_qc_engine_results = []
+
+            if executed_full_probe_qc_engines and history_db_path:
+                import hashlib
+                from split_probe_designer.db.history_db import (
+                    delete_full_probe_single_structure_qc,
+                    upsert_full_probe_single_structure_qc,
                 )
 
-                engine_saved_rows = 0
-                engine_errors = []
-                for row in subset_candidate_rows:
-                    target_id = str(row.get("target_id", "") or "").strip()
-                    candidate_id = str(row.get("candidate_id", "") or "").strip()
-                    score_before = float(row.get("primer3_penalty", 0.0) or 0.0)
-                    # [P314D] Track expected vs. succeeded strand outcomes
-                    # explicitly so a partial/total failure can never be
-                    # silently reinterpreted as "structure not requested".
-                    strand_score_raws: list[float] = []
-                    strand_any_failure = False
+                score_cfg = _score_contract_config(run_context)  # [P313]
+                structure_score_reference = float(score_cfg["structure_score_reference"])  # [P314-5]
 
-                    strand_rows = [
-                        ("P1", str(row.get("left_augmented_seq", "") or "").strip()),
-                        ("P2", str(row.get("right_augmented_seq", "") or "").strip()),
-                    ]
-                    expected_strand_count = sum(1 for _name, seq in strand_rows if seq)
-                    for strand_name, probe_seq_full in strand_rows:
-                        if not probe_seq_full:
-                            continue
+                for engine_name in executed_full_probe_qc_engines:
+                    delete_full_probe_single_structure_qc(
+                        history_db_path,
+                        run_id=run_id,
+                        engine=engine_name,
+                    )
 
-                        from split_probe_designer.full_probe_qc.adapter_dispatch import (
-                            evaluate_full_probe_single_structure,
-                        )
+                    engine_saved_rows = 0
+                    engine_errors = []
+                    for row in subset_candidate_rows:
+                        target_id = str(row.get("target_id", "") or "").strip()
+                        candidate_id = str(row.get("candidate_id", "") or "").strip()
+                        score_before = float(row.get("primer3_penalty", 0.0) or 0.0)
+                        # [P314D] Track expected vs. succeeded strand outcomes
+                        # explicitly so a partial/total failure can never be
+                        # silently reinterpreted as "structure not requested".
+                        strand_score_raws: list[float] = []
+                        strand_any_failure = False
 
-                        probe_id = f"{candidate_id}::{strand_name}"
-                        probe_seq_full_sha256 = hashlib.sha256(
-                            probe_seq_full.encode("utf-8")
-                        ).hexdigest()
+                        strand_rows = [
+                            ("P1", str(row.get("left_augmented_seq", "") or "").strip()),
+                            ("P2", str(row.get("right_augmented_seq", "") or "").strip()),
+                        ]
+                        expected_strand_count = sum(1 for _name, seq in strand_rows if seq)
+                        for strand_name, probe_seq_full in strand_rows:
+                            if not probe_seq_full:
+                                continue
 
-                        try:
-                            single_result = evaluate_full_probe_single_structure(
-                                engine=engine_name,
-                                probe_id=probe_id,
-                                probe_seq_full=probe_seq_full,
-                                work_dir=output_dir / "tmp" / "full_probe_qc",
-                                config={
-                                    "asset_db_path": str(asset_db_path),
-                                    # [P313] previously hardcoded inside the adapter
-                                    # and unreachable from run_context; now sourced
-                                    # from design_defaults_snapshot.scoring.
-                                    "single_warn_threshold": float(score_cfg["structure_alert_threshold"]),
-                                    "single_reject_threshold": structure_score_reference,
-                                },
+                            from split_probe_designer.full_probe_qc.adapter_dispatch import (
+                                evaluate_full_probe_single_structure,
                             )
-                            score_after = score_before + float(single_result["penalty"])
-                            _require_finite_scores(
-                                structure_raw=float(single_result['score_raw']),
-                                structure_penalty=float(single_result['penalty']),
-                                score_before=score_before, score_after=score_after)
-                            alert_level = str(single_result["alert_level"])
-                            strand_score_raws.append(float(single_result["score_raw"]))
-                            upsert_full_probe_single_structure_qc(
-                                history_db_path,
-                                run_id=run_id,
-                                probe_id=probe_id,
-                                engine=engine_name,
-                                target_id=target_id,
-                                probe_seq_full_sha256=probe_seq_full_sha256,
-                                self_structure_score_raw=float(single_result["score_raw"]),
-                                self_structure_penalty=float(single_result["penalty"]),
-                                self_structure_alert_level=alert_level,
-                                self_structure_summary=str(single_result["summary"]),
-                                score_before_self_structure=score_before,
-                                score_after_self_structure=score_after,
-                                mfe_kcal_mol=single_result.get("mfe_kcal_mol"),
-                                structure_dot_bracket=str(single_result.get("structure_dot_bracket", "") or ""),
-                                paired_count=int(single_result.get("paired_count", 0) or 0),
-                                unpaired_count=int(single_result.get("unpaired_count", 0) or 0),
-                                paired_fraction=single_result.get("paired_fraction"),
-                                max_stem_bp=int(single_result.get("max_stem_bp", 0) or 0),
-                                max_loop_nt=int(single_result.get("max_loop_nt", 0) or 0),
-                                is_rejected_by_self_structure=(alert_level in {"fail", "reject", "error"}),
-                                detail_json=dict(single_result["detail_json"]),
-                            )
-                            engine_saved_rows += 1
-                            saved_full_probe_stub_rows += 1
-                        except ScientificScoreError:
-                            raise
-                        except Exception as exc:
-                            strand_any_failure = True
-                            engine_errors.append(f"{probe_id}: {exc}")
+
+                            probe_id = f"{candidate_id}::{strand_name}"
+                            probe_seq_full_sha256 = hashlib.sha256(
+                                probe_seq_full.encode("utf-8")
+                            ).hexdigest()
+
+                            try:
+                                single_result = evaluate_full_probe_single_structure(
+                                    engine=engine_name,
+                                    probe_id=probe_id,
+                                    probe_seq_full=probe_seq_full,
+                                    work_dir=output_dir / "tmp" / "full_probe_qc",
+                                    config={
+                                        "asset_db_path": str(asset_db_path),
+                                        # [P313] previously hardcoded inside the adapter
+                                        # and unreachable from run_context; now sourced
+                                        # from design_defaults_snapshot.scoring.
+                                        "single_warn_threshold": float(score_cfg["structure_alert_threshold"]),
+                                        "single_reject_threshold": structure_score_reference,
+                                    },
+                                )
+                                score_after = score_before + float(single_result["penalty"])
+                                _require_finite_scores(
+                                    structure_raw=float(single_result['score_raw']),
+                                    structure_penalty=float(single_result['penalty']),
+                                    score_before=score_before, score_after=score_after)
+                                alert_level = str(single_result["alert_level"])
+                                strand_score_raws.append(float(single_result["score_raw"]))
+                                upsert_full_probe_single_structure_qc(
+                                    history_db_path,
+                                    run_id=run_id,
+                                    probe_id=probe_id,
+                                    engine=engine_name,
+                                    target_id=target_id,
+                                    probe_seq_full_sha256=probe_seq_full_sha256,
+                                    self_structure_score_raw=float(single_result["score_raw"]),
+                                    self_structure_penalty=float(single_result["penalty"]),
+                                    self_structure_alert_level=alert_level,
+                                    self_structure_summary=str(single_result["summary"]),
+                                    score_before_self_structure=score_before,
+                                    score_after_self_structure=score_after,
+                                    mfe_kcal_mol=single_result.get("mfe_kcal_mol"),
+                                    structure_dot_bracket=str(single_result.get("structure_dot_bracket", "") or ""),
+                                    paired_count=int(single_result.get("paired_count", 0) or 0),
+                                    unpaired_count=int(single_result.get("unpaired_count", 0) or 0),
+                                    paired_fraction=single_result.get("paired_fraction"),
+                                    max_stem_bp=int(single_result.get("max_stem_bp", 0) or 0),
+                                    max_loop_nt=int(single_result.get("max_loop_nt", 0) or 0),
+                                    is_rejected_by_self_structure=(alert_level in {"fail", "reject", "error"}),
+                                    detail_json=dict(single_result["detail_json"]),
+                                )
+                                engine_saved_rows += 1
+                                saved_full_probe_stub_rows += 1
+                            except ScientificScoreError:
+                                raise
+                            except Exception as exc:
+                                strand_any_failure = True
+                                engine_errors.append(f"{probe_id}: {exc}")
+                                emit(
+                                    f"[design-run][full-probe-qc] engine={engine_name} probe_id={probe_id} failed: {exc}"
+                                )
+
+                        # [P314B/P314D] Stage-2: fold structure quality into a
+                        # separate structure_adjusted_score now that it's known,
+                        # without altering which candidates were selected into
+                        # the subset or their rank_index (that was already
+                        # decided using only Tm+Primer3+Repeat -- see
+                        # _select_qc_candidate_subset's docstring). Three
+                        # distinct, explicit outcomes -- never a silent
+                        # fallback:
+                        if expected_strand_count == 0:
+                            # Nothing to evaluate for this candidate (e.g. no
+                            # augmented sequence); leave the row's inserted
+                            # default of structure_status="not_requested" alone.
+                            pass
+                        elif strand_any_failure or len(strand_score_raws) < expected_strand_count:
+                            # [P314D] requested but failed: explicit engine_failed
+                            # state, structure_adjusted_score stays NULL. This
+                            # must NOT be computed as a Tm+Primer3+Repeat-only
+                            # score under the "structure_adjusted" name -- that
+                            # would misrepresent a failure as a real result.
                             emit(
-                                f"[design-run][full-probe-qc] engine={engine_name} probe_id={probe_id} failed: {exc}"
+                                f"[design-run][full-probe-qc][P314D] candidate={candidate_id} "
+                                f"engine={engine_name} structure_status=engine_failed "
+                                f"({len(strand_score_raws)}/{expected_strand_count} strands succeeded)"
+                            )
+                            _update_candidate_score_structure_result(
+                                conn,
+                                candidate_id=candidate_id,
+                                structure_status="engine_failed",
+                            )
+                        else:
+                            structure_quality = _structure_component_quality(
+                                round(sum(strand_score_raws) / len(strand_score_raws), 4),
+                                reject_threshold=structure_score_reference,
+                            )
+                            component_qualities = {
+                                "tm": row.get("tm_component_score"),
+                                "primer3": row.get("primer3_component_score"),
+                                "repeat": row.get("repeat_component_score"),
+                                "structure": structure_quality,
+                            }
+                            component_weights = {
+                                "tm": float(score_cfg["tm_quality_weight"]),
+                                "primer3": float(score_cfg["primer3_quality_weight"]),
+                                "repeat": float(score_cfg["repeat_quality_weight"]),
+                                "structure": float(score_cfg["structure_quality_weight"]),
+                            }
+                            _still_eligible, structure_adjusted_score, active_weights = _weighted_final_score(
+                                component_qualities,
+                                component_weights,
+                                mandatory_components=("tm", "primer3", "repeat"),
+                            )
+                            _update_candidate_score_structure_result(
+                                conn,
+                                candidate_id=candidate_id,
+                                structure_status="completed",
+                                structure_component_score=structure_quality,
+                                structure_adjusted_score=structure_adjusted_score,
+                                component_weights_json=json.dumps(active_weights, sort_keys=True),
                             )
 
-                    # [P314B/P314D] Stage-2: fold structure quality into a
-                    # separate structure_adjusted_score now that it's known,
-                    # without altering which candidates were selected into
-                    # the subset or their rank_index (that was already
-                    # decided using only Tm+Primer3+Repeat -- see
-                    # _select_qc_candidate_subset's docstring). Three
-                    # distinct, explicit outcomes -- never a silent
-                    # fallback:
-                    if expected_strand_count == 0:
-                        # Nothing to evaluate for this candidate (e.g. no
-                        # augmented sequence); leave the row's inserted
-                        # default of structure_status="not_requested" alone.
-                        pass
-                    elif strand_any_failure or len(strand_score_raws) < expected_strand_count:
-                        # [P314D] requested but failed: explicit engine_failed
-                        # state, structure_adjusted_score stays NULL. This
-                        # must NOT be computed as a Tm+Primer3+Repeat-only
-                        # score under the "structure_adjusted" name -- that
-                        # would misrepresent a failure as a real result.
-                        emit(
-                            f"[design-run][full-probe-qc][P314D] candidate={candidate_id} "
-                            f"engine={engine_name} structure_status=engine_failed "
-                            f"({len(strand_score_raws)}/{expected_strand_count} strands succeeded)"
+                    if engine_errors and engine_saved_rows == 0:
+                        engine_status = "engine_failed"
+                        engine_message = (
+                            f"{engine_name} single-structure QC failed before any rows were saved."
                         )
-                        _update_candidate_score_structure_result(
-                            conn,
-                            candidate_id=candidate_id,
-                            structure_status="engine_failed",
+                    elif engine_errors:
+                        engine_status = "partial_save"
+                        engine_message = (
+                            f"{engine_name} single-structure QC saved some rows with errors."
                         )
                     else:
-                        structure_quality = _structure_component_quality(
-                            round(sum(strand_score_raws) / len(strand_score_raws), 4),
-                            reject_threshold=structure_score_reference,
-                        )
-                        component_qualities = {
-                            "tm": row.get("tm_component_score"),
-                            "primer3": row.get("primer3_component_score"),
-                            "repeat": row.get("repeat_component_score"),
-                            "structure": structure_quality,
-                        }
-                        component_weights = {
-                            "tm": float(score_cfg["tm_quality_weight"]),
-                            "primer3": float(score_cfg["primer3_quality_weight"]),
-                            "repeat": float(score_cfg["repeat_quality_weight"]),
-                            "structure": float(score_cfg["structure_quality_weight"]),
-                        }
-                        _still_eligible, structure_adjusted_score, active_weights = _weighted_final_score(
-                            component_qualities,
-                            component_weights,
-                            mandatory_components=("tm", "primer3", "repeat"),
-                        )
-                        _update_candidate_score_structure_result(
-                            conn,
-                            candidate_id=candidate_id,
-                            structure_status="completed",
-                            structure_component_score=structure_quality,
-                            structure_adjusted_score=structure_adjusted_score,
-                            component_weights_json=json.dumps(active_weights, sort_keys=True),
+                        engine_status = "saved_to_history_db"
+                        engine_message = (
+                            f"{engine_name} single-structure QC rows were saved to history_db."
                         )
 
-                if engine_errors and engine_saved_rows == 0:
-                    engine_status = "engine_failed"
-                    engine_message = (
-                        f"{engine_name} single-structure QC failed before any rows were saved."
+                    full_probe_qc_engine_results.append(
+                        {
+                            "engine": engine_name,
+                            "status": engine_status,
+                            "saved_row_count": engine_saved_rows,
+                            "error_count": len(engine_errors),
+                            "message": engine_message,
+                            "errors": engine_errors[:20],
+                        }
                     )
-                elif engine_errors:
-                    engine_status = "partial_save"
-                    engine_message = (
-                        f"{engine_name} single-structure QC saved some rows with errors."
+            elif executed_full_probe_qc_engines:
+                for engine_name in executed_full_probe_qc_engines:
+                    full_probe_qc_engine_results.append(
+                        {
+                            "engine": engine_name,
+                            "status": "history_db_path_missing",
+                            "saved_row_count": 0,
+                            "error_count": 0,
+                            "message": "history_db_path was missing; single-structure QC results were not saved.",
+                        }
                     )
-                else:
-                    engine_status = "saved_to_history_db"
-                    engine_message = (
-                        f"{engine_name} single-structure QC rows were saved to history_db."
+                # [P317-2] A requested engine that never ran because
+                # history_db_path was missing/invalid is a runtime/configuration
+                # failure, not a per-candidate biological outcome -- it must not
+                # be left indistinguishable from "structure QC was never
+                # requested" (candidate_score rows are inserted with
+                # structure_status="not_requested" by default). Mark every
+                # selected-subset candidate explicitly as engine_failed with a
+                # machine-readable reason. selection_score/rank_index/subset
+                # membership are untouched -- only structure_status(_reason)/
+                # structure_component_score/structure_adjusted_score are
+                # updated, via the same helper the normal per-candidate
+                # engine_failed path uses.
+                emit(
+                    "[design-run][full-probe-qc][P317-2] full_probe_qc_engine requested "
+                    f"({','.join(executed_full_probe_qc_engines)}) but history_db_path is "
+                    "missing/invalid -- recording structure_status=engine_failed "
+                    "(reason=history_db_unavailable) for the selected subset instead of "
+                    "leaving it as not_requested."
+                )
+                for row in subset_candidate_rows:
+                    candidate_id = str(row.get("candidate_id", "") or "").strip()
+                    if not candidate_id:
+                        continue
+                    _update_candidate_score_structure_result(
+                        conn,
+                        candidate_id=candidate_id,
+                        structure_status="engine_failed",
+                        structure_status_reason="history_db_unavailable",
                     )
-
-                full_probe_qc_engine_results.append(
-                    {
-                        "engine": engine_name,
-                        "status": engine_status,
-                        "saved_row_count": engine_saved_rows,
-                        "error_count": len(engine_errors),
-                        "message": engine_message,
-                        "errors": engine_errors[:20],
-                    }
-                )
-        elif executed_full_probe_qc_engines:
-            for engine_name in executed_full_probe_qc_engines:
-                full_probe_qc_engine_results.append(
-                    {
-                        "engine": engine_name,
-                        "status": "history_db_path_missing",
-                        "saved_row_count": 0,
-                        "error_count": 0,
-                        "message": "history_db_path was missing; single-structure QC results were not saved.",
-                    }
-                )
-            # [P317-2] A requested engine that never ran because
-            # history_db_path was missing/invalid is a runtime/configuration
-            # failure, not a per-candidate biological outcome -- it must not
-            # be left indistinguishable from "structure QC was never
-            # requested" (candidate_score rows are inserted with
-            # structure_status="not_requested" by default). Mark every
-            # selected-subset candidate explicitly as engine_failed with a
-            # machine-readable reason. selection_score/rank_index/subset
-            # membership are untouched -- only structure_status(_reason)/
-            # structure_component_score/structure_adjusted_score are
-            # updated, via the same helper the normal per-candidate
-            # engine_failed path uses.
-            emit(
-                "[design-run][full-probe-qc][P317-2] full_probe_qc_engine requested "
-                f"({','.join(executed_full_probe_qc_engines)}) but history_db_path is "
-                "missing/invalid -- recording structure_status=engine_failed "
-                "(reason=history_db_unavailable) for the selected subset instead of "
-                "leaving it as not_requested."
-            )
-            for row in subset_candidate_rows:
-                candidate_id = str(row.get("candidate_id", "") or "").strip()
-                if not candidate_id:
-                    continue
-                _update_candidate_score_structure_result(
-                    conn,
-                    candidate_id=candidate_id,
-                    structure_status="engine_failed",
-                    structure_status_reason="history_db_unavailable",
-                )
 
         conn.commit()  # [P313] persist stage-2 candidate_score structure-component updates
 
@@ -6380,6 +6407,9 @@ def main() -> int:
         elif not history_db_path:
             full_probe_qc_status = "history_db_path_missing"
             full_probe_qc_message = "Full-probe QC engines were requested, but history_db_path was missing."
+        elif structure_aware:
+            full_probe_qc_status = "completed_single_structure_qc"
+            full_probe_qc_message = "R5 converged; zero final pairs is a legitimate completed outcome."
         elif saved_full_probe_stub_rows > 0:
             full_probe_qc_status = "completed_single_structure_qc"
             full_probe_qc_message = "Full-probe single-structure QC rows were saved to history_db."
@@ -6497,6 +6527,12 @@ def main() -> int:
             identity = json.loads(identity_path.read_text())
             identity["failure"] = {"stage": current_phase, "status": "FAILED", "reason": f"{type(exc).__name__}: {exc}"}
             atomic_json(identity_path, identity)
+        if conn is not None and run_context.get("design_defaults_snapshot", {}).get("scientific_selection_mode") == "structure_aware_uncapped_v1":
+            conn.rollback()
+            conn.execute("DELETE FROM display_candidate_subset")
+            if conn.execute("SELECT count(*) FROM sqlite_master WHERE name='r5_selection_contract'").fetchone()[0]:
+                conn.execute("UPDATE r5_selection_contract SET completed=0")
+            conn.commit()
         emit(f"[design-run] failed: {type(exc).__name__}: {exc}")
         _write_text(error_traceback_path, trace_text)
         write_phase(

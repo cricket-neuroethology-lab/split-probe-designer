@@ -86,7 +86,9 @@ def _run_command(
     *,
     cwd: Path,
     input_text: str,
+    timeout_seconds: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    operational = {} if timeout_seconds is None else {"timeout": timeout_seconds}
     completed = run_recorded(
         args,
         cwd=str(cwd),
@@ -94,6 +96,7 @@ def _run_command(
         capture_output=True,
         text=True,
         check=False,
+        **operational,
     )
     if completed.returncode != 0:
         stderr = str(completed.stderr or "").strip()
@@ -231,7 +234,10 @@ def evaluate_single_impl(
             f"{temperature_c:.2f}",
         ]
         input_text = f">{probe_id}\n{sequence}\n"
-        completed = _run_command(cmd, cwd=local_work_dir, input_text=input_text)
+        if "timeout_seconds" in config:
+            completed = _run_command(cmd, cwd=local_work_dir, input_text=input_text, timeout_seconds=config["timeout_seconds"])
+        else:
+            completed = _run_command(cmd, cwd=local_work_dir, input_text=input_text)
         structure_dot_bracket = _parse_dot_bracket_from_stdout(completed.stdout)
         structure_metrics = _structure_metrics_from_dot_bracket(structure_dot_bracket)
         energy_kcal_mol = _parse_energy_from_stdout(completed.stdout)

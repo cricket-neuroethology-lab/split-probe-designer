@@ -416,7 +416,10 @@ def verify_scientific_database(
                     raise ProvenanceError(
                         f"Overlapping display closed intervals for target_id={target_id!r}"
                     )
-        return "VERIFIED"
+        from split_probe_designer.jobs.structure_selection import verify_persisted
+        context = json.loads((root / "run_context.json").read_text()) if (root / "run_context.json").is_file() else {}
+        r5 = verify_persisted(root, conn, context, run_id)
+        return r5 if r5 != "LEGACY_RC2_UNCHANGED" else "VERIFIED"
 
 
 def finalize_run(root: Path, *, run_id: str, status: str) -> Path:

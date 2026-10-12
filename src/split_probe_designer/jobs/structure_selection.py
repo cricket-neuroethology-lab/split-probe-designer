@@ -1,0 +1,548 @@
+"""Versioned, opt-in candidate-local full-oligo eligibility and uncapped reselection.
+
+The production scheduler and cheap score objective are unchanged. Diagnostic QC
+batches commit independently; final scientific selection commits only at convergence.
+"""
+from __future__ import annotations
+
+import copy
+import gzip
+import hashlib
+import json
+import math
+from pathlib import Path
+import sqlite3
+
+MODE = 'structure_aware_uncapped_v1'
+CAP_KEYS = ('qc_subset_size', 'display_candidate_limit', 'qc_candidate_limit', 'full_probe_qc_subset_size')
+
+
+class StructureSelectionError(ValueError):
+    """Indeterminate scientific eligibility; no final selection is permitted."""
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
+
+
+def digest(value):
+    return hashlib.sha256(canonical(value).encode()).hexdigest()
+
+
+def enabled(context):
+    snapshot = context.get('design_defaults_snapshot', {})
+    mode = snapshot.get('scientific_selection_mode', 'legacy_rc2')
+    if mode not in ('legacy_rc2', MODE):
+        raise StructureSelectionError('Unsupported scientific selection mode')
+    if 'scientific_selection_mode' in context and context['scientific_selection_mode'] != mode:
+        raise StructureSelectionError('Context/snapshot selection mode mismatch')
+    if mode == MODE:
+        for source in (context, snapshot):
+            if any(k in source for k in CAP_KEYS):
+                raise StructureSelectionError('Legacy scientific cap keys forbidden in uncapped mode')
+    return mode == MODE
+
+
+def number(value, minimum=None, maximum=None):
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise StructureSelectionError('Expected typed finite number (bool is not numeric evidence)')
+    if minimum is not None and value < minimum or maximum is not None and value > maximum:
+        raise StructureSelectionError('Number outside scientific domain')
+    return value
+
+
+def schedule(rows, scheduler):
+    groups = {}
+    ids = set()
+    for row in rows:
+        for key in ('candidate_id', 'target_id', 'anchor_id'):
+            if type(row.get(key)) is not str or not row[key].strip():
+                raise StructureSelectionError('Missing/invalid candidate identity')
+        if row['candidate_id'] in ids:
+            raise StructureSelectionError('Duplicate candidate identity')
+        ids.add(row['candidate_id'])
+        for key in ('tile_start_1based', 'tile_end_1based'):
+            if type(row.get(key)) is not int or row[key] < 1:
+                raise StructureSelectionError('Invalid closed interval')
+        if row['tile_start_1based'] > row['tile_end_1based']:
+            raise StructureSelectionError('Reversed interval')
+        for key in ('selection_score', 'subset_weight', 'subset_penalty'):
+            number(row.get(key), 0, 100)
+        if row['subset_weight'] != row['selection_score']:
+            raise StructureSelectionError('Changed scheduling objective')
+        groups.setdefault(row['target_id'], []).append(row)
+    chosen = []
+    for target in sorted(groups):
+        chosen.extend(scheduler(groups[target]))
+    return sorted(chosen, key=lambda r: (-r['selection_score'], r['candidate_id']))
+
+
+def validate_single(result, sequence, contract):
+    from split_probe_designer.full_probe_qc.viennarna_adapter import (
+        _parse_dot_bracket_from_stdout, _parse_energy_from_stdout,
+    )
+    if not isinstance(result, dict) or result.get('engine') != 'viennarna':
+        raise StructureSelectionError('Missing/unsupported structure evidence')
+    detail = result.get('detail_json')
+    if not isinstance(detail, dict) or detail.get('status') != 'ok':
+        raise StructureSelectionError('Structure execution is indeterminate')
+    if (detail.get('probe_seq_full') != sequence or detail.get('probe_id') != result.get('probe_id')
+            or detail.get('rnafold_executable') != contract['executable']
+            or number(detail.get('temperature_c')) != 37.0):
+        raise StructureSelectionError('Structure sequence/tool/parameter identity mismatch')
+    energy = number(result.get('mfe_kcal_mol'))
+    score = number(result.get('score_raw'), 0)
+    if number(result.get('penalty'), 0) != score:
+        raise StructureSelectionError('Changed production structure penalty')
+    if score != round(abs(min(0.0, energy)), 4) or number(detail.get('energy_kcal_mol')) != energy:
+        raise StructureSelectionError('Structure energy/score mismatch')
+    db = result.get('structure_dot_bracket')
+    if type(db) is not str or len(db) != len(sequence) or any(c not in '().' for c in db):
+        raise StructureSelectionError('Malformed structure length/alphabet')
+    balance = 0
+    for c in db:
+        balance += (c == '(') - (c == ')')
+        if balance < 0:
+            raise StructureSelectionError('Unbalanced structure')
+    if balance or detail.get('structure_dot_bracket') != db:
+        raise StructureSelectionError('Unbalanced/inconsistent structure')
+    from split_probe_designer.full_probe_qc.viennarna_adapter import _structure_metrics_from_dot_bracket
+    metrics=_structure_metrics_from_dot_bracket(db)
+    for field in ('paired_count','unpaired_count','max_stem_bp','max_loop_nt'):
+        if type(result.get(field)) is not int or result[field]!=metrics[field]:
+            raise StructureSelectionError('Invalid structure integer metric')
+    if number(result.get('paired_fraction'),0,1)!=metrics['paired_fraction']:
+        raise StructureSelectionError('Invalid structure paired fraction')
+    stdout = detail.get('stdout')
+    try:
+        parsed_ok = type(stdout) is str and _parse_dot_bracket_from_stdout(stdout) == db and _parse_energy_from_stdout(stdout) == energy
+    except (RuntimeError, ValueError) as exc:
+        raise StructureSelectionError('Malformed structure stdout') from exc
+    if not parsed_ok:
+        raise StructureSelectionError('Structure stdout mismatch')
+    expected = 'reject' if score >= contract['reject_threshold'] else 'warn' if score >= contract['warn_threshold'] else 'none'
+    # Production uses info for sub-warning positive scores; both are passing.
+    if result.get('alert_level') not in ({'reject'} if expected == 'reject' else {'warn'} if expected == 'warn' else {'none', 'info'}):
+        raise StructureSelectionError('Structure alert/threshold mismatch')
+    return 'REJECT' if expected == 'reject' else 'PASS'
+
+
+def validate_pair(evidence, row, contract):
+    seqs = [row['left_augmented_seq'], row['right_augmented_seq']]
+    if any(type(s) is not str or not s or any(c not in 'ACGT' for c in s) for s in seqs):
+        raise StructureSelectionError('Missing/invalid full oligonucleotide')
+    if seqs[0] != 'GGTACGCGAAA'+row.get('left_probe_seq','') or seqs[1] != row.get('right_probe_seq','')+'AAAGGTAGGTGTAA':
+        raise StructureSelectionError('A161 full-oligo/arm assembly mismatch')
+    key = digest(dict(P1=seqs[0], P2=seqs[1], contract=contract))
+    if evidence.get('cache_key') != key or len(evidence.get('strands', [])) != 2:
+        raise StructureSelectionError('Invalid pair cache/evidence identity')
+    statuses = [validate_single(q, seq, contract) for q, seq in zip(evidence['strands'], seqs)]
+    status = 'REJECT' if 'REJECT' in statuses else 'PASS'
+    if evidence.get('outcome') != status:
+        raise StructureSelectionError('Forged structure eligibility outcome')
+    return status
+
+
+def lazy_select(rows, scheduler, evaluate, *, contract, record_round=None):
+    """Finite lazy QC; evaluate callback must return independently validated pair evidence."""
+    available = list(rows)
+    schedule(available, scheduler)  # validate entire population, even never selected rows
+    outcomes = {}
+    rounds = []
+    for iteration in range(1, len(rows) + 2):
+        selected = schedule(available, scheduler)
+        newly = []
+        rejected = []
+        for row in selected:
+            cid = row['candidate_id']
+            if cid not in outcomes:
+                evidence = evaluate(row)
+                validate_pair(evidence, row, contract)
+                outcomes[cid] = evidence
+                newly.append(cid)
+            if outcomes[cid]['outcome'] == 'REJECT':
+                rejected.append(cid)
+        trace = dict(iteration=iteration, scheduled=[r['candidate_id'] for r in selected],
+                     evaluated=newly, rejected=rejected, converged=not rejected)
+        if record_round:
+            record_round(trace, {cid: outcomes[cid] for cid in newly})
+        rounds.append(trace)
+        if not rejected:
+            return selected, outcomes, rounds
+        removed = set(rejected)
+        available = [r for r in available if r['candidate_id'] not in removed]
+    raise StructureSelectionError('Finite reselection failed to terminate')
+
+
+def schema(conn):
+    # Run-local, opt-in tables only. No change to historical/S1 DBs or their schema.
+    for statement in (
+        'CREATE TABLE IF NOT EXISTS r5_selection_contract (run_id TEXT PRIMARY KEY, mode TEXT NOT NULL, contract_json TEXT NOT NULL, completed INTEGER NOT NULL CHECK(completed IN (0,1)))',
+        'CREATE TABLE IF NOT EXISTS r5_structure_outcome (candidate_id TEXT PRIMARY KEY REFERENCES child_candidate(candidate_id), target_id TEXT NOT NULL, anchor_id TEXT NOT NULL, outcome TEXT NOT NULL CHECK(outcome IN (\'PASS\',\'REJECT\')), evidence_json TEXT NOT NULL)',
+        'CREATE TABLE IF NOT EXISTS r5_selection_iteration (iteration INTEGER PRIMARY KEY, trace_json TEXT NOT NULL)',
+    ):
+        conn.execute(statement)
+
+
+def persist_round(conn, trace, outcomes, parents):
+    if type(trace.get('iteration')) is not int or trace['iteration']<1:
+        raise StructureSelectionError('Invalid typed iteration identity')
+    for cid, ev in outcomes.items():
+        if cid not in parents:
+            raise StructureSelectionError('Orphan structure candidate')
+        canonical(ev)
+    prior=conn.execute('SELECT trace_json FROM r5_selection_iteration WHERE iteration=?',(trace['iteration'],)).fetchone()
+    if prior:
+        stored={r[0]:json.loads(r[1]) for r in conn.execute('SELECT candidate_id,evidence_json FROM r5_structure_outcome') if r[0] in outcomes}
+        if prior[0]!=canonical(trace) or stored!=outcomes:
+            raise StructureSelectionError('Non-idempotent batch replay')
+        return
+    conn.execute('SAVEPOINT r5_batch')
+    try:
+        for cid, ev in outcomes.items():
+            parent = parents[cid]
+            conn.execute('INSERT INTO r5_structure_outcome VALUES (?,?,?,?,?)',
+                         (cid, parent['target_id'], parent['anchor_id'], ev['outcome'], canonical(ev)))
+        conn.execute('INSERT INTO r5_selection_iteration VALUES (?,?)', (trace['iteration'], canonical(trace)))
+        conn.execute('RELEASE r5_batch')
+    except Exception:
+        conn.execute('ROLLBACK TO r5_batch')
+        conn.execute('RELEASE r5_batch')
+        raise
+    conn.commit()
+
+
+def persist_final(conn, rows, run_id, writer):
+    declaration=conn.execute('SELECT completed FROM r5_selection_contract WHERE run_id=?',(run_id,)).fetchone()
+    if not declaration:
+        raise StructureSelectionError('Missing final run identity')
+    if declaration[0]==1:
+        existing=[dict(r) for r in conn.execute('SELECT * FROM display_candidate_subset ORDER BY rank_index')]
+        if len(existing)!=len(rows) or any(any(old.get(k)!=v for k,v in new.items()) for old,new in zip(existing,rows)):
+            raise StructureSelectionError('Non-idempotent final replay')
+        return
+    conn.execute('SAVEPOINT r5_final')
+    try:
+        writer(conn,rows)
+        conn.execute('UPDATE r5_selection_contract SET completed=1 WHERE run_id=?',(run_id,))
+        conn.execute('RELEASE r5_final')
+    except Exception:
+        conn.execute('ROLLBACK TO r5_final');conn.execute('RELEASE r5_final')
+        raise
+    conn.commit()
+
+
+def production_select(*, conn, context, ranked, output_dir, run_id, emit):
+    from split_probe_designer.jobs import design_run_stub as w
+    from split_probe_designer.full_probe_qc.adapter_dispatch import evaluate_full_probe_single_structure
+    from split_probe_designer.full_probe_qc.viennarna_adapter import _resolve_executable
+    from split_probe_designer.provenance import run_recorded, atomic_json, file_identity
+    from split_probe_designer.db.history_db import upsert_full_probe_single_structure_qc
+    if not enabled(context) or context.get('full_probe_qc_engine') != 'viennarna':
+        raise StructureSelectionError('New mode requires explicit ViennaRNA full-oligo QC')
+    primer=context['design_defaults_snapshot']['primer3']
+    approved=dict(tm_min=61.5,tm_pref=64.0,tm_max=66.5,salt_monovalent_mM=50,salt_divalent_mM=1.5,dntp_mM=.6,dna_concentration_nM=50,tm_formula=1,salt_corrections=1)
+    if any(type(primer.get(k)) not in (int,float) or primer[k]!=v for k,v in approved.items()):
+        raise StructureSelectionError('Unapproved manuscript Primer3 arm chemistry/Tm')
+    if context.get('selected_adaptor_pair_id')!='ISHpalette_A161' or [r['sequence'] for r in context.get('adaptor_records',[])]!=['GGTACGCGAaa','aaAGGTAGGTGTAA']:
+        raise StructureSelectionError('Unverified A161 adaptor contract')
+    history = context.get('history_db_path')
+    if not history or not Path(history).is_file():
+        raise StructureSelectionError('Missing isolated history database')
+    cfg = w._score_contract_config(context)
+    if cfg['structure_alert_threshold'] != 3 or cfg['structure_score_reference'] != 8:
+        raise StructureSelectionError('Ambiguous manuscript structure thresholds')
+    config = dict(asset_db_path=context.get('asset_db_path', ''), temperature_c=37.0,
+                  single_warn_threshold=3.0, single_reject_threshold=8.0, timeout_seconds=60)
+    executable = _resolve_executable('RNAfold', config, 'RNAfold')
+    version = run_recorded([executable, '--version'], capture_output=True, text=True, check=True, timeout=30).stdout.strip()
+    if version != 'RNAfold 2.7.2':
+        raise StructureSelectionError('Unqualified RNAfold version')
+    contract = dict(mode=MODE, executable=executable, executable_sha256=file_identity(Path(executable))['sha256'],
+                    version=version, command=[executable, '--noPS', '-P', 'DNA', '-T', '37.00'],
+                    temperature_c=37.0, warn_threshold=3.0, reject_threshold=8.0,
+                    salt_molar_default=1.021, dangles_default=2, timeout_seconds=60,
+                    score_contract='weighted_score_v1', cap=None)
+    schema(conn)
+    prior=list(conn.execute('SELECT * FROM r5_selection_contract'))
+    cache = {}
+    if prior:
+        saved=prior[0]
+        if len(prior)!=1 or saved[0]!=run_id or saved[1]!=MODE or saved[2]!=canonical(contract):
+            raise StructureSelectionError('Resume scientific identity mismatch')
+        if saved[3]==1:
+            verify_persisted(output_dir,conn,context,run_id)
+            saved_rows=[dict(r) for r in conn.execute('SELECT * FROM display_candidate_subset ORDER BY rank_index')]
+            ids={r['candidate_id'] for r in saved_rows};by_id={r['candidate_id']:r for r in ranked}
+            if not ids<=set(by_id):raise StructureSelectionError('Resume candidate population mismatch')
+            summary=json.loads((output_dir/'r5_selection_summary.json').read_text())['summary']
+            return [by_id[r['candidate_id']] for r in saved_rows],saved_rows,summary,2*summary['evaluated_pairs']
+        journal=json.loads((output_dir/'tool_invocations.json').read_text())
+        if any(c.get('command')==contract['command'] and c.get('status')!='COMPLETED' for c in journal['calls']):
+            raise StructureSelectionError('Failed tool attempt requires new run identity, not silent resume')
+        by_id={r['candidate_id']:r for r in ranked}
+        for cid,ev_json in conn.execute('SELECT candidate_id,evidence_json FROM r5_structure_outcome'):
+            ev=json.loads(ev_json)
+            if cid not in by_id:raise StructureSelectionError('Resume orphan candidate')
+            validate_pair(ev,by_id[cid],contract);cache[ev['cache_key']]=ev
+    else:
+        conn.execute('INSERT INTO r5_selection_contract VALUES (?,?,?,0)', (run_id, MODE, canonical(contract)))
+        conn.commit()
+    parents = {r['candidate_id']: r for r in ranked}
+    diagnostic_path=output_dir/'r5_structure_diagnostics.json'
+    diagnostics = json.loads(diagnostic_path.read_text()) if diagnostic_path.exists() else []
+    def evaluate(row):
+        cid = row['candidate_id']
+        seqs = (row['left_augmented_seq'], row['right_augmented_seq'])
+        key = digest(dict(P1=seqs[0], P2=seqs[1], contract=contract))
+        if key in cache:
+            return copy.deepcopy(cache[key])
+        strands = []
+        try:
+            for arm, seq in zip(('P1', 'P2'), seqs):
+                result = evaluate_full_probe_single_structure(engine='viennarna', probe_id=cid+'::'+arm,
+                    probe_seq_full=seq, work_dir=output_dir/'tmp/full_probe_qc', config=config)
+                diagnostics.append(dict(candidate_id=cid, arm=arm, result=result))
+                atomic_json(output_dir/'r5_structure_diagnostics.json', diagnostics)
+                validate_single(result, seq, contract)
+                strands.append(result)
+            ev = dict(cache_key=key, outcome='REJECT' if any(q['score_raw'] >= 8 for q in strands) else 'PASS', strands=strands)
+            validate_pair(ev, row, contract)
+            cache[key] = ev
+            return copy.deepcopy(ev)
+        except Exception as exc:
+            atomic_json(output_dir/'r5_structure_failure.json', dict(candidate_id=cid, status='INDETERMINATE', reason=str(exc)))
+            raise StructureSelectionError('Indeterminate full-oligo QC: '+str(exc)) from exc
+    def record(trace, outcomes):
+        persist_round(conn, trace, outcomes, parents)
+        emit(f"[design-run][R5] iteration={trace['iteration']} scheduled={len(trace['scheduled'])} rejected={len(trace['rejected'])} converged={trace['converged']}")
+    final, outcomes, rounds = lazy_select(ranked, w._weighted_interval_schedule_rows, evaluate, contract=contract, record_round=record)
+    # Mirror every successfully evaluated candidate, including rejected diagnostics.
+    # Only run DB final selection defines scientific/export eligibility.
+    for cid, ev in outcomes.items():
+        row = parents[cid]
+        for arm, q in zip(('P1','P2'), ev['strands']):
+            seq = row['left_augmented_seq' if arm == 'P1' else 'right_augmented_seq']
+            upsert_full_probe_single_structure_qc(history, run_id=run_id, probe_id=cid+'::'+arm, engine='viennarna',
+                target_id=row['target_id'], probe_seq_full_sha256=hashlib.sha256(seq.encode()).hexdigest(),
+                self_structure_score_raw=q['score_raw'], self_structure_penalty=q['penalty'], self_structure_alert_level=q['alert_level'],
+                self_structure_summary=q['summary'], score_before_self_structure=row['primer3_penalty'],
+                score_after_self_structure=row['primer3_penalty']+q['penalty'], mfe_kcal_mol=q['mfe_kcal_mol'],
+                structure_dot_bracket=q['structure_dot_bracket'], paired_count=q['paired_count'], unpaired_count=q['unpaired_count'],
+                paired_fraction=q['paired_fraction'], max_stem_bp=q['max_stem_bp'], max_loop_nt=q['max_loop_nt'],
+                is_rejected_by_self_structure=q['score_raw'] >= 8, detail_json=q['detail_json'])
+    # Preserve RC2 supplementary structure-adjusted display semantics; never
+    # alter cheap selection_score, scheduling weights or final membership.
+    for cid,ev in outcomes.items():
+        row=parents[cid]
+        quality=w._structure_component_quality(round(sum(q['score_raw'] for q in ev['strands'])/2,4),reject_threshold=8.0)
+        components={'tm':row['tm_component_score'],'primer3':row['primer3_component_score'],'repeat':row['repeat_component_score'],'structure':quality}
+        weights={'tm':cfg['tm_quality_weight'],'primer3':cfg['primer3_quality_weight'],'repeat':cfg['repeat_quality_weight'],'structure':cfg['structure_quality_weight']}
+        _,adjusted,active=w._weighted_final_score(components,weights,mandatory_components=('tm','primer3','repeat'))
+        w._update_candidate_score_structure_result(conn,candidate_id=cid,structure_status='completed',structure_component_score=quality,structure_adjusted_score=adjusted,component_weights_json=json.dumps(active,sort_keys=True))
+    selected_table = []
+    for rank, row in enumerate(final, 1):
+        selected_table.append({**{k: row[k] for k in ('candidate_id','target_id','tile_start_1based','tile_end_1based','primer3_penalty','selection_score','eligible_for_ranking','score_contract_version')},
+                               'rank_index':rank, 'selection_reason':MODE})
+    persist_final(conn,selected_table,run_id,w._insert_display_candidate_subset_rows)
+    summary = dict(selection_mode=MODE, subset_limit=None, scientific_cap=None,
+                   eligible_for_ranking_count=len(ranked), subset_candidate_count=len(final),
+                   subset_target_count=len({r['target_id'] for r in final}),
+                   iteration_count=len(rounds), evaluated_pairs=len(outcomes), rejected_pairs=sum(ev['outcome']=='REJECT' for ev in outcomes.values()),
+                   cache_entries=len(cache), RNAfold_calls=2*len(cache))
+    atomic_json(output_dir/'r5_selection_summary.json', dict(contract=contract, summary=summary, rounds=rounds))
+    return final, selected_table, summary, 2*len(outcomes)
+
+
+def verify_persisted(root, conn, context, run_id):
+    """Independently validate final eligibility, raw-tool linkage and uncapped objective."""
+    from split_probe_designer.jobs import design_run_stub as w
+    from split_probe_designer.provenance import contained_path, file_identity
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    required = {'r5_selection_contract', 'r5_structure_outcome', 'r5_selection_iteration'}
+    new_mode = enabled(context)
+    if not new_mode:
+        if tables & required:
+            raise StructureSelectionError('R5 tables cannot be downgraded to legacy semantics')
+        return 'LEGACY_RC2_UNCHANGED'
+    if not required <= tables:
+        raise StructureSelectionError('Missing R5 scientific persistence')
+    declarations = list(conn.execute('SELECT * FROM r5_selection_contract'))
+    if len(declarations) != 1 or declarations[0]['run_id'] != run_id or declarations[0]['mode'] != MODE or declarations[0]['completed'] != 1:
+        raise StructureSelectionError('Incomplete/forged R5 run identity')
+    contract = json.loads(declarations[0]['contract_json'])
+    if ('cap' not in contract or contract.get('mode') != MODE or contract.get('cap') is not None or contract.get('version') != 'RNAfold 2.7.2'
+            or contract.get('temperature_c') != 37.0 or contract.get('warn_threshold') != 3.0
+            or contract.get('reject_threshold') != 8.0 or contract.get('salt_molar_default') != 1.021
+            or contract.get('dangles_default') != 2 or contract.get('timeout_seconds') != 60
+            or contract.get('score_contract') != 'weighted_score_v1'
+            or contract.get('command') != [contract['executable'], '--noPS', '-P', 'DNA', '-T', '37.00']
+            or file_identity(Path(contract['executable']))['sha256'] != contract.get('executable_sha256')):
+        raise StructureSelectionError('Altered tool/chemistry/cap contract')
+    children = [dict(r) for r in conn.execute('SELECT * FROM child_candidate')]
+    pr = [dict(r) for r in conn.execute('SELECT * FROM candidate_primer3_eval')]
+    for row in pr:
+        row['left_tm'], row['right_tm'] = row['base_left_tm'], row['base_right_tm']
+    filtered, _ = w._apply_tm_filters_and_preference(run_context=context, candidate_primer3_rows=pr, emit=lambda _:None)
+    _, _, _, ranked = w._select_qc_candidate_subset(run_context=context, child_rows=children, candidate_primer3_rows=filtered)
+    by_id = {r['candidate_id']:r for r in ranked}
+    saved_scores = {r['candidate_id']:r for r in conn.execute('SELECT * FROM candidate_score')}
+    if set(saved_scores) != set(by_id) or any(saved_scores[cid]['selection_score'] != row['selection_score'] for cid,row in by_id.items()):
+        raise StructureSelectionError('Changed cheap scoring/eligible population')
+    outcomes = {}
+    for record in conn.execute('SELECT * FROM r5_structure_outcome'):
+        cid = record['candidate_id'];row = by_id.get(cid)
+        if row is None or record['target_id'] != row['target_id'] or record['anchor_id'] != row['anchor_id']:
+            raise StructureSelectionError('Orphan/mismatched QC parent')
+        ev = json.loads(record['evidence_json']);validate_pair(ev,row,contract)
+        if record['outcome'] != ev['outcome']:
+            raise StructureSelectionError('QC outcome mismatch')
+        outcomes[cid] = ev
+    available = list(ranked);seen=set();traces=list(conn.execute('SELECT * FROM r5_selection_iteration ORDER BY iteration'))
+    if not traces:
+        raise StructureSelectionError('Missing reselection proof')
+    final=[]
+    for number_, record in enumerate(traces,1):
+        trace=json.loads(record['trace_json']);chosen=schedule(available,w._weighted_interval_schedule_rows)
+        ids=[r['candidate_id'] for r in chosen];new=[cid for cid in ids if cid not in seen]
+        if type(trace.get('iteration')) is not int or record['iteration']!=number_ or trace.get('iteration')!=number_ or trace.get('scheduled')!=ids or trace.get('evaluated')!=new:
+            raise StructureSelectionError('Forged/capped reselection trace')
+        if any(cid not in outcomes for cid in new):
+            raise StructureSelectionError('Missing structure evaluation')
+        seen.update(new);rejected=[cid for cid in ids if outcomes[cid]['outcome']=='REJECT']
+        if trace.get('rejected')!=rejected or type(trace.get('converged')) is not bool or trace['converged'] != (not rejected):
+            raise StructureSelectionError('Forged convergence/rejection semantics')
+        if not rejected:
+            if number_!=len(traces):raise StructureSelectionError('Extra iteration after convergence')
+            final=chosen
+        available=[r for r in available if r['candidate_id'] not in set(rejected)]
+    if set(outcomes)!=seen or json.loads(traces[-1]['trace_json'])['converged'] is not True:
+        raise StructureSelectionError('Extra outcomes/incomplete convergence')
+    persisted=list(conn.execute('SELECT * FROM display_candidate_subset ORDER BY rank_index'))
+    if [r['candidate_id'] for r in persisted]!=[r['candidate_id'] for r in final]:
+        raise StructureSelectionError('Final set differs from uncapped PASS scheduling (possible cap censorship)')
+    if any(r['selection_reason']!=MODE or r['rank_index']!=i or r['tile_start_1based']!=by_id[r['candidate_id']]['tile_start_1based'] or r['tile_end_1based']!=by_id[r['candidate_id']]['tile_end_1based'] for i,r in enumerate(persisted,1)):
+        raise StructureSelectionError('Forged final rank/coordinates/mode')
+    journal=json.loads((root/'tool_invocations.json').read_text());calls=journal['calls']
+    tool=journal.get('tools',{}).get(contract['executable'],{})
+    if 'RNAfold 2.7.2' not in tool.get('version_text',''):
+        raise StructureSelectionError('Missing qualified tool version capture')
+    raw_calls=[]
+    for call in calls:
+        if call.get('command')!=contract['command']:continue
+        if call.get('status')!='COMPLETED' or call.get('returncode')!=0 or not call.get('stdin'):
+            raise StructureSelectionError('Failed/partial RNAfold invocation')
+        raw=contained_path(root,call['stdin']['path'])
+        data=gzip.decompress(raw.read_bytes())
+        if hashlib.sha256(data).hexdigest()!=call['stdin']['uncompressed_sha256']:
+            raise StructureSelectionError('Tampered RNAfold input')
+        raw_calls.append((call,data.decode()))
+    unique={}
+    for ev in outcomes.values():unique[ev['cache_key']]=ev
+    for ev in unique.values():
+        for result in ev['strands']:
+            detail=result['detail_json'];expected='>'+result['probe_id']+'\n'+detail['probe_seq_full']+'\n'
+            matching=[call for call,data in raw_calls if data==expected]
+            if len(matching)!=1 or matching[0].get('stdout_sha256')!=hashlib.sha256(detail['stdout'].encode()).hexdigest() or matching[0].get('stderr_sha256')!=hashlib.sha256(detail['stderr'].encode()).hexdigest():
+                raise StructureSelectionError('Missing/altered full-oligo execution evidence')
+    if len(raw_calls)!=2*len(unique):
+        raise StructureSelectionError('Unexpected/missing RNAfold evaluations')
+    summary=json.loads((root/'r5_selection_summary.json').read_text())
+    if summary.get('contract')!=contract or summary.get('rounds')!=[json.loads(r['trace_json']) for r in traces]:
+        raise StructureSelectionError('Summary/DB scientific contract mismatch')
+    if summary['summary']['subset_candidate_count']!=len(final) or summary['summary']['scientific_cap'] is not None:
+        raise StructureSelectionError('Final count/cap mismatch')
+    result=json.loads((root/'result_stub.json').read_text())
+    if result.get('status')!='completed' or result.get('design_defaults_snapshot')!=context['design_defaults_snapshot'] or result['display_candidate_subset_summary']!=summary['summary']:
+        raise StructureSelectionError('False completed/effective snapshot mismatch')
+    verify_native_exports(root,conn,run_id,{r['candidate_id'] for r in final})
+    return 'VERIFIED_R5_STRUCTURE_AWARE_UNCAPPED_V1'
+
+
+def validate_export_rows(root, rows, settings):
+    """New-mode export boundary: verify before bytes are written; legacy is untouched."""
+    from split_probe_designer.provenance import verify_run
+    verification=verify_run(root)
+    if verification['run_status']!='completed' or verification['scientific_database']!='VERIFIED_R5_STRUCTURE_AWARE_UNCAPPED_V1':
+        raise StructureSelectionError('Incomplete/unqualified R5 run cannot export')
+    with sqlite3.connect((root/'run_db.sqlite3').as_uri()+'?mode=ro&immutable=1',uri=True) as conn:
+        conn.row_factory=sqlite3.Row
+        expected={r['candidate_id']:dict(r) for r in conn.execute('SELECT p.* FROM candidate_primer3_eval p JOIN display_candidate_subset s ON s.candidate_id=p.candidate_id')}
+    ids=[r.get('candidate_id') for r in rows]
+    if len(set(ids))!=len(ids) or any(cid not in expected for cid in ids):
+        raise StructureSelectionError('Export rejected/unknown/duplicate candidate')
+    if settings.get('scope','all')=='all' and set(ids)!=set(expected):
+        raise StructureSelectionError('Capped/incomplete all-selection export')
+    for row in rows:
+        for side,display in (('left','p1_display_full'),('right','p2_display_full')):
+            seq=row.get(display) or row.get(side+'_augmented_seq') or row.get(side+'_probe_seq')
+            wanted=expected[row['candidate_id']][side+('_augmented_seq' if settings.get('include_adapter',True) else '_probe_seq')]
+            if type(seq) is not str or seq.upper()!=wanted.upper():
+                raise StructureSelectionError('Export full-oligo/arm nucleotide mismatch')
+
+
+def existing_run_guard(root, run_id):
+    """Read-only, idempotent completed CLI replay. Incomplete runs need a new ID."""
+    from split_probe_designer.provenance import verify_run
+    db=root/'run_db.sqlite3'
+    if not db.is_file():return None
+    with sqlite3.connect(db.as_uri()+'?mode=ro',uri=True) as conn:
+        marker=bool(conn.execute("SELECT 1 FROM sqlite_master WHERE name='r5_selection_contract'").fetchone())
+    context=json.loads((root/'run_context.json').read_text()) if (root/'run_context.json').is_file() else {}
+    if not marker and not enabled(context):return None
+    try:
+        verified=verify_run(root)
+        if verified['run_id']!=run_id or verified['run_status']!='completed' or verified['scientific_database']!='VERIFIED_R5_STRUCTURE_AWARE_UNCAPPED_V1':
+            raise StructureSelectionError('Existing R5 run is incomplete or identity differs')
+    except ValueError as exc:
+        print('[design-run][R5] preserved existing incomplete run; retry with a NEW run identity:',exc,flush=True)
+        return 1
+    print('[design-run][R5] verified existing completed run; idempotent read-only replay',flush=True)
+    return 0
+
+
+def archive_native_export(root, conn, out_file, payload):
+    """Keep native bytes inside the run manifest; generic/legacy format unchanged."""
+    from split_probe_designer.provenance import file_identity
+    sha=payload['export_sha256'];data=out_file.read_bytes()
+    if hashlib.sha256(data).hexdigest()!=sha:raise StructureSelectionError('Export changed before archival')
+    name='r5_native_export_'+sha+'.fa';path=root/name
+    if path.is_symlink():raise StructureSelectionError('Unsafe native export archive')
+    if path.exists():
+        if file_identity(path)['sha256']!=sha:raise StructureSelectionError('Immutable export archive collision')
+    else:path.write_bytes(data)
+    evidence=dict(run_id=payload['run_id'],artifact=name,sha256=sha,
+                  ids=payload['source_candidate_ids_in_export_order'],settings=payload['settings'])
+    conn.execute('CREATE TABLE IF NOT EXISTS r5_native_export_evidence (export_id TEXT PRIMARY KEY,evidence_json TEXT NOT NULL)')
+    conn.execute('INSERT OR REPLACE INTO r5_native_export_evidence VALUES (?,?)',(str(out_file),canonical(evidence)))
+
+
+def verify_native_exports(root, conn, run_id, final_ids):
+    """Independent F6 proof of exported eligibility, completeness and native sequence bytes."""
+    from split_probe_designer.provenance import contained_path, file_identity
+    traces=list(conn.execute("SELECT * FROM provenance_export_trace WHERE export_type='FASTA'"))
+    if not traces:return
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='r5_native_export_evidence'").fetchone():
+        raise StructureSelectionError('Missing archived native export evidence')
+    for trace in traces:
+        evidence=conn.execute('SELECT evidence_json FROM r5_native_export_evidence WHERE export_id=?',(trace['export_id'],)).fetchone()
+        if not evidence:raise StructureSelectionError('Orphan exported selection')
+        ev=json.loads(evidence[0]);ids=ev['ids'];source_ids=json.loads(trace['source_candidate_ids_json'])
+        if trace['run_id']!=run_id or ev['run_id']!=run_id or len(set(ids))!=len(ids) or any(type(cid) is not str or cid not in final_ids for cid in ids) or sorted(ids)!=source_ids:
+            raise StructureSelectionError('Exported rejected/unknown/duplicate candidate')
+        if ev['settings'].get('scope','all')=='all' and set(ids)!=set(final_ids):
+            raise StructureSelectionError('Cap-censored complete export')
+        path=contained_path(root,ev['artifact'])
+        if file_identity(path)['sha256']!=trace['export_sha256'] or ev['sha256']!=trace['export_sha256']:
+            raise StructureSelectionError('Native export byte identity mismatch')
+        lines=path.read_text().splitlines()
+        if len(lines)!=4*len(ids):raise StructureSelectionError('Missing/extra exported oligos')
+        for index,cid in enumerate(ids):
+            parent=conn.execute('SELECT * FROM candidate_primer3_eval WHERE candidate_id=?',(cid,)).fetchone()
+            for side,arm,offset in (('left','P1',0),('right','P2',2)):
+                header,seq=lines[4*index+offset:4*index+offset+2]
+                key=side+('_augmented_seq' if ev['settings'].get('include_adapter',True) else '_probe_seq')
+                if not header.startswith('>') or not header.endswith('|'+arm) or seq.upper()!=parent[key].upper():
+                    raise StructureSelectionError('Exported full-oligo sequence/arm mismatch')
+                if ev['settings'].get('include_candidate_id') and 'candidate='+cid not in header.split('|'):
+                    raise StructureSelectionError('Exported candidate header mismatch')
