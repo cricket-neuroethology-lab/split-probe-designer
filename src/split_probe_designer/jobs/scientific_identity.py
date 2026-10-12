@@ -8,7 +8,8 @@ from pathlib import Path
 import sqlite3
 from contextlib import closing
 
-SCHEMA = 'R5_FIX1_SCIENTIFIC_IDENTITY_V1'
+LEGACY_SCHEMA = 'R5_FIX1_SCIENTIFIC_IDENTITY_V1'
+SCHEMA = 'R5_FIX2_SCIENTIFIC_IDENTITY_V2'
 APPROVED = dict(tm_min=61.5, tm_pref=64.0, tm_max=66.5,
                 salt_monovalent_mM=50.0, salt_divalent_mM=1.5, dntp_mM=.6,
                 dna_concentration_nM=50.0, tm_formula=1, salt_corrections=1)
@@ -76,6 +77,9 @@ def capture(root, context, run_id):
                 if actual.get(k) != supplied[k]: fail('live registered asset differs: '+k)
         record['registered_pair'] = dict(pair)
         record['registered_assets'] = assets
+    import csv
+    with (root/'targets.tsv').open(newline='') as stream:
+        record['target_mapping'] = list(csv.DictReader(stream,delimiter='\t'))
     record.update(schema=SCHEMA, context_sha256=file_identity(root/'run_context.json')['sha256'])
     atomic_json(root/'r5_scientific_identity.json', record, immutable=True)
     return record
@@ -119,16 +123,16 @@ def verify(root, conn, context, run_id):
     path = root/'r5_scientific_identity.json'
     has_input_table=bool(conn.execute("SELECT 1 FROM sqlite_master WHERE name='r5_input_identity'").fetchone())
     if marker is not None or contract_marker is not None or path.exists() or has_input_table:
-        if marker != SCHEMA or contract_marker != SCHEMA or not path.is_file():
+        if marker not in (SCHEMA,LEGACY_SCHEMA) or contract_marker != marker or not path.is_file():
             fail('missing/downgraded FIX1 input capture')
         saved = json.loads(path.read_text())
         if type(saved) is not dict:fail('malformed immutable input capture')
         if not has_input_table:fail('missing FIX1 persisted input identity')
         declarations=list(conn.execute('SELECT * FROM r5_input_identity'))
         from .structure_selection import canonical
-        if len(declarations)!=1 or tuple(declarations[0])!=(run_id,SCHEMA,canonical(saved)):
+        if len(declarations)!=1 or tuple(declarations[0])!=(run_id,marker,canonical(saved)):
             fail('input identity DB/file/run linkage differs')
-        if saved.get('schema') != SCHEMA or any(saved.get(k) != v for k,v in expected.items()) or saved.get('context_sha256') != file_identity(root/'run_context.json')['sha256']:
+        if saved.get('schema') != marker or any(saved.get(k) != v for k,v in expected.items()) or saved.get('context_sha256') != file_identity(root/'run_context.json')['sha256']:
             fail('FIX1 immutable input capture mismatch')
         pair = saved.get('registered_pair',{})
         if pair.get('pair_id') != expected['pair_id'] or [pair.get('adaptor_5p_asset_id'),pair.get('adaptor_3p_asset_id')] != expected['asset_ids'] or pair.get('is_enabled') != 1:
@@ -167,4 +171,4 @@ def verify(root, conn, context, run_id):
                 except (KeyError,ValueError,TypeError):fail('missing/invalid raw Primer3 '+tag)
                 if not math.isfinite(value) or value!=APPROVED[key]:fail('unapproved actual Primer3 '+tag)
     if seen!=needed:fail('missing actual Primer3 input records')
-    return SCHEMA if marker else 'R5_RETAINED_INPUT_IDENTITY_CHECKED_NO_FIX1_CAPTURE'
+    return marker if marker else 'R5_RETAINED_INPUT_IDENTITY_CHECKED_NO_FIX1_CAPTURE'

@@ -2478,8 +2478,20 @@ class ResultsTab(QWidget):
         from split_probe_designer.jobs.structure_selection import enabled
         if enabled(self._run_context):
             payload["source_candidate_ids_in_export_order"] = candidate_ids
-        record_export(sidecar_path, payload)
-        self._record_fasta_export_trace(out_file, export_sha256, unique_candidate_ids, payload)
+            from split_probe_designer.jobs.annotation_integrity import HEADER_CONTRACT, native_bytes
+            payload['header_contract'] = HEADER_CONTRACT
+            output_dir = get_run_output_dir(self._history_db_path, run_id=self._run_id)
+            if not output_dir:raise ProvenanceError('Missing qualified R5 export root')
+            with closing(sqlite3.connect((Path(output_dir)/'run_db.sqlite3').as_uri()+'?mode=ro',uri=True)) as conn:
+                conn.row_factory=sqlite3.Row
+                verify_run(Path(output_dir))
+                native_bytes(Path(output_dir),conn,out_file.read_bytes(),candidate_ids,settings,HEADER_CONTRACT)
+        if enabled(self._run_context):
+            self._record_fasta_export_trace(out_file, export_sha256, unique_candidate_ids, payload)
+            record_export(sidecar_path, payload)
+        else:
+            record_export(sidecar_path, payload)
+            self._record_fasta_export_trace(out_file, export_sha256, unique_candidate_ids, payload)
         return sidecar_path
 
     def _record_fasta_export_trace(
@@ -2505,44 +2517,69 @@ class ResultsTab(QWidget):
                 return
             verification = verify_run(Path(output_dir))
             has_manifest = verification["status"] == "VERIFIED"
-            if has_manifest:
-                begin_finalization(Path(output_dir))
-            from split_probe_designer.jobs.structure_selection import enabled, archive_native_export
+            from split_probe_designer.jobs.annotation_integrity import native_bytes
+            from split_probe_designer.jobs.structure_selection import enabled
             if enabled(self._run_context):
-                archive_native_export(Path(output_dir), conn, out_file, payload)
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO provenance_export_trace (
-                    run_id,
-                    export_id,
-                    export_type,
-                    export_path,
-                    export_sha256,
-                    source_candidate_ids_json,
-                    transform_contract_version,
-                    adaptor_identity_json,
-                    plate_manifest_sha256,
-                    created_at_utc
+                conn.row_factory=sqlite3.Row
+                native_bytes(Path(output_dir),conn,out_file.read_bytes(),payload['source_candidate_ids_in_export_order'],payload['settings'],payload.get('header_contract'))
+            from split_probe_designer.jobs.structure_selection import enabled, archive_native_export
+            archive_path=Path(output_dir)/('r5_native_export_'+export_sha256+'.fa')
+            archive_existed=archive_path.exists()
+            conn.execute('SAVEPOINT r5_export_archive')
+            try:
+                if enabled(self._run_context):
+                    archive_native_export(Path(output_dir), conn, out_file, payload)
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO provenance_export_trace (
+                        run_id,
+                        export_id,
+                        export_type,
+                        export_path,
+                        export_sha256,
+                        source_candidate_ids_json,
+                        transform_contract_version,
+                        adaptor_identity_json,
+                        plate_manifest_sha256,
+                        created_at_utc
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                    """,
+                    (
+                        self._run_id,
+                        str(out_file),
+                        "FASTA",
+                        str(out_file),
+                        export_sha256,
+                        json.dumps(candidate_ids, sort_keys=True),
+                        str(payload.get("schema_version") or "F6_EXPORT_PROVENANCE_V1"),
+                        json.dumps(payload.get("adaptor_identity") or {}, sort_keys=True),
+                        "",
+                    ),
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-                """,
-                (
-                    self._run_id,
-                    str(out_file),
-                    "FASTA",
-                    str(out_file),
-                    export_sha256,
-                    json.dumps(candidate_ids, sort_keys=True),
-                    str(payload.get("schema_version") or "F6_EXPORT_PROVENANCE_V1"),
-                    json.dumps(payload.get("adaptor_identity") or {}, sort_keys=True),
-                    "",
-                ),
-            )
+                conn.execute('RELEASE r5_export_archive')
+            except Exception as export_error:
+                conn.execute('ROLLBACK TO r5_export_archive')
+                conn.execute('RELEASE r5_export_archive')
+                conn.rollback()
+                conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+                if enabled(self._run_context) and not archive_existed:archive_path.unlink(missing_ok=True)
+                conn.close()
+                # Rollback can change SQLite bytes despite identical logical data.
+                # Capture a failed export attempt, then rebind the still-valid run;
+                # no export trace, archive or successful sidecar is retained.
+                from split_probe_designer.provenance import atomic_json
+                atomic_json(Path(output_dir)/('failed_export_'+export_sha256+'.json'),
+                    dict(status='FAILED_EXPORT_ROLLED_BACK',run_id=self._run_id,
+                         export_sha256=export_sha256,reason=str(export_error)))
+                if has_manifest:finalize_run(Path(output_dir),run_id=self._run_id,status=verification['run_status'])
+                raise
             conn.commit()
             busy, _, _ = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
             if busy:
                 raise RuntimeError("Export provenance checkpoint is busy")
         if has_manifest:
+            begin_finalization(Path(output_dir))
             finalize_run(Path(output_dir), run_id=self._run_id, status=verification["run_status"])
 
 
@@ -2659,11 +2696,14 @@ class ResultsTab(QWidget):
 
     def _build_export_header(self, row: dict[str, Any], settings: dict[str, Any], arm_suffix: str) -> str:
         parts: list[str] = []
+        from split_probe_designer.jobs.structure_selection import enabled
+        from split_probe_designer.jobs.annotation_integrity import escape
+        encode=escape if enabled(self._run_context) else str
 
         if bool(settings.get("include_target")):
             target_name = self._export_header_target_name(row, settings)
             if target_name:
-                parts.append(target_name)
+                parts.append(encode(target_name))
 
         if bool(settings.get("include_rank")):
             rank = str(row.get("final_rank_display") or row.get("final_rank") or row.get("rank") or "").strip()
@@ -2673,7 +2713,7 @@ class ResultsTab(QWidget):
         if bool(settings.get("include_candidate_id")):
             candidate_id = str(row.get("candidate_id") or "").strip()
             if candidate_id:
-                parts.append(f"candidate={candidate_id}")
+                parts.append(f"candidate={encode(candidate_id)}")
 
         if bool(settings.get("include_tile")):
             start = str(row.get("tile_start_1based") or "").strip()
@@ -2695,7 +2735,7 @@ class ResultsTab(QWidget):
         if bool(settings.get("include_adapter")):
             adapter_display = self._resolve_adapter_display_value(row)
             if adapter_display:
-                parts.append(f"adapter={adapter_display}")
+                parts.append(f"adapter={encode(adapter_display)}")
 
         parts.append(arm_suffix)
         return ">" + "|".join([p for p in parts if p])

@@ -532,7 +532,15 @@ def verify_run(root: Path) -> dict:
                        if path.is_file() and path.name not in names and path.name != MANIFEST
                        and not path.name.startswith(".provenance")
                        and not path.name.endswith(("-wal", "-shm")))
+    annotation_scope='NOT_APPLICABLE_LEGACY_OR_FAILED'
+    if scientific_status=='VERIFIED_R5_STRUCTURE_AWARE_UNCAPPED_V1':
+        capture=root/'r5_scientific_identity.json'
+        captured=json.loads(capture.read_text()) if capture.is_file() else {}
+        annotation_scope=('FIX2_CAPTURED_TARGET_MAPPING_AND_RECOMPUTED_ANNOTATIONS'
+            if captured.get('schema')=='R5_FIX2_SCIENTIFIC_IDENTITY_V2'
+            else 'HISTORICAL_TARGET_NAMES_DB_ONLY_NOT_INDEPENDENTLY_CAPTURED')
     return {"status": "VERIFIED", **payload, "untracked_artifacts": untracked,
+            "annotation_integrity_scope": annotation_scope,
             "primer3_diagnostics": diagnostic_status,
             "retained_search_evidence": retained_search_status,
             "scientific_database": scientific_status,

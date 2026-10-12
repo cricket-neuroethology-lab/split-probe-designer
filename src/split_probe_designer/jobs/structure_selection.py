@@ -395,6 +395,8 @@ def verify_persisted(root, conn, context, run_id):
             or file_identity(Path(contract['executable']))['sha256'] != contract.get('executable_sha256')):
         raise StructureSelectionError('Altered tool/chemistry/cap contract')
     children = [dict(r) for r in conn.execute('SELECT * FROM child_candidate')]
+    from . import annotation_integrity as integrity
+    integrity.candidate_inputs(root,conn,children)
     pr = [dict(r) for r in conn.execute('SELECT * FROM candidate_primer3_eval')]
     for row in pr:
         row['left_tm'], row['right_tm'] = row['base_left_tm'], row['base_right_tm']
@@ -413,6 +415,7 @@ def verify_persisted(root, conn, context, run_id):
         if record['outcome'] != ev['outcome']:
             raise StructureSelectionError('QC outcome mismatch')
         outcomes[cid] = ev
+    integrity.score_rows(saved_scores,by_id,outcomes,context)
     available = list(ranked);seen=set();traces=list(conn.execute('SELECT * FROM r5_selection_iteration ORDER BY iteration'))
     if not traces:
         raise StructureSelectionError('Missing reselection proof')
@@ -438,6 +441,7 @@ def verify_persisted(root, conn, context, run_id):
         raise StructureSelectionError('Final set differs from uncapped PASS scheduling (possible cap censorship)')
     if any(r['selection_reason']!=MODE or r['rank_index']!=i or r['tile_start_1based']!=by_id[r['candidate_id']]['tile_start_1based'] or r['tile_end_1based']!=by_id[r['candidate_id']]['tile_end_1based'] for i,r in enumerate(persisted,1)):
         raise StructureSelectionError('Forged final rank/coordinates/mode')
+    integrity.selected_rows(persisted,final)
     journal=json.loads((root/'tool_invocations.json').read_text());calls=journal['calls']
     tool=journal.get('tools',{}).get(contract['executable'],{})
     if 'RNAfold 2.7.2' not in tool.get('version_text',''):
@@ -482,13 +486,25 @@ def validate_export_rows(root, rows, settings):
         raise StructureSelectionError('Incomplete/unqualified R5 run cannot export')
     with sqlite3.connect((root/'run_db.sqlite3').as_uri()+'?mode=ro&immutable=1',uri=True) as conn:
         conn.row_factory=sqlite3.Row
-        expected={r['candidate_id']:dict(r) for r in conn.execute('SELECT p.* FROM candidate_primer3_eval p JOIN display_candidate_subset s ON s.candidate_id=p.candidate_id')}
+        from .annotation_integrity import authority, equal
+        expected=authority(conn)
     ids=[r.get('candidate_id') for r in rows]
     if len(set(ids))!=len(ids) or any(cid not in expected for cid in ids):
         raise StructureSelectionError('Export rejected/unknown/duplicate candidate')
     if settings.get('scope','all')=='all' and set(ids)!=set(expected):
         raise StructureSelectionError('Capped/incomplete all-selection export')
     for row in rows:
+        wanted_row=expected[row['candidate_id']]
+        equal(row.get('target_id'),wanted_row['target_id'],'export target ID')
+        for key in ('tile_start_1based','tile_end_1based'):
+            if key in row:equal(row[key],wanted_row[key],'export '+key)
+        for key in ('final_rank','rank'):
+            if key in row:equal(row[key],wanted_row['rank_index'],'export '+key)
+        if row.get('final_rank_display') and str(row['final_rank_display'])!=str(wanted_row['rank_index']):
+            raise StructureSelectionError('Export rank display mismatch')
+        for key in ('target_display','target_name'):
+            if key in row and row[key]!=wanted_row['target_name']:
+                raise StructureSelectionError('Export target name mismatch')
         for side,display in (('left','p1_display_full'),('right','p2_display_full')):
             seq=row.get(display) or row.get(side+'_augmented_seq') or row.get(side+'_probe_seq')
             wanted=expected[row['candidate_id']][side+('_augmented_seq' if settings.get('include_adapter',True) else '_probe_seq')]
@@ -546,13 +562,15 @@ def archive_native_export(root, conn, out_file, payload):
     from split_probe_designer.provenance import file_identity
     sha=payload['export_sha256'];data=out_file.read_bytes()
     if hashlib.sha256(data).hexdigest()!=sha:raise StructureSelectionError('Export changed before archival')
+    from .annotation_integrity import native_bytes
+    native_bytes(root,conn,data,payload['source_candidate_ids_in_export_order'],payload['settings'],payload.get('header_contract'))
     name='r5_native_export_'+sha+'.fa';path=root/name
     if path.is_symlink():raise StructureSelectionError('Unsafe native export archive')
     if path.exists():
         if file_identity(path)['sha256']!=sha:raise StructureSelectionError('Immutable export archive collision')
     else:path.write_bytes(data)
     evidence=dict(run_id=payload['run_id'],artifact=name,sha256=sha,
-                  ids=payload['source_candidate_ids_in_export_order'],settings=payload['settings'])
+                  ids=payload['source_candidate_ids_in_export_order'],settings=payload['settings'],header_contract=payload.get('header_contract'))
     conn.execute('CREATE TABLE IF NOT EXISTS r5_native_export_evidence (export_id TEXT PRIMARY KEY,evidence_json TEXT NOT NULL)')
     conn.execute('INSERT OR REPLACE INTO r5_native_export_evidence VALUES (?,?)',(str(out_file),canonical(evidence)))
 
@@ -575,6 +593,8 @@ def verify_native_exports(root, conn, run_id, final_ids):
         path=contained_path(root,ev['artifact'])
         if file_identity(path)['sha256']!=trace['export_sha256'] or ev['sha256']!=trace['export_sha256']:
             raise StructureSelectionError('Native export byte identity mismatch')
+        from .annotation_integrity import native_bytes
+        native_bytes(root,conn,path.read_bytes(),ids,ev['settings'],ev.get('header_contract'))
         lines=path.read_text().splitlines()
         if len(lines)!=4*len(ids):raise StructureSelectionError('Missing/extra exported oligos')
         for index,cid in enumerate(ids):
