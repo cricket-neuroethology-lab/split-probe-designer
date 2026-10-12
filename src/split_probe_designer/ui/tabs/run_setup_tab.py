@@ -1316,6 +1316,7 @@ class RunSetupTab(QWidget):
 
         process = QProcess(self)
         env = QProcessEnvironment.systemEnvironment()
+        env.insert("SPLIT_PROBE_WORKER_OWNER_PID", str(os.getpid()))
         existing_pythonpath = env.value("PYTHONPATH", "")
         pythonpath_entries = [str(src_root)]
         if existing_pythonpath:
@@ -2314,21 +2315,23 @@ class RunSetupTab(QWidget):
         abort_warnings: list[str] = []
 
         try:
-            process.terminate()
-            if not process.waitForFinished(3000):
-                process.kill()
-                process.waitForFinished(2000)
+            if sys.platform == "linux" and int(process.processId()) > 0:
+                from split_probe_designer.process_ownership import terminate_tree
+                terminate_tree(int(process.processId()))
+                if not process.waitForFinished(2000):
+                    raise RuntimeError("Owned worker did not exit after process-tree cleanup")
+            elif process.state() != QProcess.NotRunning:
+                process.terminate()
+                if not process.waitForFinished(3000):
+                    process.kill()
+                    if not process.waitForFinished(2000):
+                        raise RuntimeError("Worker did not exit after bounded cleanup")
         except Exception as exc:
             import logging
-            logging.warning("terminate/kill design worker failed for run_id=%s: %s", run_id, exc)
-            abort_warnings.append(f"worker terminate failed: {exc}")
-            try:
-                process.kill()
-                process.waitForFinished(2000)
-            except Exception as kill_exc:
-                import logging
-                logging.warning("force-kill design worker failed for run_id=%s: %s", run_id, kill_exc)
-                abort_warnings.append(f"worker force-kill failed: {kill_exc}")
+            logging.warning("Owned design worker cleanup failed for run_id=%s: %s", run_id, exc)
+            abort_warnings.append(f"owned worker cleanup failed: {exc}")
+            # A cleanup failure must not certify a successful Stop.
+            return False
 
         if runtime_context is not None and run_id:
             history_db_path = getattr(runtime_context, "history_db_path", None)

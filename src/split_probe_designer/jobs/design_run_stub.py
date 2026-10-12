@@ -24,6 +24,7 @@ try:
     import tomllib
 except ModuleNotFoundError:  # Python 3.10 has no standard TOML parser.
     tomllib = None
+from split_probe_designer.process_ownership import run_owned, install_worker_signal_handlers
 from split_probe_designer.provenance import atomic_json, begin_finalization, finalize_run, run_recorded, TOOL_CAPTURE_ROOT
 from split_probe_designer.jobs.run_snapshot import validate_snapshot
 from split_probe_designer.scientific_contracts import (
@@ -124,7 +125,7 @@ def _repo_root() -> Path:
 
 def _git_capture(args: list[str]) -> tuple[str, str]:
     try:
-        completed = subprocess.run(
+        completed = run_owned(
             ["git", *args],
             cwd=str(_repo_root()),
             capture_output=True,
@@ -180,7 +181,7 @@ def _installed_package_version() -> str:
 def _tool_version_capture(executable: str, args: list[str]) -> dict[str, object]:
     command = [str(executable), *args]
     try:
-        completed = subprocess.run(
+        completed = run_owned(
             command,
             capture_output=True,
             text=True,
@@ -5283,7 +5284,7 @@ def _execute_search(command: list[str], raw_path: Path, stderr_path: Path) -> su
                "run_context": "run_context.json", "reference_source": "command"}
     atomic_json(journal, payload)
     try:
-        completed = subprocess.run(command, capture_output=True, text=True, check=False)
+        completed = run_owned(command, capture_output=True, text=True, check=False)
     except OSError as exc:
         payload.update(status="UNAVAILABLE", error=str(exc))
         atomic_json(journal, payload)
@@ -5571,6 +5572,7 @@ def _write_hits_tsv(path: Path, hits: list[dict[str, object]]) -> None:
 
 
 def main() -> int:
+    install_worker_signal_handlers()
     parser = argparse.ArgumentParser(description="split-probe-designer async Design Run stub")
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--output-dir", required=True)
@@ -5670,6 +5672,12 @@ def main() -> int:
         identity["reference_snapshot"] = _capture_reference_snapshot(run_context, output_dir)
         atomic_json(identity_path, identity)
         _validate_run_context_preflight(run_context)
+        from .structure_selection import enabled as r5_enabled
+        if r5_enabled(run_context):
+            from .scientific_identity import capture, SCHEMA as IDENTITY_SCHEMA
+            capture(output_dir, run_context, run_id)
+            identity['scientific_identity_contract'] = IDENTITY_SCHEMA
+            atomic_json(identity_path, identity)
         targets_fasta = output_dir / "targets.fasta"
         if not targets_fasta.exists():
             raise FileNotFoundError(f"targets.fasta is missing: {targets_fasta}")

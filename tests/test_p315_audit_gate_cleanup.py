@@ -165,7 +165,7 @@ class Bowtie2ReportAllRemovalTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         with mock.patch(
-            "split_probe_designer.jobs.design_run_stub.subprocess.run", side_effect=fake_run
+            "split_probe_designer.jobs.design_run_stub.run_owned", side_effect=fake_run
         ):
             _run_bowtie2(
                 bowtie2_executable="bowtie2",
@@ -551,7 +551,7 @@ class UiToEngineConsumptionGateTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
             with mock.patch(
-                "split_probe_designer.jobs.design_run_stub.subprocess.run", side_effect=fake_run
+                "split_probe_designer.jobs.design_run_stub.run_owned", side_effect=fake_run
             ):
                 _run_blast_short(
                     blastn_executable="blastn",
@@ -589,7 +589,7 @@ class UiToEngineConsumptionGateTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
             with mock.patch(
-                "split_probe_designer.jobs.design_run_stub.subprocess.run", side_effect=fake_run
+                "split_probe_designer.jobs.design_run_stub.run_owned", side_effect=fake_run
             ):
                 _run_bowtie2(
                     bowtie2_executable="bowtie2",

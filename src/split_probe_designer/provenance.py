@@ -12,6 +12,7 @@ import subprocess
 import sqlite3
 from contextvars import ContextVar
 from split_probe_designer.primer3_diagnostics import verify_database
+from split_probe_designer.process_ownership import run_owned
 
 SCHEMA = "F6_FINAL_BYTES_V1"
 MANIFEST = "provenance_manifest.json"
@@ -24,14 +25,14 @@ def run_recorded(command: list[str], **kwargs):
     """Record actual non-search tool calls without changing their arguments/results."""
     root = TOOL_CAPTURE_ROOT.get()
     if root is None:
-        return subprocess.run(command, **kwargs)
+        return run_owned(command, **kwargs)
     journal = root / "tool_invocations.json"
     payload = json.loads(journal.read_text()) if journal.exists() else {"tools": {}, "calls": []}
     executable = str(command[0])
     if executable not in payload["tools"]:
         args = ["--about"] if "primer3" in Path(executable).name else ["--version"]
         try:
-            version = subprocess.run([executable, *args], capture_output=True, text=True, timeout=10, check=False)
+            version = run_owned([executable, *args], capture_output=True, text=True, timeout=10, check=False)
             text = (version.stdout or "") + (version.stderr or "")
             identity = {"status": "CAPTURED" if version.returncode == 0 and text else "PARTIAL",
                         "command": [executable, *args], "version_text": text, "returncode": version.returncode}
@@ -52,14 +53,14 @@ def run_recorded(command: list[str], **kwargs):
     payload["calls"].append(entry)
     atomic_json(journal, payload)
     try:
-        result = subprocess.run(command, **kwargs)
+        result = run_owned(command, **kwargs)
         entry.update(status="COMPLETED" if result.returncode == 0 else "FAILED", returncode=result.returncode)
         for name in ("stdout", "stderr"):
             value = getattr(result, name, None) or ""
             data = value.encode() if isinstance(value, str) else value
             entry[name + "_sha256"] = hashlib.sha256(data).hexdigest()
         return result
-    except (OSError, subprocess.SubprocessError) as exc:
+    except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
         entry.update(status="FAILED", reason=str(exc))
         raise
     finally:
@@ -504,6 +505,27 @@ def verify_run(root: Path) -> dict:
             artifacts=names,
             run_status=payload['run_status'],
         )
+        # Completed R5 evidence must never fall through weaker legacy/unknown
+        # assurance when ancestry tables, declarations or schema tags disappear.
+        if payload['run_status']=='completed':
+            context_path=root/'run_context.json'
+            context=json.loads(context_path.read_text()) if context_path.is_file() else {}
+            snapshot=context.get('design_defaults_snapshot',{}) if isinstance(context,dict) else {}
+            r5_requested=(isinstance(context,dict) and context.get('scientific_selection_mode')=='structure_aware_uncapped_v1'
+                or isinstance(snapshot,dict) and snapshot.get('scientific_selection_mode')=='structure_aware_uncapped_v1'
+                or (root/'r5_selection_summary.json').exists() or (root/'r5_scientific_identity.json').exists())
+            db=root/'run_db.sqlite3'
+            if db.is_file():
+                with sqlite3.connect(db.as_uri()+'?mode=ro&immutable=1',uri=True) as check_conn:
+                    tables={row[0] for row in check_conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                    r5_requested=r5_requested or any(name.startswith('r5_') for name in tables)
+                    if 'display_candidate_subset' in tables and 'selection_reason' in {row[1] for row in check_conn.execute('PRAGMA table_info(display_candidate_subset)')}:
+                        r5_requested=r5_requested or bool(check_conn.execute("SELECT 1 FROM display_candidate_subset WHERE selection_reason='structure_aware_uncapped_v1' LIMIT 1").fetchone())
+            if r5_requested:
+                required={'run_context.json','run_identity.json','run_db.sqlite3','result_stub.json',
+                          'tool_invocations.json','r5_selection_summary.json'}
+                if not required<=names or scientific_status!='VERIFIED_R5_STRUCTURE_AWARE_UNCAPPED_V1':
+                    raise ProvenanceError('R5 completed evidence cannot downgrade to legacy/unknown verification')
     except (OSError, KeyError, TypeError, ValueError, sqlite3.Error) as exc:
         raise ProvenanceError(f"Provenance verification failed: {exc}") from exc
     untracked = sorted(path.name for path in root.iterdir()

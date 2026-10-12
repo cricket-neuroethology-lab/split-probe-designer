@@ -30,7 +30,11 @@ def digest(value):
 
 
 def enabled(context):
+    if type(context) is not dict:
+        raise StructureSelectionError('Invalid context object')
     snapshot = context.get('design_defaults_snapshot', {})
+    if type(snapshot) is not dict:
+        raise StructureSelectionError('Invalid effective snapshot object')
     mode = snapshot.get('scientific_selection_mode', 'legacy_rc2')
     if mode not in ('legacy_rc2', MODE):
         raise StructureSelectionError('Unsupported scientific selection mode')
@@ -240,12 +244,8 @@ def production_select(*, conn, context, ranked, output_dir, run_id, emit):
     from split_probe_designer.db.history_db import upsert_full_probe_single_structure_qc
     if not enabled(context) or context.get('full_probe_qc_engine') != 'viennarna':
         raise StructureSelectionError('New mode requires explicit ViennaRNA full-oligo QC')
-    primer=context['design_defaults_snapshot']['primer3']
-    approved=dict(tm_min=61.5,tm_pref=64.0,tm_max=66.5,salt_monovalent_mM=50,salt_divalent_mM=1.5,dntp_mM=.6,dna_concentration_nM=50,tm_formula=1,salt_corrections=1)
-    if any(type(primer.get(k)) not in (int,float) or primer[k]!=v for k,v in approved.items()):
-        raise StructureSelectionError('Unapproved manuscript Primer3 arm chemistry/Tm')
-    if context.get('selected_adaptor_pair_id')!='ISHpalette_A161' or [r['sequence'] for r in context.get('adaptor_records',[])]!=['GGTACGCGAaa','aaAGGTAGGTGTAA']:
-        raise StructureSelectionError('Unverified A161 adaptor contract')
+    from .scientific_identity import context_identity
+    context_identity(context, run_id)
     history = context.get('history_db_path')
     if not history or not Path(history).is_file():
         raise StructureSelectionError('Missing isolated history database')
@@ -263,7 +263,20 @@ def production_select(*, conn, context, ranked, output_dir, run_id, emit):
                     temperature_c=37.0, warn_threshold=3.0, reject_threshold=8.0,
                     salt_molar_default=1.021, dangles_default=2, timeout_seconds=60,
                     score_contract='weighted_score_v1', cap=None)
+    if (output_dir/'r5_scientific_identity.json').exists():
+        from .scientific_identity import SCHEMA as IDENTITY_SCHEMA
+        contract['identity_contract'] = IDENTITY_SCHEMA
     schema(conn)
+    if (output_dir/'r5_scientific_identity.json').exists():
+        saved_identity=json.loads((output_dir/'r5_scientific_identity.json').read_text())
+        conn.execute('CREATE TABLE IF NOT EXISTS r5_input_identity (run_id TEXT PRIMARY KEY, schema TEXT NOT NULL, identity_json TEXT NOT NULL)')
+        existing=conn.execute('SELECT * FROM r5_input_identity').fetchall()
+        expected_identity=(run_id, IDENTITY_SCHEMA, canonical(saved_identity))
+        if existing and (len(existing)!=1 or tuple(existing[0])!=expected_identity):
+            raise StructureSelectionError('Input identity replay mismatch')
+        if not existing:
+            conn.execute('INSERT INTO r5_input_identity VALUES (?,?,?)',expected_identity)
+        conn.commit()
     prior=list(conn.execute('SELECT * FROM r5_selection_contract'))
     cache = {}
     if prior:
@@ -362,14 +375,16 @@ def verify_persisted(root, conn, context, run_id):
     required = {'r5_selection_contract', 'r5_structure_outcome', 'r5_selection_iteration'}
     new_mode = enabled(context)
     if not new_mode:
-        if tables & required:
-            raise StructureSelectionError('R5 tables cannot be downgraded to legacy semantics')
+        if tables & (required | {'r5_input_identity'}) or (root/'r5_selection_summary.json').exists() or (root/'r5_scientific_identity.json').exists():
+            raise StructureSelectionError('R5 evidence cannot be downgraded to legacy semantics')
         return 'LEGACY_RC2_UNCHANGED'
     if not required <= tables:
         raise StructureSelectionError('Missing R5 scientific persistence')
     declarations = list(conn.execute('SELECT * FROM r5_selection_contract'))
     if len(declarations) != 1 or declarations[0]['run_id'] != run_id or declarations[0]['mode'] != MODE or declarations[0]['completed'] != 1:
         raise StructureSelectionError('Incomplete/forged R5 run identity')
+    from .scientific_identity import verify as verify_scientific_identity
+    verify_scientific_identity(root, conn, context, run_id)
     contract = json.loads(declarations[0]['contract_json'])
     if ('cap' not in contract or contract.get('mode') != MODE or contract.get('cap') is not None or contract.get('version') != 'RNAfold 2.7.2'
             or contract.get('temperature_c') != 37.0 or contract.get('warn_threshold') != 3.0
@@ -485,14 +500,39 @@ def existing_run_guard(root, run_id):
     """Read-only, idempotent completed CLI replay. Incomplete runs need a new ID."""
     from split_probe_designer.provenance import verify_run
     db=root/'run_db.sqlite3'
-    if not db.is_file():return None
-    with sqlite3.connect(db.as_uri()+'?mode=ro',uri=True) as conn:
-        marker=bool(conn.execute("SELECT 1 FROM sqlite_master WHERE name='r5_selection_contract'").fetchone())
-    context=json.loads((root/'run_context.json').read_text()) if (root/'run_context.json').is_file() else {}
-    if not marker and not enabled(context):return None
+    attempted=(root/'run_identity.json').exists() or (root/'.provenance').exists()
+    if not attempted and (root/'worker_status.json').is_file():
+        try:
+            status_record=json.loads((root/'worker_status.json').read_text())
+            attempted=type(status_record) is not dict or status_record.get('status') in ('failed','aborted','completed','running')
+        except ValueError:
+            attempted=True
+    file_marker=(root/'r5_selection_summary.json').exists() or (root/'r5_scientific_identity.json').exists()
+    if not db.is_file() and not attempted and not file_marker:
+        return None  # Pristine prepared input, including GUI pending status.
+    try:
+        context=json.loads((root/'run_context.json').read_text()) if (root/'run_context.json').is_file() else {}
+    except ValueError as exc:
+        print('[design-run][R5] preserved corrupted existing context; retry with a NEW run identity:',exc,flush=True)
+        return 1
+    marker=file_marker
+    if db.is_file():
+        with sqlite3.connect(db.as_uri()+'?mode=ro',uri=True) as conn:
+            marker=marker or any(row[0].startswith('r5_') for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'"))
+    try:
+        new_mode=enabled(context)
+    except ValueError as exc:
+        if attempted or marker:
+            print('[design-run][R5] preserved malformed existing attempt; retry with a NEW run identity:',exc,flush=True)
+            return 1
+        raise
+    if not marker and not new_mode:return None
+    if not db.is_file():
+        print('[design-run][R5] preserved interrupted pre-database attempt; retry with a NEW run identity',flush=True)
+        return 1
     try:
         verified=verify_run(root)
-        if verified['run_id']!=run_id or verified['run_status']!='completed' or verified['scientific_database']!='VERIFIED_R5_STRUCTURE_AWARE_UNCAPPED_V1':
+        if verified.get('run_id')!=run_id or verified.get('run_status')!='completed' or verified.get('scientific_database')!='VERIFIED_R5_STRUCTURE_AWARE_UNCAPPED_V1':
             raise StructureSelectionError('Existing R5 run is incomplete or identity differs')
     except ValueError as exc:
         print('[design-run][R5] preserved existing incomplete run; retry with a NEW run identity:',exc,flush=True)
