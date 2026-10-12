@@ -184,6 +184,11 @@ class LegacyRunResultsCompatibilityTests(unittest.TestCase):
             "L2": {"selection_reason": "legacy", "tile_start_1based": 100, "tile_end_1based": 144, "rank_index": 2},
         }
 
+    def _results_tab_for_unified_rows(self):
+        from split_probe_designer.ui.tabs.results_tab import ResultsTab
+
+        return ResultsTab.__new__(ResultsTab)
+
     def test_legacy_run_without_candidate_score_table_still_shows_candidates(self) -> None:
         """[P314C] The confirmed regression: before this fix, a run with no
         candidate_score table (candidate_scores={}, table_exists=False)
@@ -191,10 +196,7 @@ class LegacyRunResultsCompatibilityTests(unittest.TestCase):
         for any pre-P313 run. It must instead fall back to the legacy
         primer3_penalty-ordered path.
         """
-        from split_probe_designer.ui.tabs.results_tab import ResultsTab
-
-        tab = ResultsTab()
-        self.addCleanup(tab.close)
+        tab = self._results_tab_for_unified_rows()
 
         ranked, stats = tab._prepare_unified_rows(
             self._legacy_primer3_rows(),
@@ -206,18 +208,66 @@ class LegacyRunResultsCompatibilityTests(unittest.TestCase):
 
         self.assertEqual(len(ranked), 2)
         self.assertTrue(stats["is_legacy_run"])
-        # Legacy ordering is ascending primer3_penalty: L2 (10.0) before L1 (30.0).
-        self.assertEqual([r["candidate_id"] for r in ranked], ["L2", "L1"])
+        # C2-FIX: valid persisted display_candidate_subset.rank_index is the
+        # historical final display rank. It must not be recomputed from
+        # primer3_penalty or weighted_score_v1.
+        self.assertEqual([r["candidate_id"] for r in ranked], ["L1", "L2"])
+        self.assertEqual(stats["rank_order_source"], "display_candidate_subset.rank_index")
         for row in ranked:
             self.assertTrue(row["is_legacy_score"])
             self.assertEqual(row["selection_score_display"], "Legacy")
             self.assertIsNone(row["selection_score"])
 
-    def test_new_run_with_candidate_score_uses_weighted_score_v1_path(self) -> None:
-        from split_probe_designer.ui.tabs.results_tab import ResultsTab
+    def test_legacy_run_duplicate_rank_index_falls_back_to_primer3_penalty(self) -> None:
+        tab = self._results_tab_for_unified_rows()
 
-        tab = ResultsTab()
-        self.addCleanup(tab.close)
+        subset_index = self._legacy_subset_index()
+        subset_index["L2"] = dict(subset_index["L2"], rank_index=1)
+        ranked, stats = tab._prepare_unified_rows(
+            self._legacy_primer3_rows(),
+            subset_index,
+            {},
+            candidate_scores={},
+            candidate_score_table_exists=False,
+        )
+
+        self.assertEqual([r["candidate_id"] for r in ranked], ["L2", "L1"])
+        self.assertEqual(stats["rank_order_source"], "legacy_primer3_penalty_fallback")
+
+    def test_legacy_run_missing_rank_index_falls_back_to_primer3_penalty(self) -> None:
+        tab = self._results_tab_for_unified_rows()
+
+        subset_index = self._legacy_subset_index()
+        subset_index["L1"] = dict(subset_index["L1"], rank_index=None)
+        ranked, stats = tab._prepare_unified_rows(
+            self._legacy_primer3_rows(),
+            subset_index,
+            {},
+            candidate_scores={},
+            candidate_score_table_exists=False,
+        )
+
+        self.assertEqual([r["candidate_id"] for r in ranked], ["L2", "L1"])
+        self.assertEqual(stats["rank_order_source"], "legacy_primer3_penalty_fallback")
+
+    def test_legacy_run_gapped_rank_index_falls_back_to_primer3_penalty(self) -> None:
+        tab = self._results_tab_for_unified_rows()
+
+        subset_index = self._legacy_subset_index()
+        subset_index["L2"] = dict(subset_index["L2"], rank_index=3)
+        ranked, stats = tab._prepare_unified_rows(
+            self._legacy_primer3_rows(),
+            subset_index,
+            {},
+            candidate_scores={},
+            candidate_score_table_exists=False,
+        )
+
+        self.assertEqual([r["candidate_id"] for r in ranked], ["L2", "L1"])
+        self.assertEqual(stats["rank_order_source"], "legacy_primer3_penalty_fallback")
+
+    def test_new_run_with_candidate_score_uses_weighted_score_v1_path(self) -> None:
+        tab = self._results_tab_for_unified_rows()
 
         primer3_rows = [
             {"candidate_id": "N1", "target_id": "T1", "target_name": "t1", "eval_status": "completed",
@@ -244,6 +294,46 @@ class LegacyRunResultsCompatibilityTests(unittest.TestCase):
         self.assertFalse(stats["is_legacy_run"])
         self.assertFalse(ranked[0]["is_legacy_score"])
         self.assertEqual(ranked[0]["selection_score_display"], "77.00")
+        self.assertEqual(stats["rank_order_source"], "display_candidate_subset.rank_index")
+
+    def test_modern_run_preserves_saved_subset_rank_index(self) -> None:
+        tab = self._results_tab_for_unified_rows()
+
+        primer3_rows = [
+            {"candidate_id": "N1", "target_id": "T1", "target_name": "t1", "eval_status": "completed",
+             "primer3_penalty": 30.0,
+             "left_start_1based": 1, "left_end_1based": 20, "right_start_1based": 25, "right_end_1based": 44},
+            {"candidate_id": "N2", "target_id": "T1", "target_name": "t1", "eval_status": "completed",
+             "primer3_penalty": 10.0,
+             "left_start_1based": 100, "left_end_1based": 120, "right_start_1based": 125, "right_end_1based": 144},
+        ]
+        subset_index = {
+            "N1": {"selection_reason": "x", "tile_start_1based": 1, "tile_end_1based": 44, "rank_index": 2},
+            "N2": {"selection_reason": "x", "tile_start_1based": 100, "tile_end_1based": 144, "rank_index": 1},
+        }
+        candidate_scores = {
+            "N1": {
+                "eligible_for_ranking": 1, "selection_score": 99.0,
+                "tm_component_score": 1.0, "primer3_component_score": 1.0,
+                "repeat_component_score": 1.0, "structure_component_score": None,
+                "structure_adjusted_score": None, "structure_status": "not_requested",
+                "component_weights": {}, "score_contract_version": "weighted_score_v1",
+            },
+            "N2": {
+                "eligible_for_ranking": 1, "selection_score": 77.0,
+                "tm_component_score": 1.0, "primer3_component_score": 1.0,
+                "repeat_component_score": 1.0, "structure_component_score": None,
+                "structure_adjusted_score": None, "structure_status": "not_requested",
+                "component_weights": {}, "score_contract_version": "weighted_score_v1",
+            },
+        }
+
+        ranked, stats = tab._prepare_unified_rows(
+            primer3_rows, subset_index, {}, candidate_scores, candidate_score_table_exists=True
+        )
+
+        self.assertEqual([r["candidate_id"] for r in ranked], ["N2", "N1"])
+        self.assertEqual(stats["rank_order_source"], "display_candidate_subset.rank_index")
 
     def test_legacy_and_new_run_coexist_across_separate_loads(self) -> None:
         """A single ResultsTab instance loading a legacy run and then a new
@@ -251,10 +341,7 @@ class LegacyRunResultsCompatibilityTests(unittest.TestCase):
         produce independently correct results for each -- no cross-run
         state leakage.
         """
-        from split_probe_designer.ui.tabs.results_tab import ResultsTab
-
-        tab = ResultsTab()
-        self.addCleanup(tab.close)
+        tab = self._results_tab_for_unified_rows()
 
         legacy_ranked, legacy_stats = tab._prepare_unified_rows(
             self._legacy_primer3_rows(), self._legacy_subset_index(), {},

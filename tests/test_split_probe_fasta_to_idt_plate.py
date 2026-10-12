@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import csv
+import dataclasses
 import importlib
 import importlib.util
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+import zipfile
 from importlib.util import find_spec
 from pathlib import Path
 from unittest import mock
@@ -928,6 +931,41 @@ class CrossFormatConsistencyTests(unittest.TestCase):
         groups = build_target_groups_from_text(text)
         assignments = assign_unique_sequence_names(assign_wells(groups))
         self._assert_identical_across_formats(assignments)
+
+    def test_18_xlsx_bytes_are_deterministic_across_time_separated_writes(self) -> None:
+        text = _fasta_text(_n_pair_target_lines("geneA", 56))
+        groups = build_target_groups_from_text(text)
+        assignments = assign_unique_sequence_names(assign_wells(groups))
+        first = self.tmp_path / "first.xlsx"
+        second = self.tmp_path / "second.xlsx"
+
+        write_idt_workbook(assignments, first)
+        time.sleep(2.1)
+        write_idt_workbook(assignments, second)
+
+        self.assertEqual(first.read_bytes(), second.read_bytes())
+        self.assertEqual(read_idt_workbook(first), read_idt_workbook(second))
+        with zipfile.ZipFile(first) as archive:
+            self.assertTrue(archive.infolist())
+            self.assertTrue(all(info.date_time == (1980, 1, 1, 0, 0, 0) for info in archive.infolist()))
+            core = archive.read("docProps/core.xml")
+            self.assertEqual(core.count(b"1980-01-01T00:00:00Z"), 2)
+
+    def test_19_changed_xlsx_input_changes_bytes_and_content(self) -> None:
+        text = _fasta_text(_n_pair_target_lines("geneA", 2))
+        groups = build_target_groups_from_text(text)
+        assignments = assign_unique_sequence_names(assign_wells(groups))
+        changed = list(assignments)
+        replacement = "C" if changed[0].sequence[0] != "C" else "A"
+        changed[0] = dataclasses.replace(changed[0], sequence=replacement + changed[0].sequence[1:])
+        first = self.tmp_path / "first.xlsx"
+        second = self.tmp_path / "changed.xlsx"
+
+        write_idt_workbook(assignments, first)
+        write_idt_workbook(changed, second)
+
+        self.assertNotEqual(first.read_bytes(), second.read_bytes())
+        self.assertNotEqual(read_idt_workbook(first), read_idt_workbook(second))
 
 
 if __name__ == "__main__":

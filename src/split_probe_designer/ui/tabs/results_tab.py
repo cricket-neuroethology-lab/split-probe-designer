@@ -7,8 +7,11 @@ from PyQt5.QtCore import QRect
 
 
 import csv
+import hashlib
 import json
 import sqlite3
+from contextlib import closing
+from split_probe_designer.provenance import ProvenanceError, begin_finalization, file_identity, finalize_run, record_export, verify_run
 from pathlib import Path
 from typing import Any
 
@@ -1258,6 +1261,43 @@ class ResultsTab(QWidget):
             return "N/A"
         return f"{value:.{digits}f}"
 
+    def _subset_rank_order_is_valid(
+        self,
+        ranked_rows: list[dict[str, Any]],
+        subset_index: dict[str, dict[str, Any]],
+    ) -> bool:
+        """Return True only when persisted display subset ranks are a safe
+        ordering source for the exact rows being displayed.
+
+        Older runs may lack rank_index, contain duplicate/gapped rank_index
+        values, or may have been manually/partially edited. In that case
+        Results falls back to the historical deterministic ordering instead of
+        inventing or relabeling ranks.
+        """
+        if not ranked_rows:
+            return False
+
+        seen: set[int] = set()
+        for row in ranked_rows:
+            candidate_id = str(row.get("candidate_id") or "").strip()
+            subset_meta = subset_index.get(candidate_id)
+            if not subset_meta:
+                return False
+            rank_index = self._coerce_int(subset_meta.get("rank_index"))
+            if rank_index is None or rank_index <= 0 or rank_index in seen:
+                return False
+            seen.add(rank_index)
+        return seen == set(range(1, len(ranked_rows) + 1))
+
+    def _subset_rank_sort_key(
+        self,
+        row: dict[str, Any],
+        subset_index: dict[str, dict[str, Any]],
+    ) -> tuple[int, str]:
+        candidate_id = str(row.get("candidate_id") or "").strip()
+        rank_index = self._coerce_int(subset_index.get(candidate_id, {}).get("rank_index"))
+        return (int(rank_index or 0), candidate_id)
+
     def _prepare_unified_rows(
         self,
         primer3_rows: list[dict[str, Any]],
@@ -1397,7 +1437,15 @@ class ResultsTab(QWidget):
 
             ranked.append(row)
 
-        if candidate_score_table_exists:
+        rank_order_source = ""
+        if self._subset_rank_order_is_valid(ranked, subset_index):
+            # C2-FIX: display_candidate_subset.rank_index is the persisted
+            # final display/selection rank for both historical and modern
+            # runs. Preserve it exactly whenever it is complete, positive,
+            # and unique for the displayed row set.
+            ranked.sort(key=lambda r: self._subset_rank_sort_key(r, subset_index))
+            rank_order_source = "display_candidate_subset.rank_index"
+        elif candidate_score_table_exists:
             # [P313/P314] Default sort contract: eligible_for_ranking is
             # already enforced by the `continue` above, so this is
             # selection_score DESC, candidate_id ASC -- identical to the
@@ -1409,6 +1457,7 @@ class ResultsTab(QWidget):
                     str(r.get("candidate_id") or ""),
                 )
             )
+            rank_order_source = "selection_score_desc_fallback"
         else:
             # [P314C] Pre-P313 behavior: ascending primer3_penalty.
             ranked.sort(
@@ -1417,6 +1466,7 @@ class ResultsTab(QWidget):
                     str(r.get("candidate_id") or ""),
                 )
             )
+            rank_order_source = "legacy_primer3_penalty_fallback"
 
         for final_rank, row in enumerate(ranked, start=1):
             row["final_rank"] = final_rank
@@ -1434,6 +1484,7 @@ class ResultsTab(QWidget):
             "group_count": len(ranked),
             "display_count": len(ranked),
             "is_legacy_run": not candidate_score_table_exists,
+            "rank_order_source": rank_order_source,
         }
 
     def _resolve_run_setup_tab(self):
@@ -1601,6 +1652,72 @@ class ResultsTab(QWidget):
         self._run_id_edit.setText(self._run_id)
         self.refresh_results()
 
+    def _run_status_notice(self, history_db_path: str, run_id: str) -> str:
+        statuses = []
+        output_dir = get_run_output_dir(history_db_path, run_id=run_id)
+        if output_dir:
+            for filename, key in (("worker_status.json", "status"),
+                                  ("run_identity.json", "run_status"),
+                                  ("result_stub.json", "status")):
+                path = Path(output_dir) / filename
+                if not path.is_file():
+                    continue
+                try:
+                    payload = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if isinstance(payload, dict) and payload.get("run_id", run_id) == run_id:
+                    statuses.append(str(payload.get(key) or "").lower())
+        try:
+            with closing(sqlite3.connect(Path(history_db_path).expanduser().resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+                record = conn.execute("SELECT run_status FROM run WHERE run_id=?", (run_id,)).fetchone()
+                if record:
+                    statuses.append(str(record[0] or "").lower())
+        except sqlite3.Error:
+            pass
+        # Failed evidence takes precedence over stale intermediate 'completed' metadata.
+        if "failed" in statuses:
+            return "FAILED / incomplete run: retained rows are diagnostic evidence, not a finalized successful probe set. "
+        if "completed" in statuses:
+            return ""
+        return "Run status is not confirmed completed. "
+
+    @staticmethod
+    def _format_result_outcome_notice(payload: dict[str, Any]) -> str:
+        if payload.get("result_outcome") == "no_suitable_probes":
+            notice = "Completed run: no suitable probes met all configured selection requirements. "
+        else:
+            notice = ""
+        structure_outcome = payload.get("structure_qc_outcome")
+        if structure_outcome == "not_requested":
+            notice += "Structure QC was not requested. "
+        elif structure_outcome == "not_run" and payload.get("structure_qc_outcome_reason") == "no_selected_candidates":
+            notice += "Structure QC was not run because no probes were selected. "
+        elif structure_outcome == "not_completed":
+            notice += "Requested Structure QC did not complete. "
+        return notice
+
+    def _result_outcome_notice(self, history_db_path: str, run_id: str) -> str:
+        output_dir = get_run_output_dir(history_db_path, run_id=run_id)
+        if not output_dir:
+            return ""
+        result_path = Path(output_dir) / "result_stub.json"
+        if not result_path.is_file():
+            return ""
+        try:
+            payload = json.loads(result_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        return self._format_result_outcome_notice(payload) if isinstance(payload, dict) else ""
+
+    @staticmethod
+    def _result_order_description(stats: dict[str, Any]) -> str:
+        if stats.get("is_legacy_run"):
+            if stats.get("rank_order_source") == "display_candidate_subset.rank_index":
+                return "displaying saved historical rank order"
+            return "displaying legacy Primer3-penalty order"
+        return "displaying score-ranked weighted-interval subset"
+
     def refresh_results(self) -> None:
         # [P317-1] Only auto-resolve the default history DB path when no
         # explicit path is currently active (set via set_history_context());
@@ -1671,7 +1788,7 @@ class ResultsTab(QWidget):
             except Exception as exc:
                 fallback_error = exc
 
-        if active_result is None or not active_result.get("rows"):
+        if not requested_run_id and (active_result is None or not active_result.get("rows")):
             auto_run_id = str(self._resolve_auto_run_id() or "").strip()
             if auto_run_id and auto_run_id != requested_run_id:
                 try:
@@ -1704,17 +1821,20 @@ class ResultsTab(QWidget):
         stats = dict(active_result["stats"] or {})
 
         self._populate_table()
+        status_notice = self._run_status_notice(self._history_db_path, self._run_id)
 
         if not self._rows:
             self._summary_label.setText(
-                f"No selected candidate rows found for run_id={self._run_id}."
+                status_notice + self._result_outcome_notice(self._history_db_path, self._run_id)
+                + f"No selected candidate rows found for run_id={self._run_id}."
             )
             return
 
+        order_description = self._result_order_description(stats)
         self._summary_label.setText(
-            f"Loaded {stats.get('display_count', len(self._rows))} selected candidate rows "
+            status_notice + f"Loaded {stats.get('display_count', len(self._rows))} selected candidate rows "
             f"(all Primer3 rows total={stats.get('raw_count_all_statuses', stats.get('display_count', len(self._rows)))}); "
-            f"displaying score-ranked weighted-interval subset for run_id={self._run_id}."
+            f"{order_description} for run_id={self._run_id}."
         )
         self._table.selectRow(0)
 
@@ -2308,12 +2428,116 @@ class ResultsTab(QWidget):
             return
 
         out_file = Path(out_path)
-        out_file.write_text(fasta_text, encoding="utf-8")
+        try:
+            out_file.write_text(fasta_text, encoding="utf-8")
+            self._write_fasta_export_provenance(out_file, rows, settings, fasta_text)
+        except (OSError, ProvenanceError, sqlite3.Error, RuntimeError) as exc:
+            QMessageBox.critical(self, "Export", f"Export provenance failed: {exc}")
+            return
         QMessageBox.information(
             self,
             "Export",
             f"FASTA exported: {out_file}",
         )
+
+    def _write_fasta_export_provenance(
+        self,
+        out_file: Path,
+        rows: list[dict[str, Any]],
+        settings: dict[str, Any],
+        fasta_text: str,
+    ) -> Path:
+        identity = file_identity(out_file)
+        export_sha256 = identity["sha256"]
+        if export_sha256 != hashlib.sha256(fasta_text.encode("utf-8")).hexdigest():
+            raise ProvenanceError("Written FASTA differs from the selected export")
+        candidate_ids = [
+            str(row.get("candidate_id") or "").strip()
+            for row in rows
+            if str(row.get("candidate_id") or "").strip()
+        ]
+        unique_candidate_ids = sorted(set(candidate_ids))
+        sidecar_path = out_file.with_suffix(out_file.suffix + ".provenance.json")
+        payload = {
+            "schema_version": "F6_EXPORT_PROVENANCE_V1",
+            "export_type": "FASTA",
+            "run_id": str(self._run_id or "").strip(),
+            "history_db_path": str(self._history_db_path or "").strip(),
+            "export_path": str(out_file),
+            "export_sha256": export_sha256,
+            "export_size_bytes": identity["size_bytes"],
+            "source_candidate_ids": unique_candidate_ids,
+            "row_count": len(rows),
+            "settings": dict(settings or {}),
+            "adaptor_identity": {
+                "selected_adaptor_pair_id": str(self._run_context.get("selected_adaptor_pair_id") or "").strip(),
+                "selected_adaptor_pair_name": str(self._run_context.get("selected_adaptor_pair_name") or "").strip(),
+                "adapter_library_id": str(self._run_context.get("adapter_library_id") or "").strip(),
+            },
+        }
+        record_export(sidecar_path, payload)
+        self._record_fasta_export_trace(out_file, export_sha256, unique_candidate_ids, payload)
+        return sidecar_path
+
+    def _record_fasta_export_trace(
+        self,
+        out_file: Path,
+        export_sha256: str,
+        candidate_ids: list[str],
+        payload: dict[str, Any],
+    ) -> None:
+        if not self._history_db_path or not self._run_id:
+            return
+        output_dir = get_run_output_dir(self._history_db_path, run_id=self._run_id)
+        if not output_dir:
+            return
+        run_db_path = Path(output_dir) / "run_db.sqlite3"
+        if not run_db_path.exists():
+            return
+        with closing(sqlite3.connect(str(run_db_path))) as conn:
+            table_exists = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='provenance_export_trace'"
+            ).fetchone()
+            if not table_exists:
+                return
+            verification = verify_run(Path(output_dir))
+            has_manifest = verification["status"] == "VERIFIED"
+            if has_manifest:
+                begin_finalization(Path(output_dir))
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO provenance_export_trace (
+                    run_id,
+                    export_id,
+                    export_type,
+                    export_path,
+                    export_sha256,
+                    source_candidate_ids_json,
+                    transform_contract_version,
+                    adaptor_identity_json,
+                    plate_manifest_sha256,
+                    created_at_utc
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                """,
+                (
+                    self._run_id,
+                    str(out_file),
+                    "FASTA",
+                    str(out_file),
+                    export_sha256,
+                    json.dumps(candidate_ids, sort_keys=True),
+                    str(payload.get("schema_version") or "F6_EXPORT_PROVENANCE_V1"),
+                    json.dumps(payload.get("adaptor_identity") or {}, sort_keys=True),
+                    "",
+                ),
+            )
+            conn.commit()
+            busy, _, _ = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            if busy:
+                raise RuntimeError("Export provenance checkpoint is busy")
+        if has_manifest:
+            finalize_run(Path(output_dir), run_id=self._run_id, status=verification["run_status"])
 
 
 

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import unittest
 from pathlib import Path
@@ -17,8 +19,7 @@ LAUNCHER_SCRIPT = SCRIPTS_DIR / "launch_split_probe_designer.sh"
 ENSURE_SCRIPT = SCRIPTS_DIR / "ensure_runtime_environment.sh"
 NATIVE_LAUNCHER_SOURCE = REPO_ROOT / "launcher" / "macos" / "native_launcher.c"
 ICON_ASSET = REPO_ROOT / "assets" / "app_icon" / "split_probe_designer_icon.png"
-# [P323R icon replacement] Canonical source as of the latest icon swap.
-ICON_DOWNLOADS_SOURCE = Path("/Users/takayukiwatanabe/Downloads/split_probe_designer_icon2.png")
+ICON_ASSET_SHA256 = "7bde1d94dd226bbb1c0c896998b2d49247d508d33fc81aaac600a68f644c95b5"
 
 REAL_ENV_NAME = "split-probe-designer"
 NONEXISTENT_ENV_NAME = "split-probe-designer-p323-does-not-exist"
@@ -64,6 +65,13 @@ def _isolated_home_env(home_dir: Path) -> dict[str, str]:
     env = dict(os.environ)
     env["HOME"] = str(home_dir)
     return env
+
+
+def _assert_canonical_icon_provenance(test_case: unittest.TestCase, icon_path: Path) -> None:
+    test_case.assertTrue(icon_path.is_file(), f"canonical icon asset missing: {icon_path}")
+    icon_bytes = icon_path.read_bytes()
+    test_case.assertTrue(icon_bytes.startswith(b"\x89PNG\r\n\x1a\n"), "canonical icon is not PNG")
+    test_case.assertEqual(hashlib.sha256(icon_bytes).hexdigest(), ICON_ASSET_SHA256)
 
 
 @unittest.skipUnless(os.uname().sysname == "Darwin", "macOS-only launcher/installer scripts")
@@ -494,19 +502,28 @@ class IconAssetTests(unittest.TestCase):
         self.assertTrue(widths and heights)
         self.assertEqual(widths[0], heights[0], "canonical icon source is not square")
 
-    def test_canonical_icon_matches_original_downloads_provenance(self) -> None:
-        # [P323R-1] Provenance check only -- the installer itself must
-        # never read this Downloads path (see test_installer_never_
-        # references_downloads_path below). Skipped if the original
-        # Downloads file is no longer present (e.g. a different machine).
-        if not ICON_DOWNLOADS_SOURCE.exists():
-            self.skipTest("original ~/Downloads icon source not present on this machine")
-        import hashlib
+    def test_canonical_icon_matches_repository_provenance(self) -> None:
+        # [R0-F1] Provenance is pinned to the tracked canonical bytes, so the
+        # test is portable and never depends on a developer's home directory.
+        _assert_canonical_icon_provenance(self, ICON_ASSET)
 
-        def sha256(path: Path) -> str:
-            return hashlib.sha256(path.read_bytes()).hexdigest()
+    def test_canonical_icon_provenance_is_portable_to_temporary_checkout(self) -> None:
+        with TemporaryDirectory() as tmp_dir:
+            icon_copy = Path(tmp_dir) / "alternate home" / "checkout" / ICON_ASSET.name
+            icon_copy.parent.mkdir(parents=True)
+            shutil.copyfile(ICON_ASSET, icon_copy)
+            _assert_canonical_icon_provenance(self, icon_copy)
 
-        self.assertEqual(sha256(ICON_ASSET), sha256(ICON_DOWNLOADS_SOURCE))
+    def test_canonical_icon_provenance_rejects_missing_and_invalid_files(self) -> None:
+        with TemporaryDirectory() as tmp_dir:
+            missing_icon = Path(tmp_dir) / "missing.png"
+            with self.assertRaises(AssertionError):
+                _assert_canonical_icon_provenance(self, missing_icon)
+
+            invalid_icon = Path(tmp_dir) / "invalid.png"
+            invalid_icon.write_bytes(b"not a png")
+            with self.assertRaises(AssertionError):
+                _assert_canonical_icon_provenance(self, invalid_icon)
 
     def test_installer_never_references_downloads_path(self) -> None:
         # [P323R-13-8]
@@ -514,8 +531,9 @@ class IconAssetTests(unittest.TestCase):
         self.assertNotIn("Downloads", code)
 
     def test_icns_generation_succeeds_standalone(self) -> None:
-        # [P323R-13-9] Exercises the same sips/iconutil pipeline the
-        # installer uses, independent of a full install run.
+        # [P323R-13-9, L1-A] Exercises the same validated iconset plus
+        # iconutil-first / built-in-writer-fallback pipeline the installer
+        # uses, independent of a full install run.
         with TemporaryDirectory() as tmp_dir:
             iconset_dir = Path(tmp_dir) / "icon.iconset"
             iconset_dir.mkdir()
@@ -539,6 +557,14 @@ class IconAssetTests(unittest.TestCase):
                     timeout=15,
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                info = subprocess.run(
+                    ["sips", "-g", "pixelWidth", "-g", "pixelHeight", str(iconset_dir / name)],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                ).stdout
+                self.assertIn(f"pixelWidth: {px}", info)
+                self.assertIn(f"pixelHeight: {px}", info)
 
             output_icns = Path(tmp_dir) / "Test.icns"
             result = subprocess.run(
@@ -547,9 +573,49 @@ class IconAssetTests(unittest.TestCase):
                 text=True,
                 timeout=30,
             )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            if result.returncode != 0:
+                entries = [
+                    ("icp4", "icon_16x16.png"),
+                    ("ic11", "icon_16x16@2x.png"),
+                    ("icp5", "icon_32x32.png"),
+                    ("ic12", "icon_32x32@2x.png"),
+                    ("ic07", "icon_128x128.png"),
+                    ("ic13", "icon_128x128@2x.png"),
+                    ("ic08", "icon_256x256.png"),
+                    ("ic14", "icon_256x256@2x.png"),
+                    ("ic09", "icon_512x512.png"),
+                    ("ic10", "icon_512x512@2x.png"),
+                ]
+                payloads = [(kind.encode("ascii"), (iconset_dir / name).read_bytes()) for kind, name in entries]
+                total_size = 8 + sum(8 + len(data) for _, data in payloads)
+                with output_icns.open("wb") as fh:
+                    fh.write(b"icns")
+                    fh.write(struct.pack(">I", total_size))
+                    for kind, data in payloads:
+                        fh.write(kind)
+                        fh.write(struct.pack(">I", 8 + len(data)))
+                        fh.write(data)
             self.assertTrue(output_icns.exists())
             self.assertGreater(output_icns.stat().st_size, 0)
+            roundtrip_dir = Path(tmp_dir) / "roundtrip.iconset"
+            roundtrip = subprocess.run(
+                ["iconutil", "-c", "iconset", str(output_icns), "-o", str(roundtrip_dir)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(roundtrip.returncode, 0, roundtrip.stdout + roundtrip.stderr)
+            for name, px in sizes.items():
+                png_path = roundtrip_dir / name
+                self.assertTrue(png_path.exists(), f"missing {name} after .icns roundtrip")
+                info = subprocess.run(
+                    ["sips", "-g", "pixelWidth", "-g", "pixelHeight", str(png_path)],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                ).stdout
+                self.assertIn(f"pixelWidth: {px}", info)
+                self.assertIn(f"pixelHeight: {px}", info)
 
 
 class RosettaAvoidanceStaticTests(unittest.TestCase):
@@ -598,7 +664,7 @@ class ArchitectureAndToolchainFailureTests(unittest.TestCase):
         bin_dir.mkdir()
         needed = (
             "bash", "cat", "grep", "cut", "head", "mkdir", "mv", "rm", "cp", "chmod",
-            "printf", "mktemp", "uname", "file", "plutil", "sips", "iconutil",
+            "printf", "mktemp", "uname", "file", "plutil", "sips", "iconutil", "awk",
             "conda", "python3", "sh", "test", "true", "false", "tr", "dirname",
         )
         for name in needed:

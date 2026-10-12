@@ -187,8 +187,8 @@ class DesignSearchSettingsDialog(QDialog):
 
         self.gap_spin.setValue(int(candidate.get("gap_nt", 2)))
         self.anchor_step_spin.setValue(int(candidate.get("anchor_step_nt", 1)))
-        self.half_len_min_spin.setValue(int(candidate.get("half_len_min_nt", 18)))
-        self.half_len_max_spin.setValue(int(candidate.get("half_len_max_nt", 23)))
+        self.half_len_min_spin.setValue(int(candidate.get("half_len_min_nt", 23)))
+        self.half_len_max_spin.setValue(int(candidate.get("half_len_max_nt", 27)))
         self.gc_min_spin.setValue(float(candidate.get("gc_min_fraction", 0.40)))
         self.gc_max_spin.setValue(float(candidate.get("gc_max_fraction", 0.65)))
         self.max_homopolymer_spin.setValue(int(candidate.get("max_homopolymer_nt", 4)))
@@ -197,7 +197,8 @@ class DesignSearchSettingsDialog(QDialog):
         self.repeat_motif_3mer_spin.setValue(int(candidate.get("repeat_motif_min_repeats_3mer", 3)))
         self.repeat_motif_4mer_spin.setValue(int(candidate.get("repeat_motif_min_repeats_4mer", 3)))
 
-        self.bowtie2_report_all_checkbox.setChecked(bool(bowtie2.get("report_all_alignments", True)))
+        self.bowtie2_report_all_checkbox.setChecked(False)
+        self.bowtie2_report_all_checkbox.setEnabled(False)
         self.bowtie2_no_unaligned_checkbox.setChecked(bool(bowtie2.get("no_unaligned", True)))
 
         alignment_mode = str(bowtie2.get("alignment_mode", "end-to-end"))
@@ -240,7 +241,6 @@ class DesignSearchSettingsDialog(QDialog):
             "candidate_generation": candidate,
             "search_defaults": {
                 "bowtie2": {
-                    "report_all_alignments": bool(self.bowtie2_report_all_checkbox.isChecked()),
                     "alignment_mode": self.bowtie2_alignment_mode_combo.currentText().strip(),
                     "sensitivity_preset": self.bowtie2_sensitivity_combo.currentText().strip(),
                     "no_unaligned": bool(self.bowtie2_no_unaligned_checkbox.isChecked()),

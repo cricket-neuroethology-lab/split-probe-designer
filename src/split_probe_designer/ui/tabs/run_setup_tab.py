@@ -10,6 +10,8 @@ import os
 import shutil
 import sqlite3
 import sys
+import logging
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -34,6 +36,7 @@ from PyQt5.QtWidgets import (
 
 from split_probe_designer.db.asset_db import (
     get_adaptor_pair_details,
+    get_default_design_parameter_sections,
     get_design_parameter_preset,
     get_design_run_defaults,
     get_run_selector_state,
@@ -107,6 +110,7 @@ class RunSetupTab(QWidget):
         self._batch_current_target = None
         self._batch_stop_requested = False
         self._target_runtime_status_by_id = {}
+        self._status_polling_stopped = False
         self._status_poll_timer = QTimer(self)
         self._status_poll_timer.setInterval(1000)
         self._status_poll_timer.timeout.connect(self._poll_run_status)
@@ -117,6 +121,24 @@ class RunSetupTab(QWidget):
         self._reload_adaptor_pair_selector()
         self.refresh_validation_summary()
         self._poll_run_status()
+
+    def stop_status_polling(self) -> None:
+        self._status_polling_stopped = True
+        self._status_poll_timer.stop()
+
+    def resume_status_polling(self) -> None:
+        if self._status_polling_stopped:
+            self._status_polling_stopped = False
+            self._status_poll_timer.start()
+
+    def closeEvent(self, event) -> None:
+        super().closeEvent(event)
+        if event.isAccepted():
+            self.stop_status_polling()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.resume_status_polling()
 
     def _build_ui(self) -> None:
         root_layout = QVBoxLayout(self)
@@ -512,15 +534,47 @@ class RunSetupTab(QWidget):
         working_sections = self._extract_design_parameter_sections(working_payload)
 
         if working_sections is None:
+            default_sections = get_default_design_parameter_sections()
             snapshot["design_parameter_source"] = "legacy_defaults"
-            snapshot.setdefault("sweep", {})
-            snapshot.setdefault("search", {})
-            snapshot.setdefault("primer3", {})
-            snapshot.setdefault("scoring", {})
+            snapshot.setdefault("sweep", dict(default_sections["sweep"]))
+            snapshot.setdefault("search", dict(default_sections["search"]))
+            snapshot.setdefault("primer3", dict(default_sections["primer3"]))
+            snapshot.setdefault("scoring", dict(default_sections["scoring"]))
+            snapshot.setdefault("full_probe_qc_engine", "none")
+            snapshot["search"] = dict(snapshot["search"])
+            snapshot["search"].pop("max_hsps", None)
+            snapshot["search_defaults"] = self._merge_search_defaults_from_search_section(snapshot.get("search_defaults"), {})
+            candidate = dict(snapshot.get("candidate_generation") or {})
+            snapshot["sweep"] = dict(snapshot["sweep"])
+            snapshot["primer3"] = dict(snapshot["primer3"])
+            for recorded, effective in (("half_len_min", "half_len_min_nt"), ("half_len_max", "half_len_max_nt"),
+                                        ("gap_nt", "gap_nt"), ("scan_step", "anchor_step_nt"),
+                                        ("max_homopolymer_nt", "max_homopolymer_nt"),
+                                        ("low_complexity_entropy_min", "low_complexity_entropy_min"),
+                                        ("repeat_motif_min_repeats_2mer", "repeat_motif_min_repeats_2mer"),
+                                        ("repeat_motif_min_repeats_3mer", "repeat_motif_min_repeats_3mer"),
+                                        ("repeat_motif_min_repeats_4mer", "repeat_motif_min_repeats_4mer")):
+                if effective in candidate:
+                    snapshot["sweep"][recorded] = candidate[effective]
+            for recorded, effective in (("gc_min", "gc_min_fraction"), ("gc_max", "gc_max_fraction")):
+                if effective in candidate:
+                    snapshot["primer3"][recorded] = candidate[effective] * 100
+            blast = snapshot["search_defaults"]["blast_short"]
+            for recorded, effective in (("percent_identity", "perc_identity"), ("query_coverage", "qcov_hsp_perc"),
+                                        ("max_qualifying_loci", "max_qualifying_loci"), ("blast_dust", "dust"),
+                                        ("blast_soft_masking", "soft_masking")):
+                if effective in blast:
+                    snapshot["search"][recorded] = blast[effective]
+            bowtie2 = snapshot["search_defaults"].get("bowtie2", {})
+            for recorded, effective in (("bowtie2_alignment_mode", "alignment_mode"),
+                                        ("bowtie2_sensitivity_preset", "sensitivity_preset"), ("bowtie2_no_unaligned", "no_unaligned")):
+                if effective in bowtie2:
+                    snapshot["search"][recorded] = bowtie2[effective]
             return snapshot
 
         sweep_section = self._as_dict_section(working_sections.get("sweep"))
         search_section = self._as_dict_section(working_sections.get("search"))
+        search_section.pop("max_hsps", None)
         primer3_section = self._as_dict_section(working_sections.get("primer3"))
         scoring_section = self._as_dict_section(working_sections.get("scoring"))
 
@@ -672,8 +726,13 @@ class RunSetupTab(QWidget):
         existing_section: object,
         search_section: dict[str, object],
     ) -> dict[str, object]:
+        from split_probe_designer.scientific_contracts import BLAST_OUTFMT
         search_defaults = self._as_dict_section(existing_section)
         blast_short = self._as_dict_section(search_defaults.get("blast_short"))
+        blast_short.setdefault('outfmt', BLAST_OUTFMT)
+        blast_short.pop("max_hsps", None)
+        blast_short.setdefault("max_qualifying_loci", 1)
+        blast_short.setdefault("qcov_hsp_perc", 100.0)
         bowtie2 = self._as_dict_section(search_defaults.get("bowtie2"))  # [P310]
         if not search_section:
             if blast_short:
@@ -694,12 +753,9 @@ class RunSetupTab(QWidget):
             target=blast_short,
             target_key="qcov_hsp_perc",
         )
-        self._copy_int_setting_if_present(
-            source=search_section,
-            source_key="max_hsps",
-            target=blast_short,
-            target_key="max_hsps",
-        )
+        if 'max_qualifying_loci' in search_section:
+            # Preserve invalid legacy values for an explicit preflight error, never truncate.
+            blast_short['max_qualifying_loci'] = search_section['max_qualifying_loci']
         # [P310] begin: Bowtie2/BLAST detail flags, previously only editable
         # via the unreachable DesignSearchSettingsDialog.
         self._copy_str_setting_if_present(
@@ -753,7 +809,7 @@ class RunSetupTab(QWidget):
             if half_value is None or probe_value is None:
                 continue
             derived_gap = probe_value - (2 * half_value)
-            if derived_gap >= 0:
+            if derived_gap > 0:
                 return derived_gap
         return None
 
@@ -952,6 +1008,10 @@ class RunSetupTab(QWidget):
             "run_id": run_id,
             "display_name": self._resource_snapshot_display_name("Design run", selector_state),
             "genome_resource_id": str(selector_state.get("selected_genome_id", "") or ""),
+            "genome_fasta_path": str(selector_state.get("genome_fasta_path", "") or ""),
+            "genome_fasta_sha256": str(selector_state.get("genome_fasta_sha256", "") or ""),
+            "screening_reference_intent": "genomic_nucleotide",
+            "screening_reference_type_verification": "UNAVAILABLE",
             "resolved_bowtie2_index_id": str(selector_state.get("resolved_bowtie2_index_id", "") or ""),
             "resolved_blast_db_id": str(selector_state.get("resolved_blast_db_id", "") or ""),
             "resolved_bowtie2_index_prefix": str(selector_state.get("resolved_bowtie2_index_prefix", "") or ""),
@@ -970,11 +1030,6 @@ class RunSetupTab(QWidget):
             "target_count": len(effective_targets),
             "settings_origin": "app_level_defaults_snapshot",
             "selected_adaptor_pair_id": adaptor_pair_id,
-            "selected_adaptor_pair_name": (
-                str(adaptor_pair.get("pair_name", "") or adaptor_pair_id).strip()
-                if adaptor_pair_id and adaptor_pair
-                else ""
-            ),
             "selected_adaptor_pair_name": (
                 str(adaptor_pair.get("pair_name", "") or adaptor_pair_id).strip()
                 if adaptor_pair_id and adaptor_pair
@@ -2170,19 +2225,21 @@ class RunSetupTab(QWidget):
         if not history_db_path or not run_id_text:
             return None, None
 
-        conn = sqlite3.connect(history_db_path)
-        conn.row_factory = sqlite3.Row
         try:
-            row = conn.execute(
-                "SELECT run_status, notes FROM run WHERE run_id = ? LIMIT 1",
-                (run_id_text,),
-            ).fetchone()
-        except Exception as exc:
-            import logging
-            logging.warning("run status DB fallback failed for run_id=%s: %s", run_id_text, exc)
-            return None, None
-        finally:
-            conn.close()
+            # Polling must never recreate a deleted history database.
+            uri = Path(history_db_path).resolve().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True)) as conn:
+                conn.row_factory = sqlite3.Row
+                row = conn.execute(
+                    "SELECT run_status, notes FROM run WHERE run_id = ? LIMIT 1",
+                    (run_id_text,),
+                ).fetchone()
+        except sqlite3.Error as exc:
+            logging.warning(
+                "run status DB read failed for run_id=%s path=%s: %s",
+                run_id_text, history_db_path, exc,
+            )
+            return "unknown", f"History DB unavailable: {exc}"
 
         if row is None:
             return None, None
@@ -2191,6 +2248,8 @@ class RunSetupTab(QWidget):
         return state_text, notes_text
 
     def _poll_run_status(self) -> None:
+        if self._status_polling_stopped:
+            return
         output_dir, payload = self._status_file_payload()
 
         if payload is not None:

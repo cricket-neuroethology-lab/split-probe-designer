@@ -104,7 +104,7 @@ class DesignDefaultsSnapshotMergeTests(unittest.TestCase):
         blast_short = search_defaults["blast_short"]
         self.assertEqual(blast_short["perc_identity"], 92.5)
         self.assertEqual(blast_short["qcov_hsp_perc"], 88.0)
-        self.assertEqual(blast_short["max_hsps"], 2)
+        self.assertNotIn("max_hsps", blast_short)
         self.assertEqual(blast_short["dust"], "yes")
         self.assertEqual(blast_short["soft_masking"], "true")
 
@@ -170,6 +170,50 @@ class DesignDefaultsSnapshotMergeTests(unittest.TestCase):
         self.assertEqual(resolved["repeat_motif_min_repeats_4mer"], 5)
         self.assertAlmostEqual(resolved["gc_min_fraction"], 0.30)
         self.assertAlmostEqual(resolved["gc_max_fraction"], 0.70)
+
+    def test_no_apply_snapshot_contains_complete_scientific_sections(self) -> None:
+        tab = self._tab()
+        legacy_defaults = {
+            "candidate_generation": {
+                "gap_nt": 2,
+                "anchor_step_nt": 1,
+                "half_len_min_nt": 23,
+                "half_len_max_nt": 27,
+                "gc_min_fraction": 0.40,
+                "gc_max_fraction": 0.65,
+                "max_homopolymer_nt": 4,
+                "low_complexity_entropy_min": 1.50,
+                "repeat_motif_min_repeats_2mer": 4,
+                "repeat_motif_min_repeats_3mer": 3,
+                "repeat_motif_min_repeats_4mer": 3,
+            },
+            "search_defaults": {
+                "bowtie2": {
+                    "alignment_mode": "end-to-end",
+                    "sensitivity_preset": "very-sensitive",
+                    "no_unaligned": True,
+                },
+                "blast_short": {
+                    "task": "blastn-short",
+                    "dust": "no",
+                    "soft_masking": "false",
+                    "outfmt": "6 qseqid sseqid sstart send sstrand length pident mismatch gapopen qstart qend evalue bitscore",
+                    "perc_identity": 85.0,
+                },
+            },
+        }
+        snapshot = tab._build_run_ready_design_defaults_snapshot(
+            legacy_defaults=legacy_defaults,
+            working_payload=None,
+        )
+
+        self.assertEqual(snapshot["design_parameter_source"], "legacy_defaults")
+        self.assertEqual(snapshot["full_probe_qc_engine"], "none")
+        self.assertEqual(snapshot["primer3"]["tm_min"], 58.0)
+        self.assertEqual(snapshot["primer3"]["tm_pref"], 60.0)
+        self.assertEqual(snapshot["primer3"]["tm_max"], 64.0)
+        self.assertEqual(snapshot["scoring"]["score_contract_version"], "weighted_score_v1")
+        self.assertEqual(snapshot["scoring"]["primer3_penalty_reference_max"], 150.0)
 
 
 class DesignParametersDialogWidgetContractTests(unittest.TestCase):

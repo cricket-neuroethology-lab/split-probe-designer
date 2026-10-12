@@ -2,19 +2,53 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gzip
+import hashlib
+import importlib.metadata
 import json
 import math
 import os
+import platform
 import re
 import shutil
 import sqlite3
 import subprocess
 import time
 import sys
+import tempfile
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 import traceback
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10 has no standard TOML parser.
+    tomllib = None
+from split_probe_designer.provenance import atomic_json, begin_finalization, finalize_run, run_recorded, TOOL_CAPTURE_ROOT
+from split_probe_designer.jobs.run_snapshot import validate_snapshot
+from split_probe_designer.scientific_contracts import (
+    BLAST_FIELDS,
+    BLAST_OUTFMT,
+    PRIMER3_CHEMISTRY,
+    validate_blast_outfmt,
+)
+from split_probe_designer.primer3_diagnostics import (
+    PARENT_SCHEMA as PRIMER3_PARENT_SCHEMA,
+    SCHEMA as PRIMER3_DIAGNOSTIC_SCHEMA,
+)
+from split_probe_designer.jobs.blast_loci import (
+    POLICY_VERSION as BLAST_LOCUS_POLICY_VERSION,
+    SUBJECT_REPORT_LIMIT as BLAST_SUBJECT_REPORT_LIMIT,
+    assess as assess_blast_loci,
+    settings as blast_locus_settings,
+)
+
+PRIMER3_MAX_ARM_LENGTH_NT = 36
+PROVENANCE_SCHEMA_VERSION = "F6_PROVENANCE_V1"
+F5_EXACT_COMPAT_POLICY_VERSION = BLAST_LOCUS_POLICY_VERSION
+F5_APPROX_POLICY_STATUS = "RETURNED_HSP_PERCENTAGE_THRESHOLDS"
+F5_RAW_EVIDENCE_CONTRACT = "F5_HYBRID_COMPRESSED_RAW_V1"
+
 
 
 # [P0042] begin
@@ -25,7 +59,10 @@ def _utc_now() -> str:
 def _load_run_context(output_dir: Path) -> dict:
     run_context_path = output_dir / "run_context.json"
     if run_context_path.exists():
-        return json.loads(run_context_path.read_text(encoding="utf-8"))
+        payload = json.loads(run_context_path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("run_context.json must contain an object")
+        return payload
 
     legacy_manifest_path = output_dir / "run_context.json"
     if legacy_manifest_path.exists():
@@ -44,6 +81,225 @@ def _write_text(path: Path, text: str) -> None:
     path.write_text(str(text), encoding="utf-8")
 
 
+def _json_text(payload: object) -> str:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _safe_file_identity(path: Path) -> dict[str, object]:
+    if not path.exists() or not path.is_file():
+        return {
+            "path": str(path),
+            "sha256": "",
+            "size_bytes": 0,
+            "capture_status": "ABSENT",
+        }
+    before = path.stat()
+    digest = _file_sha256(path)
+    after = path.stat()
+    if (before.st_size, before.st_mtime_ns, before.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
+        raise ValueError(f"Input changed while hashing: {path}")
+    return {
+        "path": str(path),
+        "sha256": digest,
+        "size_bytes": after.st_size,
+        "capture_status": "PERSISTED",
+    }
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[3]
+
+
+def _git_capture(args: list[str]) -> tuple[str, str]:
+    try:
+        completed = subprocess.run(
+            ["git", *args],
+            cwd=str(_repo_root()),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except Exception as exc:
+        return "", f"git unavailable: {exc}"
+    if completed.returncode != 0:
+        return "", (completed.stderr or completed.stdout or f"git rc={completed.returncode}").strip()
+    return (completed.stdout or "").strip(), ""
+
+
+def _runtime_source_identity() -> dict[str, object]:
+    top, error = _git_capture(["rev-parse", "--show-toplevel"])
+    if error or not top or Path(top).resolve() != _repo_root().resolve():
+        return {"git_commit": "", "git_tree": "", "git_dirty_state": "UNKNOWN",
+                "source_identity_status": "UNAVAILABLE",
+                "capture_errors": [error or "Source root is not the Git repository root"]}
+    commit, commit_error = _git_capture(["rev-parse", "HEAD"])
+    tree, tree_error = _git_capture(["rev-parse", "HEAD^{tree}"])
+    status, status_error = _git_capture(["status", "--porcelain=v1"])
+    dirty_state = "UNKNOWN"
+    if not status_error:
+        dirty_state = "DIRTY" if status.strip() else "CLEAN"
+    capture_errors = [err for err in (commit_error, tree_error, status_error) if err]
+    return {
+        "git_commit": commit,
+        "git_tree": tree,
+        "git_dirty_state": dirty_state,
+        "source_identity_status": "CAPTURED" if commit and tree and not capture_errors else "PARTIAL",
+        "capture_errors": capture_errors,
+    }
+
+
+def _read_package_version() -> str:
+    if tomllib is None:
+        return "UNAVAILABLE"
+    pyproject = _repo_root() / "pyproject.toml"
+    try:
+        return str(tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"])
+    except (OSError, KeyError, tomllib.TOMLDecodeError):
+        return "UNAVAILABLE"
+
+
+def _installed_package_version() -> str:
+    try:
+        return importlib.metadata.version("split-probe-designer")
+    except importlib.metadata.PackageNotFoundError:
+        return "UNAVAILABLE"
+
+
+def _tool_version_capture(executable: str, args: list[str]) -> dict[str, object]:
+    command = [str(executable), *args]
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+    except Exception as exc:
+        return {
+            "resolved_path": str(executable),
+            "version_command": _json_text(command),
+            "version_text": "",
+            "version_sha256": "",
+            "capture_status": "FAILED",
+            "capture_error": str(exc),
+        }
+    version_text = ((completed.stdout or "") + (completed.stderr or "")).strip()
+    return {
+        "resolved_path": str(executable),
+        "version_command": _json_text(command),
+        "version_text": version_text,
+        "version_sha256": _sha256_text(version_text) if version_text else "",
+        "capture_status": "CAPTURED" if completed.returncode == 0 and version_text else "PARTIAL",
+        "capture_error": "" if completed.returncode == 0 else f"returncode={completed.returncode}",
+    }
+
+
+def _component_manifest_for_prefix(prefix: str, role: str | None = None) -> list[dict[str, object]]:
+    if not str(prefix).strip():
+        return []
+    prefix_path = Path(str(prefix)).expanduser()
+    parent = prefix_path.parent if str(prefix_path.parent) else Path(".")
+    base = prefix_path.name
+    if not parent.exists():
+        return []
+    components = sorted(path for path in parent.glob(base + ".*") if path.is_file())
+    manifest = []
+    for component in components:
+        suffix = component.suffix
+        if role == "bowtie2_index" and suffix not in (".bt2", ".bt2l"):
+            continue
+        if role == "blast_db" and suffix not in (".nhr", ".nin", ".nsq", ".ndb", ".not", ".ntf", ".nto", ".nog", ".nsd", ".nsi", ".nos", ".nal"):
+            continue
+        identity = _safe_file_identity(component)
+        manifest.append(
+            {
+                "path": str(component),
+                "name": component.name,
+                "size_bytes": identity["size_bytes"],
+                "sha256": identity["sha256"],
+                "capture_status": identity["capture_status"],
+            }
+        )
+    return manifest
+
+
+def _capture_reference_snapshot(run_context: dict, output_dir: Path) -> dict:
+    snapshot = {"targets": _safe_file_identity(output_dir / "targets.fasta")}
+    for role, key in (("bowtie2_index", "resolved_bowtie2_index_prefix"), ("blast_db", "resolved_blast_db_prefix")):
+        prefix = str(run_context.get(key) or "")
+        missing = _missing_reference_components(role, prefix)
+        components = _component_manifest_for_prefix(prefix, role)
+        snapshot[role] = {"components": components, "missing_core_components": missing,
+                          "capture_status": "CAPTURED" if components and not missing else "PARTIAL",
+                          "build_provenance_status": "LEGACY_NOT_RECORDED", "source_linkage_status": "UNAVAILABLE"}
+    return snapshot
+
+
+def _retention_policy_status() -> str:
+    raw = str(os.environ.get("SPLIT_PROBE_KEEP_INTERMEDIATES", "") or "").strip().lower()
+    return "PERSISTED" if raw in {"1", "true", "yes", "on", "debug"} else "DELETED_AFTER_PARSE"
+
+
+def _validate_reference_checksum(run_context: dict) -> None:
+    identity = _genome_reference_identity(run_context)
+    if identity['snapshot_consistency'] not in {'VERIFIED', 'CALCULATED', 'UNAVAILABLE'}:
+        raise ValueError('Genome FASTA path/SHA-256 ' + identity['snapshot_consistency']
+                         + '; reselect a readable reference and verify its checksum before running.')
+
+
+def _genome_reference_identity(run_context: dict) -> dict:
+    path = run_context.get('genome_fasta_path', '')
+    declared = run_context.get('genome_fasta_sha256', '')
+    valid_path = isinstance(path, str) and bool(path.strip())
+    try:
+        identity = _safe_file_identity(Path(path)) if valid_path else {'capture_status': 'UNAVAILABLE'}
+    except (OSError, ValueError) as exc:
+        identity = {'path': path, 'capture_status': 'UNAVAILABLE', 'error': str(exc)}
+    identity['snapshot_sha256'] = declared.lower() if isinstance(declared, str) else declared
+    if (not isinstance(path, str) or not isinstance(declared, str)
+            or (declared != '' and not re.fullmatch(r'[0-9a-fA-F]{64}', declared))):
+        state = 'INVALID_DECLARATION'
+    elif not path and not declared:
+        state = 'UNAVAILABLE'  # Optional identity, not proof of index build ancestry.
+    elif not identity.get('sha256'):
+        state = 'REFERENCE_UNAVAILABLE'
+    elif not declared:
+        state = 'CALCULATED'
+    else:
+        state = 'VERIFIED' if declared.lower() == identity['sha256'] else 'MISMATCH'
+    identity['snapshot_consistency'] = state
+    return identity
+
+
+def _missing_reference_components(role: str, prefix: str) -> list[str]:
+    if not prefix:
+        return ["UNAVAILABLE_PREFIX"]
+    if role == "bowtie2_index":
+        suffix = "bt2l" if Path(prefix + ".1.bt2l").exists() else "bt2"
+        expected = [Path(f"{prefix}.{part}.{suffix}") for part in ("1", "2", "3", "4", "rev.1", "rev.2")]
+    else:
+        # Core nucleotide components, including numbered volumes; additional
+        # format-specific files are hashed without claiming build provenance.
+        base = Path(prefix)
+        volumes = sorted(base.parent.glob(base.name + ".*.nsq"))
+        roots = [str(path)[:-4] for path in volumes] or [prefix]
+        expected = [Path(root + suffix) for root in roots for suffix in (".nhr", ".nin", ".nsq")]
+    return [str(path) for path in expected if not path.is_file()]
+
+
 # [P0060b-r5-audit] begin
 
 def _resolve_requested_full_probe_qc_engines(run_context: dict) -> tuple[str, list[str]]:
@@ -57,13 +313,8 @@ def _resolve_requested_full_probe_qc_engines(run_context: dict) -> tuple[str, li
             return requested_engine, ([] if requested_engine == "none" else [requested_engine])
         return "none", []
 
-    try:
-        executed_engines = resolve_full_probe_qc_engines(requested_engine)
-        normalized_engine = requested_engine
-    except Exception:
-        normalized_engine = "none"
-        executed_engines = []
-    return normalized_engine, list(executed_engines)
+    executed_engines = resolve_full_probe_qc_engines(requested_engine)
+    return requested_engine, list(executed_engines)
 
 
 def _resolve_subset_candidate_limit(run_context: dict) -> int:
@@ -129,14 +380,10 @@ def _resolved_max_alignments_for_tile_screen(search_defaults: dict[str, object])
 
 
 def _checkpoint_run_db(conn: sqlite3.Connection) -> None:
-    try:
-        conn.commit()
-    except Exception:
-        pass
-    try:
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    except Exception:
-        pass
+    conn.commit()
+    busy, _, _ = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+    if busy:
+        raise RuntimeError("Run DB checkpoint is busy; finalization cannot proceed")
 
 
 def _read_tsv_rows(path: Path) -> list[dict[str, str]]:
@@ -180,11 +427,7 @@ def _seed_target_input_rows(conn: sqlite3.Connection, rows: list[dict[str, str]]
 
 
 def _remove_path_if_exists(path: Path) -> None:
-    try:
-        if path.exists():
-            path.unlink()
-    except Exception:
-        pass
+    path.unlink(missing_ok=True)
 
 
 def _cleanup_success_intermediates(output_dir: Path) -> dict[str, list[str]]:
@@ -487,9 +730,7 @@ def _initialize_run_db(db_path: Path) -> sqlite3.Connection:
             blast_screen_pass INTEGER NOT NULL,
             aggregate_hit_count INTEGER NOT NULL,
             min_mismatch_count INTEGER,
-            off_target_risk_flag INTEGER NOT NULL,
-            rank_score REAL NOT NULL,
-            rank_order INTEGER NOT NULL
+            off_target_risk_flag INTEGER NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS candidate_primer3_eval (
@@ -553,6 +794,117 @@ def _initialize_run_db(db_path: Path) -> sqlite3.Connection:
             stage TEXT NOT NULL DEFAULT 'pre_structure'
         );
 
+        CREATE TABLE IF NOT EXISTS provenance_run_identity (
+            run_id TEXT PRIMARY KEY,
+            app_version TEXT NOT NULL,
+            git_commit TEXT NOT NULL,
+            git_tree TEXT NOT NULL,
+            git_dirty_state TEXT NOT NULL,
+            package_version TEXT NOT NULL,
+            python_version TEXT NOT NULL,
+            platform TEXT NOT NULL,
+            created_at_utc TEXT NOT NULL,
+            provenance_schema_version TEXT NOT NULL,
+            f5_specificity_contract_version TEXT NOT NULL,
+            f5_approx_policy_status TEXT NOT NULL,
+            source_identity_status TEXT NOT NULL,
+            notes_json TEXT NOT NULL DEFAULT '{}'
+        );
+
+        CREATE TABLE IF NOT EXISTS provenance_tool_identity (
+            run_id TEXT NOT NULL,
+            tool_name TEXT NOT NULL,
+            tool_role TEXT NOT NULL,
+            resolved_path TEXT NOT NULL,
+            version_text TEXT NOT NULL,
+            version_command TEXT NOT NULL,
+            version_sha256 TEXT NOT NULL,
+            capture_status TEXT NOT NULL,
+            capture_error TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (run_id, tool_name, tool_role)
+        );
+
+        CREATE TABLE IF NOT EXISTS provenance_reference_identity (
+            run_id TEXT NOT NULL,
+            resource_role TEXT NOT NULL,
+            resource_id TEXT NOT NULL,
+            display_name TEXT NOT NULL,
+            source_path TEXT NOT NULL,
+            source_sha256 TEXT NOT NULL,
+            source_size_bytes INTEGER NOT NULL DEFAULT 0,
+            sequence_count INTEGER,
+            total_bases INTEGER,
+            build_artifact_prefix TEXT NOT NULL DEFAULT '',
+            build_artifact_manifest_sha256 TEXT NOT NULL DEFAULT '',
+            build_command TEXT NOT NULL DEFAULT '',
+            build_tool_name TEXT NOT NULL DEFAULT '',
+            build_tool_version TEXT NOT NULL DEFAULT '',
+            capture_status TEXT NOT NULL,
+            notes_json TEXT NOT NULL DEFAULT '{}',
+            PRIMARY KEY (run_id, resource_role, resource_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS provenance_file_manifest (
+            run_id TEXT NOT NULL,
+            artifact_role TEXT NOT NULL,
+            relative_path TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL DEFAULT 0,
+            created_or_finalized_at_utc TEXT NOT NULL,
+            storage_class TEXT NOT NULL,
+            retention_policy TEXT NOT NULL,
+            capture_status TEXT NOT NULL,
+            PRIMARY KEY (run_id, artifact_role, relative_path)
+        );
+
+        CREATE TABLE IF NOT EXISTS provenance_search_evidence (
+            run_id TEXT NOT NULL,
+            phase TEXT NOT NULL,
+            tool_name TEXT NOT NULL,
+            query_class TEXT NOT NULL,
+            command_json TEXT NOT NULL,
+            parameters_json TEXT NOT NULL,
+            raw_artifact_role TEXT NOT NULL,
+            raw_artifact_sha256 TEXT NOT NULL,
+            parsed_row_count INTEGER NOT NULL DEFAULT 0,
+            capture_policy TEXT NOT NULL,
+            capture_status TEXT NOT NULL,
+            omission_reason TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (run_id, phase, tool_name, query_class, raw_artifact_role)
+        );
+
+        CREATE TABLE IF NOT EXISTS provenance_candidate_trace (
+            run_id TEXT NOT NULL,
+            candidate_id TEXT NOT NULL,
+            target_id TEXT NOT NULL,
+            generation_parameters_json TEXT NOT NULL DEFAULT '{}',
+            bowtie2_summary_json TEXT NOT NULL DEFAULT '{}',
+            blast_summary_json TEXT NOT NULL DEFAULT '{}',
+            primer3_summary_json TEXT NOT NULL DEFAULT '{}',
+            specificity_summary_json TEXT NOT NULL DEFAULT '{}',
+            filter_decision TEXT NOT NULL DEFAULT '',
+            filter_reasons_json TEXT NOT NULL DEFAULT '[]',
+            score_contract_version TEXT NOT NULL DEFAULT '',
+            rank_index INTEGER,
+            selection_reason TEXT NOT NULL DEFAULT '',
+            trace_status TEXT NOT NULL,
+            PRIMARY KEY (run_id, candidate_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS provenance_export_trace (
+            run_id TEXT NOT NULL,
+            export_id TEXT NOT NULL,
+            export_type TEXT NOT NULL,
+            export_path TEXT NOT NULL,
+            export_sha256 TEXT NOT NULL,
+            source_candidate_ids_json TEXT NOT NULL DEFAULT '[]',
+            transform_contract_version TEXT NOT NULL DEFAULT '',
+            adaptor_identity_json TEXT NOT NULL DEFAULT '{}',
+            plate_manifest_sha256 TEXT NOT NULL DEFAULT '',
+            created_at_utc TEXT NOT NULL,
+            PRIMARY KEY (run_id, export_id)
+        );
+
         CREATE INDEX IF NOT EXISTS idx_search_hit_raw_candidate_id
             ON search_hit_raw(candidate_id);
 
@@ -563,7 +915,178 @@ def _initialize_run_db(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+def _seed_text(row: dict[str, object], key: str, *, allow_empty: bool = False) -> str:
+    value = row[key]
+    if not isinstance(value, str) or (not allow_empty and not value.strip()):
+        raise ValueError(f"Invalid seed text {key}={value!r}")
+    return value
+
+
+def _seed_int(
+    row: dict[str, object],
+    key: str,
+    *,
+    minimum: int = 0,
+    maximum: int | None = None,
+) -> int:
+    value = row[key]
+    if (type(value) is not int or value < minimum
+            or (maximum is not None and value > maximum)):
+        raise ValueError(f"Invalid seed integer {key}={value!r}")
+    return value
+
+
+def _seed_number(
+    row: dict[str, object],
+    key: str,
+    *,
+    minimum: float,
+    maximum: float,
+) -> float:
+    value = row[key]
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or not minimum <= value <= maximum):
+        raise ValueError(f"Invalid seed number {key}={value!r}")
+    return float(value)
+
+
+def _validate_seed_candidate_batch(
+    conn: sqlite3.Connection,
+    *,
+    anchor_rows: list[dict[str, object]],
+    child_rows: list[dict[str, object]],
+) -> None:
+    target_ids = {str(row[0]) for row in conn.execute("SELECT target_id FROM target_input")}
+    anchor_ids: set[str] = set()
+    anchors: dict[str, dict[str, object]] = {}
+    dna_alphabet = set("ACGTRYSWKMBDHVN")
+
+    for row in anchor_rows:
+        anchor_id = _seed_text(row, "anchor_id")
+        target_id = _seed_text(row, "target_id")
+        if anchor_id in anchor_ids:
+            raise ValueError(f"Duplicate anchor_id in seed batch: {anchor_id}")
+        if target_id not in target_ids:
+            raise ValueError(f"Seed anchor references unknown target_id: {target_id}")
+        anchor_ids.add(anchor_id)
+        anchors[anchor_id] = row
+        start = _seed_int(row, "gap_start_1based", minimum=1)
+        end = _seed_int(row, "gap_end_1based", minimum=start)
+        gap_seq = _seed_text(row, "gap_seq")
+        if len(gap_seq) != end - start + 1 or not set(gap_seq.upper()) <= dna_alphabet:
+            raise ValueError(f"Invalid seed gap sequence for anchor_id={anchor_id!r}")
+        for key in ("adaptor_gap_filter_applied", "adaptor_gap_filter_pass"):
+            _seed_int(row, key, maximum=1)
+        for key in ("adaptor_gap_filter_reason", "adaptor_5p_spacer_seq", "adaptor_3p_spacer_seq"):
+            value = _seed_text(row, key, allow_empty=True)
+            if key.endswith("spacer_seq") and value and not set(value.upper()) <= set("ACGT"):
+                raise ValueError(f"Invalid adaptor spacer sequence {key}={value!r}")
+        generated = _seed_int(row, "n_children_generated")
+        passed_cheap = _seed_int(row, "n_children_pass_cheap")
+        passed_pair = _seed_int(row, "n_children_pass_pair")
+        if not passed_pair <= passed_cheap <= generated:
+            raise ValueError(f"Invalid child counts for anchor_id={anchor_id!r}")
+
+    child_ids: set[str] = set()
+    children_by_anchor = Counter()
+    cheap_by_anchor = Counter()
+    pair_by_anchor = Counter()
+    for row in child_rows:
+        candidate_id = _seed_text(row, "candidate_id")
+        target_id = _seed_text(row, "target_id")
+        anchor_id = _seed_text(row, "anchor_id")
+        if candidate_id in child_ids:
+            raise ValueError(f"Duplicate candidate_id in seed batch: {candidate_id}")
+        child_ids.add(candidate_id)
+        anchor = anchors.get(anchor_id)
+        if anchor is None:
+            raise ValueError(f"Seed child references unknown anchor_id: {anchor_id}")
+        if target_id != anchor["target_id"]:
+            raise ValueError(f"Seed child target mismatch for anchor_id={anchor_id!r}")
+        gap_start = _seed_int(row, "gap_start_1based", minimum=1)
+        gap_end = _seed_int(row, "gap_end_1based", minimum=gap_start)
+        if (gap_start, gap_end) != (anchor["gap_start_1based"], anchor["gap_end_1based"]):
+            raise ValueError(f"Seed child gap mismatch for anchor_id={anchor_id!r}")
+        left_len = _seed_int(row, "left_len_nt", minimum=1)
+        right_len = _seed_int(row, "right_len_nt", minimum=1)
+        left_start = _seed_int(row, "left_start_1based", minimum=1)
+        left_end = _seed_int(row, "left_end_1based", minimum=left_start)
+        right_start = _seed_int(row, "right_start_1based", minimum=1)
+        right_end = _seed_int(row, "right_end_1based", minimum=right_start)
+        if (left_end - left_start + 1 != left_len or right_end - right_start + 1 != right_len
+                or left_end != gap_start - 1 or right_start != gap_end + 1):
+            raise ValueError(f"Invalid closed coordinate equations for candidate_id={candidate_id!r}")
+        for side, length in (("left", left_len), ("right", right_len)):
+            target_seq = _seed_text(row, f"{side}_target_seq")
+            sequence = _seed_text(row, f"{side}_seq")
+            if (len(target_seq) != length or len(sequence) != length
+                    or not set(target_seq.upper()) <= dna_alphabet
+                    or not set(sequence.upper()) <= dna_alphabet
+                    or sequence.upper() != _reverse_complement(target_seq)):
+                raise ValueError(f"Invalid {side} sequence contract for candidate_id={candidate_id!r}")
+            _seed_number(row, f"{side}_gc_fraction", minimum=0.0, maximum=1.0)
+            _seed_number(row, f"{side}_low_complexity_score", minimum=0.0, maximum=4.0)
+            _seed_int(row, f"{side}_max_homopolymer_nt")
+            _seed_int(row, f"{side}_repeat_copy_count")
+            motif = _seed_text(row, f"{side}_repeat_motif", allow_empty=True)
+            if motif and (len(motif) not in (2, 3, 4) or not set(motif.upper()) <= set("ACGT")):
+                raise ValueError(f"Invalid {side} repeat motif for candidate_id={candidate_id!r}")
+            for suffix in ("pass_gc", "pass_homopolymer", "pass_canonical",
+                           "pass_low_complexity", "pass_repeat_motif"):
+                _seed_int(row, f"{side}_{suffix}", maximum=1)
+        pass_cheap = _seed_int(row, "pass_cheap", maximum=1)
+        pass_pair = _seed_int(row, "pass_pair", maximum=1)
+        _seed_text(row, "reject_reason", allow_empty=True)
+        if pass_pair > pass_cheap:
+            raise ValueError(f"pass_pair requires pass_cheap for candidate_id={candidate_id!r}")
+        children_by_anchor[anchor_id] += 1
+        cheap_by_anchor[anchor_id] += pass_cheap
+        pair_by_anchor[anchor_id] += pass_pair
+
+    for anchor_id, row in anchors.items():
+        observed = (
+            children_by_anchor[anchor_id], cheap_by_anchor[anchor_id], pair_by_anchor[anchor_id]
+        )
+        declared = (
+            row["n_children_generated"], row["n_children_pass_cheap"], row["n_children_pass_pair"]
+        )
+        if observed != declared:
+            raise ValueError(
+                f"Seed anchor child-count mismatch for anchor_id={anchor_id!r}: "
+                f"declared={declared!r}, observed={observed!r}"
+            )
+
+    for table, key, values in (
+        ("anchor_group", "anchor_id", anchor_ids),
+        ("child_candidate", "candidate_id", child_ids),
+    ):
+        for value in values:
+            if conn.execute(f"SELECT 1 FROM {table} WHERE {key} = ?", (value,)).fetchone():
+                raise ValueError(f"Seed collision in {table}: {key}={value!r}")
+
+
 def _seed_run_db_candidates(
+    conn: sqlite3.Connection,
+    *,
+    anchor_rows: list[dict[str, object]],
+    child_rows: list[dict[str, object]],
+) -> None:
+    _validate_seed_candidate_batch(conn, anchor_rows=anchor_rows, child_rows=child_rows)
+    if not conn.in_transaction:
+        conn.execute("BEGIN")
+    conn.execute("SAVEPOINT seed_candidate_batch")
+    try:
+        _seed_run_db_candidates_unchecked(
+            conn, anchor_rows=anchor_rows, child_rows=child_rows,
+        )
+    except Exception:
+        conn.execute("ROLLBACK TO seed_candidate_batch")
+        conn.execute("RELEASE seed_candidate_batch")
+        raise
+    conn.execute("RELEASE seed_candidate_batch")
+
+
+def _seed_run_db_candidates_unchecked(
     conn: sqlite3.Connection,
     *,
     anchor_rows: list[dict[str, object]],
@@ -571,7 +1094,7 @@ def _seed_run_db_candidates(
 ) -> None:
     conn.executemany(
         """
-        INSERT OR REPLACE INTO anchor_group (
+        INSERT INTO anchor_group (
             anchor_id,
             target_id,
             gap_start_1based,
@@ -610,7 +1133,7 @@ def _seed_run_db_candidates(
 
     conn.executemany(
         """
-        INSERT OR REPLACE INTO child_candidate (
+        INSERT INTO child_candidate (
             candidate_id,
             target_id,
             anchor_id,
@@ -771,8 +1294,90 @@ def _build_search_hit_records(
     return rows
 
 
-def _insert_search_hit_records(conn: sqlite3.Connection, rows: list[dict[str, object]]) -> None:
-    conn.executemany(
+def _writer_int(row, key, minimum=0, maximum=None, *, nullable=False):
+    value = row[key]
+    if nullable and value is None:
+        return
+    if (type(value) is not int or value < minimum
+            or (maximum is not None and value > maximum)):
+        raise ValueError(f"Invalid writer integer {key}={value!r}")
+
+
+def _writer_text(row, *keys, allow_empty=False):
+    for key in keys:
+        value = row[key]
+        if not isinstance(value, str) or (not allow_empty and not value.strip()):
+            raise ValueError(f"Invalid writer text {key}={value!r}")
+
+
+def _writer_identity(
+    conn,
+    row,
+    *,
+    candidate=False,
+    require_anchor=True,
+    standalone=False,
+):
+    table, key = ('child_candidate', 'candidate_id') if candidate else ('anchor_group', 'anchor_id')
+    fields = ('target_id', 'anchor_id') if candidate and require_anchor else ('target_id',)
+    if standalone:
+        tables = {
+            str(row[0]) for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        parent_count = conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] if table in tables else 0
+        run_count = conn.execute("SELECT count(*) FROM provenance_run_identity").fetchone()[0] if "provenance_run_identity" in tables else 0
+        if parent_count or run_count:
+            raise ValueError("Standalone writer mode requires no production ancestry")
+        return
+    parent = conn.execute(
+        f"SELECT {', '.join(fields)} FROM {table} WHERE {key} = ?", (row[key],)
+    ).fetchone()
+    if parent is None:
+        raise ValueError(f"Writer parent is missing for {key}={row[key]!r}")
+    if tuple(row[field] for field in fields) != tuple(parent):
+        raise ValueError(f"Writer identity mismatch for {key}={row[key]!r}")
+
+
+def _insert_search_hit_records(
+    conn: sqlite3.Connection,
+    rows: list[dict[str, object]],
+    *,
+    standalone: bool = False,
+) -> None:
+    for row in rows:
+        _writer_text(row, 'tool', 'query_id', 'candidate_id', 'reference_name')
+        _writer_text(row, 'query_side', allow_empty=True)
+        _writer_int(row, 'full_length_match', maximum=1)
+        for key in ('position_1based', 'end_1based', 'alignment_length',
+                    'query_start_1based', 'query_end_1based'):
+            _writer_int(row, key, minimum=1, nullable=True)
+        for key in ('position_0based', 'mapq', 'mismatch_count', 'gapopen_count'):
+            _writer_int(row, key, nullable=True)
+        for key in ('percent_identity', 'evalue', 'bitscore'):
+            value = row[key]
+            if value is not None and (type(value) not in (int, float) or not math.isfinite(value)):
+                raise ValueError(f"Invalid raw measurement {key}={value!r}")
+        if row['percent_identity'] is not None and not 0 <= row['percent_identity'] <= 100:
+            raise ValueError('Invalid raw percent_identity')
+        if row['evalue'] is not None and row['evalue'] < 0:
+            raise ValueError('Invalid raw evalue')
+        if row['strand'] not in (None, '+', '-', 'plus', 'minus'):
+            raise ValueError('Invalid raw strand')
+        if row['cigar'] is not None:
+            _writer_text(row, 'cigar', allow_empty=True)
+        if (row['position_1based'] is not None and row['position_0based'] is not None
+                and row['position_1based'] != row['position_0based'] + 1):
+            raise ValueError('Inconsistent raw position conventions')
+        if standalone:
+            _writer_identity(conn, row, candidate=True, standalone=True)
+        elif conn.execute(
+            "SELECT 1 FROM child_candidate WHERE candidate_id = ?", (row["candidate_id"],)
+        ).fetchone() is None:
+            raise ValueError(f"Writer parent is missing for candidate_id={row['candidate_id']!r}")
+    # Raw HSP duplicates are evidence, not candidate-key conflicts.
+    _execute_score_batch(conn,
         """
         INSERT INTO search_hit_raw (
             tool,
@@ -826,6 +1431,623 @@ def _insert_search_hit_records(conn: sqlite3.Connection, rows: list[dict[str, ob
     )
 
 
+def _record_run_identity_provenance(
+    conn: sqlite3.Connection,
+    *,
+    run_id: str,
+    run_context: dict[str, object],
+) -> None:
+    source_identity = _runtime_source_identity()
+    notes = {
+        "run_context_keys": sorted(str(key) for key in run_context.keys()),
+        "source_identity_errors": source_identity.get("capture_errors", []),
+        "installed_metadata_matches_source": _installed_package_version() == _read_package_version(),
+        "screening_reference_intent": "genomic_nucleotide",
+        "locus_on_target_approx_policy": "AUTHOR_APPROVED_RETURNED_HSP_COUNT_ONLY",
+    }
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO provenance_run_identity (
+            run_id,
+            app_version,
+            git_commit,
+            git_tree,
+            git_dirty_state,
+            package_version,
+            python_version,
+            platform,
+            created_at_utc,
+            provenance_schema_version,
+            f5_specificity_contract_version,
+            f5_approx_policy_status,
+            source_identity_status,
+            notes_json
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            run_id,
+            _read_package_version(),
+            str(source_identity.get("git_commit") or ""),
+            str(source_identity.get("git_tree") or ""),
+            str(source_identity.get("git_dirty_state") or "UNKNOWN"),
+            _installed_package_version(),
+            sys.version.split()[0],
+            platform.platform(),
+            _utc_now(),
+            PROVENANCE_SCHEMA_VERSION,
+            F5_EXACT_COMPAT_POLICY_VERSION,
+            F5_APPROX_POLICY_STATUS,
+            str(source_identity.get("source_identity_status") or "PARTIAL"),
+            _json_text(notes),
+        ),
+    )
+
+
+def _record_tool_identity_provenance(
+    conn: sqlite3.Connection,
+    *,
+    run_id: str,
+    tool_name: str,
+    tool_role: str,
+    executable: str,
+    version_args: list[str],
+) -> None:
+    identity = _tool_version_capture(executable, version_args)
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO provenance_tool_identity (
+            run_id,
+            tool_name,
+            tool_role,
+            resolved_path,
+            version_text,
+            version_command,
+            version_sha256,
+            capture_status,
+            capture_error
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            run_id,
+            tool_name,
+            tool_role,
+            str(identity["resolved_path"]),
+            str(identity["version_text"]),
+            str(identity["version_command"]),
+            str(identity["version_sha256"]),
+            str(identity["capture_status"]),
+            str(identity["capture_error"]),
+        ),
+    )
+
+
+def _record_reference_identity_provenance(
+    conn: sqlite3.Connection,
+    *,
+    run_id: str,
+    run_context: dict[str, object],
+    targets_fasta: Path,
+    bowtie2_index_prefix: str,
+    blast_db_prefix: str,
+    reference_snapshot: dict | None = None,
+) -> None:
+    target_identity = _safe_file_identity(targets_fasta)
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO provenance_reference_identity (
+            run_id, resource_role, resource_id, display_name, source_path,
+            source_sha256, source_size_bytes, sequence_count, total_bases,
+            build_artifact_prefix, build_artifact_manifest_sha256, build_command,
+            build_tool_name, build_tool_version, capture_status, notes_json
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            run_id,
+            "target_input_fasta",
+            "targets.fasta",
+            "targets.fasta",
+            str(targets_fasta),
+            str(target_identity["sha256"]),
+            int(target_identity["size_bytes"]),
+            None,
+            None,
+            "",
+            "",
+            "",
+            "",
+            "",
+            str(target_identity["capture_status"]),
+            _json_text({"source": "run_output"}),
+        ),
+    )
+
+    for role, prefix in (("bowtie2_index", bowtie2_index_prefix), ("blast_db", blast_db_prefix)):
+        captured = (reference_snapshot or {}).get(role)
+        manifest = captured["components"] if captured else _component_manifest_for_prefix(prefix, role)
+        missing_components = captured["missing_core_components"] if captured else _missing_reference_components(role, prefix)
+        manifest_text = _json_text(manifest)
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO provenance_reference_identity (
+                run_id, resource_role, resource_id, display_name, source_path,
+                source_sha256, source_size_bytes, sequence_count, total_bases,
+                build_artifact_prefix, build_artifact_manifest_sha256, build_command,
+                build_tool_name, build_tool_version, capture_status, notes_json
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                run_id,
+                role,
+                str(prefix),
+                Path(str(prefix)).name,
+                str(prefix),
+                "",  # A selected genome digest does not prove index build ancestry.
+                0,
+                None,
+                None,
+                str(prefix),
+                _sha256_text(manifest_text) if manifest else "",
+                "",
+                "",
+                "",
+                "CAPTURED" if manifest and not missing_components else "PARTIAL",
+                _json_text({"component_manifest": manifest, "build_provenance_status": "LEGACY_NOT_RECORDED",
+                            "declared_genome_sha256": run_context.get("genome_fasta_sha256") or run_context.get("genome_fasta_sha256_snapshot") or "",
+                            "source_linkage_status": "UNAVAILABLE", "missing_core_components": missing_components,
+                            "component_completeness": "MISSING_CORE_COMPONENTS" if missing_components else "CORE_COMPONENTS_PRESENT"}),
+            ),
+        )
+
+
+def _record_file_manifest(
+    conn: sqlite3.Connection,
+    *,
+    run_id: str,
+    output_dir: Path,
+    artifact_role: str,
+    path: Path,
+    storage_class: str = "run_file",
+    retention_policy: str = "active",
+    capture_status: str | None = None,
+) -> None:
+    identity = _safe_file_identity(path)
+    try:
+        relative_path = str(path.resolve().relative_to(output_dir.resolve()))
+    except Exception:
+        relative_path = str(path)
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO provenance_file_manifest (
+            run_id, artifact_role, relative_path, sha256, size_bytes,
+            created_or_finalized_at_utc, storage_class, retention_policy, capture_status
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            run_id,
+            artifact_role,
+            relative_path,
+            str(identity["sha256"]),
+            int(identity["size_bytes"]),
+            _utc_now(),
+            storage_class,
+            retention_policy,
+            capture_status or str(identity["capture_status"]),
+        ),
+    )
+
+
+def _gzip_raw_evidence_atomic(source: Path, destination: Path) -> None:
+    if source.is_symlink() or destination.is_symlink():
+        raise ValueError("Raw evidence paths must not be symlinks")
+    fd, temporary_name = tempfile.mkstemp(prefix=".raw-evidence-", dir=destination.parent)
+    try:
+        with source.open("rb") as input_stream, os.fdopen(fd, "wb") as raw_output:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=raw_output, mtime=0) as output_stream:
+                shutil.copyfileobj(input_stream, output_stream, length=1024 * 1024)
+            raw_output.flush()
+            os.fsync(raw_output.fileno())
+        os.replace(temporary_name, destination)
+    finally:
+        if os.path.exists(temporary_name):
+            os.unlink(temporary_name)
+
+
+def _raw_evidence_records(path: Path, tool_name: str) -> tuple[int, list[str]]:
+    record_count = 0
+    query_ids: set[str] = set()
+    with path.open("r", encoding="utf-8") as stream:
+        for line_number, raw_line in enumerate(stream, start=1):
+            line = raw_line.rstrip("\n")
+            if not line or (tool_name == "bowtie2" and line.startswith("@")):
+                continue
+            fields = line.split("\t")
+            if tool_name == "bowtie2":
+                if len(fields) < 11:
+                    raise ValueError(f"Malformed retained SAM row at line {line_number}")
+                try:
+                    unmapped = int(fields[1]) & 4
+                except ValueError as exc:
+                    raise ValueError(f"Malformed retained SAM flag at line {line_number}") from exc
+                if unmapped:
+                    continue
+            elif len(fields) != len(BLAST_FIELDS):
+                raise ValueError(f"Malformed retained BLAST row at line {line_number}")
+            record_count += 1
+            query_ids.add(fields[0])
+    return record_count, sorted(query_ids)
+
+
+def _raw_query_linkage(
+    conn: sqlite3.Connection,
+    *,
+    tool_name: str,
+    query_ids: list[str],
+    decision_queries: dict[str, object],
+) -> list[dict[str, object]]:
+    linkage: list[dict[str, object]] = []
+    all_queries = sorted(set(query_ids) | set(decision_queries))
+    for query_id in all_queries:
+        if tool_name == "bowtie2":
+            row = conn.execute(
+                "SELECT target_id,anchor_id,candidate_id,tile_len_nt FROM tile_bowtie_screen "
+                "WHERE tile_group_id=?",
+                (query_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"Retained Bowtie2 query has no tile linkage: {query_id}")
+            linkage.append({
+                "query_id": query_id, "query_scope": "representative_tile_candidate",
+                "target_id": row[0], "anchor_id": row[1], "candidate_ids": [row[2]],
+                "query_length": row[3],
+            })
+            continue
+        half_group_id, length_nt = _parse_half_screen_query_id(query_id)
+        row = conn.execute(
+            "SELECT target_id,anchor_id,query_side FROM half_blast_screen WHERE half_group_id=?",
+            (half_group_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"Retained BLAST query has no half-group linkage: {query_id}")
+        length_column = "left_len_nt" if row[2] == "L" else "right_len_nt"
+        candidates = [
+            item[0] for item in conn.execute(
+                f"SELECT candidate_id FROM child_candidate WHERE anchor_id=? AND {length_column}=? "
+                "ORDER BY candidate_id",
+                (row[1], length_nt),
+            )
+        ]
+        linkage.append({
+            "query_id": query_id, "query_scope": "anchor_side_length_group",
+            "target_id": row[0], "anchor_id": row[1], "candidate_ids": candidates,
+            "query_side": row[2], "query_length": length_nt,
+        })
+    return linkage
+
+
+def _retain_raw_search_evidence(
+    conn: sqlite3.Connection,
+    *,
+    run_id: str,
+    output_dir: Path,
+) -> dict[str, object] | None:
+    sidecar_path = output_dir / "raw_search_evidence.json"
+    rows = conn.execute(
+        "SELECT phase,tool_name,query_class,command_json,parameters_json,"
+        "raw_artifact_role,raw_artifact_sha256,parsed_row_count "
+        "FROM provenance_search_evidence WHERE run_id=? ORDER BY phase,raw_artifact_role",
+        (run_id,),
+    ).fetchall()
+    if not rows:
+        return json.loads(sidecar_path.read_text()) if sidecar_path.is_file() else None
+    decision_path = output_dir / "blast_locus_decisions.json"
+    decision_payload = json.loads(decision_path.read_text()) if decision_path.is_file() else {}
+    decision_queries = dict(decision_payload.get("queries") or {})
+    entries: list[dict[str, object]] = []
+    for row in rows:
+        phase, tool_name, query_class, command_json, parameters_json = row[:5]
+        raw_name, recorded_sha256, parsed_row_count = row[5:]
+        if not isinstance(raw_name, str) or Path(raw_name).name != raw_name:
+            raise ValueError(f"Unsafe raw evidence role: {raw_name!r}")
+        raw_path = output_dir / raw_name
+        if not raw_path.is_file():
+            continue
+        original = _safe_file_identity(raw_path)
+        if recorded_sha256 and original["sha256"] != recorded_sha256:
+            raise ValueError(f"Raw evidence changed after parse: {raw_name}")
+        record_count, hit_query_ids = _raw_evidence_records(raw_path, tool_name)
+        if record_count != parsed_row_count:
+            raise ValueError(
+                f"Raw evidence row-count mismatch for {raw_name}: "
+                f"recorded={parsed_row_count}, observed={record_count}"
+            )
+        compressed_path = output_dir / f"{raw_name}.gz"
+        _gzip_raw_evidence_atomic(raw_path, compressed_path)
+        compressed = _safe_file_identity(compressed_path)
+        phase_decisions = decision_queries if tool_name == "blastn" else {
+            item[0]: {
+                "tile_hit_count": item[1], "tile_pass": item[2],
+                "screening_status": item[3],
+            }
+            for item in conn.execute(
+                "SELECT tile_group_id,tile_hit_count,tile_pass,screening_status "
+                "FROM tile_bowtie_screen ORDER BY tile_group_id"
+            )
+        }
+        tool = conn.execute(
+            "SELECT resolved_path,version_text,version_sha256,capture_status "
+            "FROM provenance_tool_identity WHERE run_id=? AND tool_name=? ORDER BY tool_role LIMIT 1",
+            (run_id, tool_name),
+        ).fetchone()
+        entry = {
+            "phase": phase, "tool_name": tool_name, "query_class": query_class,
+            "raw_artifact": raw_name, "compressed_artifact": compressed_path.name,
+            "compression": "gzip", "gzip_mtime": 0,
+            "original_sha256": original["sha256"],
+            "original_size_bytes": original["size_bytes"],
+            "compressed_sha256": compressed["sha256"],
+            "compressed_size_bytes": compressed["size_bytes"],
+            "record_count": record_count, "hit_query_ids": hit_query_ids,
+            "command": json.loads(command_json), "parameters": json.loads(parameters_json),
+            "blast_outfmt": BLAST_OUTFMT if tool_name == "blastn" else None,
+            "tool_identity": ({
+                "resolved_path": tool[0], "version_text": tool[1],
+                "version_sha256": tool[2], "capture_status": tool[3],
+            } if tool else {"capture_status": "UNAVAILABLE"}),
+            "query_linkage": _raw_query_linkage(
+                conn, tool_name=tool_name, query_ids=hit_query_ids,
+                decision_queries=phase_decisions,
+            ),
+            "decision_evidence": (
+                "blast_locus_decisions.json" if tool_name == "blastn" else "tile_bowtie_screen"
+            ),
+            "decisions": phase_decisions,
+            "interpretation": "conditional_on_returned_alignments",
+        }
+        entries.append(entry)
+        _record_file_manifest(
+            conn, run_id=run_id, output_dir=output_dir,
+            artifact_role=f"compressed_raw:{raw_name}", path=compressed_path,
+            storage_class="compressed_raw_evidence", retention_policy="required",
+            capture_status="PERSISTED_COMPRESSED",
+        )
+        conn.execute(
+            "UPDATE provenance_search_evidence SET capture_policy=?,capture_status=?,omission_reason=? "
+            "WHERE run_id=? AND phase=? AND raw_artifact_role=?",
+            ("HYBRID_COMPRESSED_RAW", "PERSISTED_COMPRESSED", compressed_path.name,
+             run_id, phase, raw_name),
+        )
+    if not entries:
+        return None
+    payload = {
+        "schema": F5_RAW_EVIDENCE_CONTRACT, "run_id": run_id,
+        "capture_status": "PERSISTED_COMPRESSED", "entries": entries,
+        "scope": "BLAST returned HSPs and Bowtie2 returned alignments only",
+    }
+    atomic_json(sidecar_path, payload)
+    _record_file_manifest(
+        conn, run_id=run_id, output_dir=output_dir,
+        artifact_role="raw_search_evidence", path=sidecar_path,
+        storage_class="decision_linkage", retention_policy="required",
+    )
+    return payload
+
+
+def _reconcile_retained_evidence(conn: sqlite3.Connection, output_dir: Path, removed: set[str]) -> None:
+    """Keep parse-time digests, but report the actual final retention state."""
+    target_state = ("PERSISTED" if (output_dir / "targets.fasta").is_file() else
+                    "DELETED_AFTER_PARSE" if "targets.fasta" in removed else "UNAVAILABLE")
+    conn.execute("UPDATE provenance_reference_identity SET capture_status=? WHERE resource_role='target_input_fasta'", (target_state,))
+    for role, relative in conn.execute("SELECT artifact_role, relative_path FROM provenance_file_manifest").fetchall():
+        path = output_dir / relative
+        state = "PERSISTED" if path.is_file() else ("DELETED_AFTER_PARSE" if relative in removed else "UNAVAILABLE")
+        conn.execute("UPDATE provenance_file_manifest SET capture_status=? WHERE artifact_role=?", (state, role))
+    for (role,) in conn.execute("SELECT raw_artifact_role FROM provenance_search_evidence").fetchall():
+        path = output_dir / role
+        compressed = output_dir / f"{role}.gz"
+        state = ("PERSISTED" if path.is_file() else
+                 "PERSISTED_COMPRESSED" if compressed.is_file() else
+                 "DELETED_AFTER_PARSE" if role in removed else "UNAVAILABLE")
+        conn.execute("UPDATE provenance_search_evidence SET capture_status=?, omission_reason=? WHERE raw_artifact_role=?",
+                     (state, compressed.name if state == "PERSISTED_COMPRESSED" else
+                      "successful-run cleanup" if state == "DELETED_AFTER_PARSE" else "", role))
+
+
+def _finalize_capture_metadata(output_dir: Path, run_context: dict, status: str, removed: set[str]) -> None:
+    locus_path = output_dir / "blast_locus_decisions.json"
+    if locus_path.exists():
+        evidence = json.loads(locus_path.read_text())
+        raw_name = evidence["raw_artifact"]
+        evidence["raw_retention_status"] = (
+            "PERSISTED" if (output_dir / raw_name).is_file() else
+            "PERSISTED_COMPRESSED" if (output_dir / f"{raw_name}.gz").is_file() else
+            "DELETED_AFTER_PARSE" if raw_name in removed else "UNAVAILABLE"
+        )
+        atomic_json(locus_path, evidence)
+    identity_path = output_dir / "run_identity.json"
+    if identity_path.exists():
+        payload = json.loads(identity_path.read_text())
+        payload.update(run_status=status, effective_parameters=run_context.get("design_defaults_snapshot", {}),
+                       context_identity=_safe_file_identity(output_dir / "run_context.json"))
+        if "reference_snapshot" not in payload:
+            payload["reference_snapshot"] = _capture_reference_snapshot(run_context, output_dir)
+        target_identity = dict(payload["reference_snapshot"]["targets"])
+        target_identity["capture_status"] = ("PERSISTED" if (output_dir / "targets.fasta").is_file() else
+                                             "DELETED_AFTER_PARSE" if "targets.fasta" in removed else "UNAVAILABLE")
+        payload["reference_snapshot"]["targets"] = target_identity
+        payload["target_fasta_identity"] = dict(target_identity)
+        payload["tool_invocation_journal"] = ("tool_invocations.json" if (output_dir / "tool_invocations.json").exists() else "NOT_COLLECTED_BY_POLICY")
+        payload["genome_fasta_identity"] = _genome_reference_identity(run_context)
+        journals = []
+        for path in sorted(output_dir.glob("*.execution.json")):
+            journal = json.loads(path.read_text())
+            raw_path = output_dir / journal["raw_path"]
+            journal["retention_status"] = ("PERSISTED" if raw_path.is_file() else
+                                            "DELETED_AFTER_PARSE" if raw_path.name in removed else "UNAVAILABLE")
+            atomic_json(path, journal)
+            journals.append(path.name)
+        payload.update(search_journals=journals, search_evidence_status="CAPTURED_PARTIAL" if journals else "NOT_COLLECTED")
+        atomic_json(identity_path, payload)
+
+
+def _completed_run_outcome(
+    *,
+    selected_count: int,
+    requested_structure_engine: str,
+    full_probe_qc_status: str,
+) -> dict[str, str]:
+    if selected_count > 0:
+        result_outcome = "selected_probes"
+        result_reason = "selected_candidate_subset_nonempty"
+    else:
+        result_outcome = "no_suitable_probes"
+        result_reason = "no_candidates_met_all_selection_requirements"
+
+    if requested_structure_engine == "none":
+        structure_outcome = "not_requested"
+        structure_reason = "structure_qc_engine_none"
+    elif selected_count == 0:
+        structure_outcome = "not_run"
+        structure_reason = "no_selected_candidates"
+    elif full_probe_qc_status == "completed_single_structure_qc":
+        structure_outcome = "completed"
+        structure_reason = "selected_candidates_evaluated"
+    else:
+        structure_outcome = "not_completed"
+        structure_reason = full_probe_qc_status or "unknown"
+
+    return {
+        "result_outcome": result_outcome,
+        "result_outcome_reason": result_reason,
+        "structure_qc_outcome": structure_outcome,
+        "structure_qc_outcome_reason": structure_reason,
+    }
+
+
+def _record_search_evidence(
+    conn: sqlite3.Connection,
+    *,
+    run_id: str,
+    phase: str,
+    tool_name: str,
+    query_class: str,
+    command: list[str],
+    parameters: dict[str, object],
+    raw_artifact_role: str,
+    raw_artifact_path: Path,
+    parsed_row_count: int,
+    capture_status: str | None = None,
+    omission_reason: str = "",
+) -> None:
+    identity = _safe_file_identity(raw_artifact_path)
+    final_capture_status = capture_status or str(identity["capture_status"])
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO provenance_search_evidence (
+            run_id, phase, tool_name, query_class, command_json, parameters_json,
+            raw_artifact_role, raw_artifact_sha256, parsed_row_count,
+            capture_policy, capture_status, omission_reason
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            run_id,
+            phase,
+            tool_name,
+            query_class,
+            _json_text(command),
+            _json_text(parameters),
+            raw_artifact_role,
+            str(identity["sha256"]),
+            int(parsed_row_count),
+            _retention_policy_status(),
+            final_capture_status,
+            omission_reason,
+        ),
+    )
+
+
+def _record_candidate_trace_provenance(
+    conn: sqlite3.Connection,
+    *,
+    run_id: str,
+    candidate_eval_rows: list[dict[str, object]],
+    subset_table_rows: list[dict[str, object]],
+    design_defaults: dict[str, object],
+) -> None:
+    primer3_metadata = dict(conn.execute(
+        'SELECT candidate_id,primer3_summary_json FROM provenance_candidate_trace WHERE run_id=?',
+        (run_id,),
+    ))
+    subset_by_candidate = {str(row["candidate_id"]): row for row in subset_table_rows}
+    rows = []
+    for row in candidate_eval_rows:
+        candidate_id = str(row["candidate_id"])
+        subset = subset_by_candidate.get(candidate_id, {})
+        filter_decision = "accepted_for_display" if subset else "not_selected_for_display"
+        reasons = []
+        if int(row.get("tile_screen_pass", 0) or 0) == 0:
+            reasons.append("tile_screen_reject")
+        if int(row.get("blast_screen_pass", 0) or 0) == 0:
+            reasons.append("blast_screen_reject")
+        rows.append(
+            (
+                run_id,
+                candidate_id,
+                str(row.get("target_id", "")),
+                _json_text(design_defaults.get("candidate_generation") or {}),
+                _json_text({
+                    "tile_hit_count": row.get("bowtie_hit_count"),
+                    "tile_screen_pass": row.get("tile_screen_pass"),
+                    "policy": F5_EXACT_COMPAT_POLICY_VERSION,
+                }),
+                _json_text({
+                    "left_shortest_hit_count": row.get("left_shortest_hit_count"),
+                    "right_shortest_hit_count": row.get("right_shortest_hit_count"),
+                    "blast_screen_pass": row.get("blast_screen_pass"),
+                    "policy": F5_EXACT_COMPAT_POLICY_VERSION,
+                    "on_target_attribution": "ON_TARGET_UNRESOLVED",
+                    "on_target_required": False,
+                    "decision_evidence": "blast_locus_decisions.json",
+                    "query_ids": [
+                        _make_half_screen_query_id(str(row.get("anchor_id", "")) + "__" + side,
+                                                  int(row.get(length_key, 0)))
+                        for side, length_key in (("L", "left_len_nt"), ("R", "right_len_nt"))
+                    ] if row.get("screening_eligible") and row.get("tile_screen_pass") else [],
+                    "effective_settings": blast_locus_settings(
+                        (design_defaults.get("search_defaults") or {}).get("blast_short") or {}),
+                }),
+                primer3_metadata.get(candidate_id, "{}"),
+                _json_text({
+                    "exact_policy": F5_EXACT_COMPAT_POLICY_VERSION,
+                    "approx_policy_status": F5_APPROX_POLICY_STATUS,
+                    "on_target_attribution": "ON_TARGET_UNRESOLVED",
+                }),
+                filter_decision,
+                _json_text(reasons),
+                str(subset.get("score_contract_version", "") or ""),
+                subset.get("rank_index"),
+                str(subset.get("selection_reason", "") or ""),
+                "CAPTURED_PARTIAL",
+            )
+        )
+    conn.executemany(
+        """
+        INSERT OR REPLACE INTO provenance_candidate_trace (
+            run_id, candidate_id, target_id, generation_parameters_json,
+            bowtie2_summary_json, blast_summary_json, primer3_summary_json,
+            specificity_summary_json, filter_decision, filter_reasons_json,
+            score_contract_version, rank_index, selection_reason, trace_status
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        rows,
+    )
+
 
 def _build_candidate_eval_rows(
     *,
@@ -870,6 +2092,11 @@ def _build_candidate_eval_rows(
             left_shortest_hit_count = int(left_screen["shortest_hit_count"])
             left_longest_hit_count = int(left_screen["longest_hit_count"])
             left_screen_pass = int(int(child["left_len_nt"]) <= left_safe_max_len)
+            if "length_decisions" in left_screen:
+                decision = left_screen["length_decisions"].get(int(child["left_len_nt"]))
+                if decision is None and screening_eligible:
+                    raise ValueError(f"Missing left BLAST decision for {candidate_id}")
+                left_screen_pass = int(decision is not None and decision["decision"] == "PASS")
 
         if right_screen is None:
             right_safe_max_len = 0
@@ -881,6 +2108,11 @@ def _build_candidate_eval_rows(
             right_shortest_hit_count = int(right_screen["shortest_hit_count"])
             right_longest_hit_count = int(right_screen["longest_hit_count"])
             right_screen_pass = int(int(child["right_len_nt"]) <= right_safe_max_len)
+            if "length_decisions" in right_screen:
+                decision = right_screen["length_decisions"].get(int(child["right_len_nt"]))
+                if decision is None and screening_eligible:
+                    raise ValueError(f"Missing right BLAST decision for {candidate_id}")
+                right_screen_pass = int(decision is not None and decision["decision"] == "PASS")
 
         blast_screen_pass = int(
             screening_complete == 1
@@ -897,25 +2129,6 @@ def _build_candidate_eval_rows(
         else:
             aggregate_hit_count = max(tile_hit_count, 0)
             off_target_risk_flag = 0
-
-        # [P313I] rank_score/rank_order below are legacy/informational only --
-        # confirmed by audit (docs/phase1_audit_P313A_P313B.md) to never be
-        # read by results_tab.py or anything else; the weighted_score_v1
-        # contract (candidate_score table, see _select_qc_candidate_subset)
-        # is the actual ranking source of truth. Left computed and stored
-        # as-is (not dropped) for backward-compatible reads of historical
-        # candidate_eval rows written before this change.
-        rank_score = 1000.0
-        if int(child["pass_cheap"]) == 0:
-            rank_score -= 200.0
-        if int(child["pass_pair"]) == 0:
-            rank_score -= 400.0
-        if screening_eligible == 1:
-            rank_score -= float(max(tile_hit_count, 0)) * 10.0
-        if screening_eligible == 1 and tile_screen_pass == 0:
-            rank_score -= 250.0
-        if screening_complete == 1 and blast_screen_pass == 0:
-            rank_score -= 150.0
 
         eval_rows.append(
             {
@@ -943,8 +2156,6 @@ def _build_candidate_eval_rows(
                 "aggregate_hit_count": aggregate_hit_count,
                 "min_mismatch_count": min_mismatch_count,
                 "off_target_risk_flag": off_target_risk_flag,
-                "rank_score": rank_score,
-                "rank_order": 0,
             }
         )
 
@@ -956,17 +2167,50 @@ def _build_candidate_eval_rows(
             int(row["blast_screen_pass"] != 1),
             int(row["off_target_risk_flag"]),
             int(row["aggregate_hit_count"]),
-            -float(row["rank_score"]),
             str(row["candidate_id"]),
         )
     )
-    for idx, row in enumerate(eval_rows, start=1):
-        row["rank_order"] = idx
     return eval_rows
 
 
-def _insert_candidate_eval_rows(conn: sqlite3.Connection, eval_rows: list[dict[str, object]]) -> None:
-    conn.executemany(
+def _insert_candidate_eval_rows(
+    conn: sqlite3.Connection,
+    eval_rows: list[dict[str, object]],
+    *,
+    standalone: bool = False,
+) -> None:
+    for row in eval_rows:
+        _writer_text(row, 'candidate_id', 'target_id', 'anchor_id')
+        _writer_identity(conn, row, candidate=True, standalone=standalone)
+        for key in ('left_len_nt', 'right_len_nt'):
+            _writer_int(row, key, minimum=1)
+        for key in ('pass_cheap', 'pass_pair', 'screening_eligible', 'screening_complete',
+                    'tile_screen_pass', 'left_screen_pass', 'right_screen_pass',
+                    'blast_screen_pass', 'off_target_risk_flag'):
+            _writer_int(row, key, maximum=1)
+        for key in ('bowtie_hit_count', 'bowtie_full_length_hit_count',
+                    'left_safe_max_len_nt', 'right_safe_max_len_nt', 'aggregate_hit_count'):
+            _writer_int(row, key)
+        for key in ('left_shortest_hit_count', 'right_shortest_hit_count',
+                    'left_longest_hit_count', 'right_longest_hit_count'):
+            _writer_int(row, key, minimum=-1)
+        _writer_int(row, 'min_mismatch_count', nullable=True)
+        if row['screening_eligible'] != row['pass_pair']:
+            raise ValueError('Inconsistent candidate screening eligibility')
+        expected = int(all(row[key] == 1 for key in (
+            'screening_complete', 'tile_screen_pass', 'left_screen_pass', 'right_screen_pass')))
+        if row['blast_screen_pass'] != expected:
+            raise ValueError('Inconsistent candidate BLAST decision')
+        aggregate = row['bowtie_hit_count']
+        risk = 0
+        if row['screening_complete']:
+            aggregate += int(row['blast_screen_pass'] == 0)
+            risk = int(row['tile_screen_pass'] == 0 or row['blast_screen_pass'] == 0)
+        if (row['bowtie_full_length_hit_count'] != row['bowtie_hit_count']
+                or row['aggregate_hit_count'] != aggregate
+                or row['off_target_risk_flag'] != risk):
+            raise ValueError('Inconsistent candidate count/risk summary')
+    _execute_score_batch(conn,
         """
         INSERT OR REPLACE INTO candidate_eval (
             candidate_id,
@@ -992,11 +2236,9 @@ def _insert_candidate_eval_rows(conn: sqlite3.Connection, eval_rows: list[dict[s
             blast_screen_pass,
             aggregate_hit_count,
             min_mismatch_count,
-            off_target_risk_flag,
-            rank_score,
-            rank_order
+            off_target_risk_flag
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
             (
@@ -1024,8 +2266,6 @@ def _insert_candidate_eval_rows(conn: sqlite3.Connection, eval_rows: list[dict[s
                 row["aggregate_hit_count"],
                 row["min_mismatch_count"],
                 row["off_target_risk_flag"],
-                row["rank_score"],
-                row["rank_order"],
             )
             for row in eval_rows
         ],
@@ -1061,8 +2301,6 @@ def _write_candidate_eval_tsv(path: Path, eval_rows: list[dict[str, object]]) ->
                 "aggregate_hit_count",
                 "min_mismatch_count",
                 "off_target_risk_flag",
-                "rank_score",
-                "rank_order",
             ]
         )
         for row in eval_rows:
@@ -1091,8 +2329,6 @@ def _write_candidate_eval_tsv(path: Path, eval_rows: list[dict[str, object]]) ->
                     row["aggregate_hit_count"],
                     row["min_mismatch_count"],
                     row["off_target_risk_flag"],
-                    row["rank_score"],
-                    row["rank_order"],
                 ]
             )
 
@@ -1221,7 +2457,7 @@ def _run_primer3_boulder_records(
                 payload_lines.append(f"{key}={value}")
             payload_lines.append("=")
         payload = "\n".join(payload_lines) + "\n"
-        completed = subprocess.run(
+        completed = run_recorded(
             [primer3_executable],
             input=payload,
             capture_output=True,
@@ -1239,18 +2475,46 @@ def _run_primer3_boulder_records(
     return results
 
 
-def _build_primer3_check_record(record_id: str, left_seq: str, right_seq: str) -> dict[str, str]:
+def _build_primer3_check_record(
+    record_id: str,
+    left_seq: str,
+    right_seq: str,
+    primer3_cfg: dict[str, float | None] | None = None,
+) -> dict[str, str]:
     template = f"{left_seq}{'A' * 8}{_reverse_complement(right_seq)}"
-    return {
+    left_len = len(str(left_seq))
+    right_len = len(str(right_seq))
+    cfg = dict(primer3_cfg or {})
+    record = {
         "SEQUENCE_ID": record_id,
         "SEQUENCE_TEMPLATE": template,
         "SEQUENCE_PRIMER": str(left_seq),
         "SEQUENCE_PRIMER_REVCOMP": str(right_seq),
         "PRIMER_TASK": "check_primers",
         "PRIMER_EXPLAIN_FLAG": "1",
+        "PRIMER_MIN_SIZE": str(min(left_len, right_len)),
+        "PRIMER_OPT_SIZE": str(round((left_len + right_len) / 2)),
+        "PRIMER_MAX_SIZE": str(max(left_len, right_len)),
         "PRIMER_THERMODYNAMIC_OLIGO_ALIGNMENT": "1",
         "PRIMER_THERMODYNAMIC_TEMPLATE_ALIGNMENT": "0",
     }
+    if cfg.get("tm_min") is not None:
+        record["PRIMER_MIN_TM"] = str(cfg["tm_min"])
+    if cfg.get("tm_pref") is not None:
+        record["PRIMER_OPT_TM"] = str(cfg["tm_pref"])
+    if cfg.get("tm_max") is not None:
+        record["PRIMER_MAX_TM"] = str(cfg["tm_max"])
+    chemistry_tags = {
+        "salt_monovalent_mM": "PRIMER_SALT_MONOVALENT",
+        "salt_divalent_mM": "PRIMER_SALT_DIVALENT",
+        "dntp_mM": "PRIMER_DNTP_CONC",
+        "dna_concentration_nM": "PRIMER_DNA_CONC",
+        "tm_formula": "PRIMER_TM_FORMULA",
+        "salt_corrections": "PRIMER_SALT_CORRECTIONS",
+    }
+    for key, tag in chemistry_tags.items():
+        record[tag] = str(cfg.get(key, PRIMER3_CHEMISTRY[key]))
+    return record
 
 
 
@@ -1339,6 +2603,7 @@ def _build_candidate_primer3_rows(
                 f"BASE::{candidate_id}",
                 left_probe_seq,
                 right_probe_seq,
+                primer3_cfg,
             )
         )
 
@@ -1521,10 +2786,54 @@ def _build_candidate_primer3_rows(
     return rows, summary
 
 
-def _insert_candidate_primer3_rows(conn: sqlite3.Connection, rows: list[dict[str, object]]) -> None:
+def _insert_candidate_primer3_rows(conn: sqlite3.Connection, rows: list[dict[str, object]],
+                                  *, run_id: str, diagnostics=None,
+                                  standalone: bool = False) -> None:
+    from split_probe_designer.primer3_diagnostics import prepare_batch, batch_transaction
+    normalized, metadata = prepare_batch(rows, run_id, _is_valid_primer3_metric, diagnostics)
+    declared_runs = {item[0] for item in conn.execute('SELECT run_id FROM provenance_run_identity')}
+    child_count = conn.execute('SELECT count(*) FROM child_candidate').fetchone()[0]
+    if standalone:
+        if declared_runs or child_count:
+            raise ValueError('Primer3 standalone mode requires no run or candidate parents')
+    elif declared_runs != {run_id}:
+        raise ValueError('Primer3 production run identity is missing or mismatched')
+    trace_targets = dict(conn.execute(
+        'SELECT candidate_id,target_id FROM provenance_candidate_trace WHERE run_id=?', (run_id,)))
+    existing = {row[0] for row in conn.execute('SELECT candidate_id FROM candidate_primer3_eval')}
+    for row in rows:
+        if not standalone:
+            parent = conn.execute(
+                'SELECT target_id,anchor_id FROM child_candidate WHERE candidate_id=?',
+                (row['candidate_id'],),
+            ).fetchone()
+            if parent is None:
+                raise ValueError('Primer3 candidate parent is missing')
+            if (row['target_id'], row['anchor_id']) != tuple(parent):
+                raise ValueError('Primer3 candidate target/anchor parent mismatch')
+        if row['candidate_id'] in existing:
+            raise ValueError('Primer3 candidate already persisted')
+        if row['candidate_id'] in trace_targets and trace_targets[row['candidate_id']] != row['target_id']:
+            raise ValueError('Primer3 provenance target identity mismatch')
+    if not rows:
+        return
+    with batch_transaction(conn):
+        _insert_candidate_primer3_values(conn, normalized)
+        conn.executemany(
+            '''INSERT INTO provenance_candidate_trace
+               (run_id,candidate_id,target_id,primer3_summary_json,trace_status)
+               VALUES (?,?,?,?, 'PRIMER3_PERSISTED')
+               ON CONFLICT(run_id,candidate_id) DO UPDATE SET
+               primer3_summary_json=excluded.primer3_summary_json''',
+            [(run_id, row['candidate_id'], row['target_id'], payload)
+             for row, payload in zip(rows, metadata)],
+        )
+
+
+def _insert_candidate_primer3_values(conn, rows):
     conn.executemany(
         """
-        INSERT OR REPLACE INTO candidate_primer3_eval (
+        INSERT INTO candidate_primer3_eval (
             candidate_id,
             target_id,
             anchor_id,
@@ -1571,10 +2880,24 @@ def _insert_candidate_primer3_rows(conn: sqlite3.Connection, rows: list[dict[str
     )
 
 
-def _insert_display_candidate_subset_rows(conn: sqlite3.Connection, rows: list[dict[str, object]]) -> None:
-    conn.executemany(
+def _insert_display_candidate_subset_rows(
+    conn: sqlite3.Connection,
+    rows: list[dict[str, object]],
+    *,
+    standalone: bool = False,
+) -> None:
+    # Validate the whole batch before SQLite can coerce NaN to NULL.
+    _validate_unique_score_rows(rows, require_rank=True)
+    for row in rows:
+        _validate_selected_candidate(row, require_rank=True)
+        _writer_identity(
+            conn, row, candidate=True, require_anchor=False, standalone=standalone,
+        )
+        if not isinstance(row.get("selection_reason"), str) or not row["selection_reason"].strip():
+            raise ScientificScoreError("Missing selected candidate selection_reason")
+    _execute_score_batch(conn,
         """
-        INSERT OR REPLACE INTO display_candidate_subset (
+        INSERT INTO display_candidate_subset (
             candidate_id,
             target_id,
             rank_index,
@@ -1607,10 +2930,21 @@ def _insert_display_candidate_subset_rows(conn: sqlite3.Connection, rows: list[d
 
 
 # [P313/P314] begin
-def _insert_candidate_score_rows(conn: sqlite3.Connection, rows: list[dict[str, object]]) -> None:
-    conn.executemany(
+def _insert_candidate_score_rows(
+    conn: sqlite3.Connection,
+    rows: list[dict[str, object]],
+    *,
+    standalone: bool = False,
+) -> None:
+    _validate_unique_score_rows(rows)
+    for row in rows:
+        _validate_candidate_score(row)
+        _writer_identity(
+            conn, row, candidate=True, require_anchor=False, standalone=standalone,
+        )
+    _execute_score_batch(conn,
         """
-        INSERT OR REPLACE INTO candidate_score (
+        INSERT INTO candidate_score (
             candidate_id,
             target_id,
             eligible_for_ranking,
@@ -1674,8 +3008,19 @@ def _update_candidate_score_structure_result(
     opposed to a per-candidate engine error) -- see the
     history_db_path-missing branch in main().
     """
+    if not isinstance(candidate_id, str) or not candidate_id.strip():
+        raise ScientificScoreError("Missing structure score candidate_id")
+    if structure_status not in ("completed", "engine_failed"):
+        raise ScientificScoreError("Invalid structure update status")
+    values = {"structure_component_score": structure_component_score,
+              "structure_adjusted_score": structure_adjusted_score}
+    for key, maximum in (("structure_component_score", 1), ("structure_adjusted_score", 100)):
+        if structure_status == "completed":
+            _require_selected_number(values, key, minimum=0, maximum=maximum)
+        elif values[key] is not None:
+            raise ScientificScoreError("Failed structure QC must have NULL structure scores")
     if component_weights_json is not None:
-        conn.execute(
+        cursor = conn.execute(
             """
             UPDATE candidate_score
             SET structure_status = ?,
@@ -1696,7 +3041,7 @@ def _update_candidate_score_structure_result(
             ),
         )
     else:
-        conn.execute(
+        cursor = conn.execute(
             """
             UPDATE candidate_score
             SET structure_status = ?,
@@ -1714,6 +3059,10 @@ def _update_candidate_score_structure_result(
                 candidate_id,
             ),
         )
+    if cursor.rowcount != 1:
+        raise ScientificScoreError(
+            f"Structure score update affected {cursor.rowcount} rows for candidate_id={candidate_id!r}"
+        )
 # [P313/P314] end
 
 
@@ -1721,11 +3070,32 @@ def _update_candidate_score_structure_result(
 def _primer3_cfg_from_run_context(run_context: dict[str, object]) -> dict[str, float | None]:
     design_defaults_snapshot = dict((run_context or {}).get("design_defaults_snapshot") or {})
     primer3_cfg = dict(design_defaults_snapshot.get("primer3") or {})
-    return {
+    resolved = {
         "tm_min": _to_float_or_none(primer3_cfg.get("tm_min")),
         "tm_pref": _to_float_or_none(primer3_cfg.get("tm_pref")),
         "tm_max": _to_float_or_none(primer3_cfg.get("tm_max")),
     }
+    resolved.update({key: primer3_cfg.get(key, value) for key, value in PRIMER3_CHEMISTRY.items()})
+    return resolved
+
+
+def _value_or_default(raw: dict[str, object], key: str, default: object) -> object:
+    value = raw.get(key, default)
+    return default if value is None or value == "" else value
+
+
+def _int_config_value(raw: dict[str, object], key: str, default: int, *, min_value: int | None = None) -> int:
+    value = int(_value_or_default(raw, key, default))
+    if min_value is not None and value < min_value:
+        raise ValueError(f"{key} must be >= {min_value}; got {value}.")
+    return value
+
+
+def _float_config_value(raw: dict[str, object], key: str, default: float, *, min_value: float | None = None) -> float:
+    value = float(_value_or_default(raw, key, default))
+    if min_value is not None and value < min_value:
+        raise ValueError(f"{key} must be >= {min_value}; got {value}.")
+    return value
 
 
 def _to_float_or_none(value: object) -> float | None:
@@ -1776,6 +3146,9 @@ def _extract_primer3_tm_metrics(
 
 
 def _tm_group_key(row: dict[str, object]) -> tuple[str, str, int]:
+    candidate_id = str(row.get("candidate_id") or "")
+    if not candidate_id:
+        raise ValueError("Tm filtering requires candidate_id for every row.")
     return (
         str(row.get("target_id") or ""),
         str(row.get("anchor_id") or ""),
@@ -1784,7 +3157,11 @@ def _tm_group_key(row: dict[str, object]) -> tuple[str, str, int]:
 
 
 def _tm_left_key(row: dict[str, object]) -> tuple[object, ...]:
+    candidate_id = str(row.get("candidate_id") or "")
+    if not candidate_id:
+        raise ValueError("Tm filtering requires candidate_id for every row.")
     return (
+        candidate_id,
         str(row.get("target_id") or ""),
         str(row.get("anchor_id") or ""),
         int(row.get("gap_nt") or 0),
@@ -1796,7 +3173,11 @@ def _tm_left_key(row: dict[str, object]) -> tuple[object, ...]:
 
 
 def _tm_right_key(row: dict[str, object]) -> tuple[object, ...]:
+    candidate_id = str(row.get("candidate_id") or "")
+    if not candidate_id:
+        raise ValueError("Tm filtering requires candidate_id for every row.")
     return (
+        candidate_id,
         str(row.get("target_id") or ""),
         str(row.get("anchor_id") or ""),
         int(row.get("gap_nt") or 0),
@@ -1955,6 +3336,9 @@ def _apply_tm_filters_and_preference(
 def _weighted_interval_schedule_rows(rows: list[dict[str, object]]) -> list[dict[str, object]]:
     if not rows:
         return []
+    for row in rows:
+        _require_finite_scores(**{key: row.get(key) for key in
+                                 ('selection_score', 'subset_weight', 'subset_penalty')})
 
     ordered_rows = sorted(
         (dict(row) for row in rows),
@@ -1976,7 +3360,7 @@ def _weighted_interval_schedule_rows(rows: list[dict[str, object]]) -> list[dict
         best = -1
         while lo <= hi:
             mid = (lo + hi) // 2
-            if ends[mid] <= start:
+            if ends[mid] < start:
                 best = mid
                 lo = mid + 1
             else:
@@ -1989,6 +3373,7 @@ def _weighted_interval_schedule_rows(rows: list[dict[str, object]]) -> list[dict
         row = ordered_rows[idx - 1]
         include_weight = float(row.get("subset_weight") or 0.0) + dp[prev_compatible[idx - 1] + 1]
         exclude_weight = dp[idx - 1]
+        _require_finite_scores(schedule_total=include_weight)
         dp[idx] = include_weight if include_weight > exclude_weight else exclude_weight
 
     selected_reversed: list[dict[str, object]] = []
@@ -2097,6 +3482,7 @@ def _select_qc_candidate_subset(
             component_weights,
             mandatory_components=("tm", "primer3", "repeat"),
         )
+        _require_finite_scores(selection_score=selection_score)
 
         ranked = dict(row)
         ranked["tile_start_1based"] = tile_start
@@ -2148,6 +3534,14 @@ def _select_qc_candidate_subset(
 
     for target_id in sorted(grouped_by_target):
         dp_selected_rows.extend(_weighted_interval_schedule_rows(grouped_by_target[target_id]))
+
+    _validate_unique_score_rows(dp_selected_rows)
+    for row in dp_selected_rows:
+        _validate_selected_candidate(row, require_rank=False)
+        for key in ("subset_weight", "subset_penalty"):
+            _require_selected_number(row, key, minimum=0, maximum=100)
+        for key in ("tm_component_score", "primer3_component_score", "repeat_component_score"):
+            _require_selected_number(row, key, minimum=0, maximum=1)
 
     # [P313/P314] Rank purely by selection_score (eligible-only population,
     # DESC, candidate_id ASC tie-break) -- this determines both which
@@ -2257,7 +3651,7 @@ def _collect_tile_screen_rows(child_rows: list[dict[str, object]]) -> list[dict[
                 "left_len_nt": int(row["left_len_nt"]),
                 "right_len_nt": int(row["right_len_nt"]),
                 "gap_nt": gap_nt,
-                "tile_sequence": f"{row['left_seq']}{'N' * gap_nt}{row['right_seq']}",
+                "tile_sequence": f"{row['right_seq']}{'N' * gap_nt}{row['left_seq']}",
             }
 
     rows: list[dict[str, object]] = []
@@ -2319,8 +3713,31 @@ def _write_tile_bowtie_screen_tsv(path: Path, rows: list[dict[str, object]]) -> 
             )
 
 
-def _insert_tile_bowtie_screen_rows(conn: sqlite3.Connection, rows: list[dict[str, object]]) -> None:
-    conn.executemany(
+def _insert_tile_bowtie_screen_rows(
+    conn: sqlite3.Connection,
+    rows: list[dict[str, object]],
+    *,
+    standalone: bool = False,
+) -> None:
+    for row in rows:
+        _writer_text(row, 'tile_group_id', 'target_id', 'anchor_id', 'candidate_id')
+        _writer_identity(conn, row, candidate=True, standalone=standalone)
+        for key in ('left_len_nt', 'right_len_nt', 'tile_len_nt'):
+            _writer_int(row, key, minimum=1)
+        _writer_int(row, 'gap_nt')
+        _writer_int(row, 'tile_pass', maximum=1)
+        _writer_int(row, 'tile_hit_count', minimum=-1)
+        if row['tile_len_nt'] != row['left_len_nt'] + row['right_len_nt'] + row['gap_nt']:
+            raise ValueError('Inconsistent tile length')
+        if row['screening_status'] == 'pending':
+            valid = row['tile_hit_count'] == -1 and row['tile_pass'] == 0
+        else:
+            expected = int(row['tile_hit_count'] <= 1)
+            valid = (row['tile_hit_count'] >= 0 and row['tile_pass'] == expected
+                     and row['screening_status'] == ('accept_tile' if expected else 'reject_tile'))
+        if not valid:
+            raise ValueError('Inconsistent tile screening status/count/decision')
+    _execute_score_batch(conn,
         """
         INSERT OR REPLACE INTO tile_bowtie_screen (
             tile_group_id,
@@ -2459,6 +3876,7 @@ def _is_full_length_exact_half_screen_hit(row: dict[str, object]) -> bool:
 
 
 def _blast_hit_count_by_query(hits: list[dict[str, object]]) -> dict[str, int]:
+    """Legacy exact-HSP comparison helper; new screening uses assess_blast_loci."""
     counts: dict[str, int] = {}
     for row in hits:
         if not _is_full_length_exact_half_screen_hit(row):
@@ -2586,8 +4004,41 @@ def _write_half_blast_screen_tsv(path: Path, rows: list[dict[str, object]]) -> N
             )
 
 
-def _insert_half_blast_screen_rows(conn: sqlite3.Connection, rows: list[dict[str, object]]) -> None:
-    conn.executemany(
+def _insert_half_blast_screen_rows(
+    conn: sqlite3.Connection,
+    rows: list[dict[str, object]],
+    *,
+    standalone: bool = False,
+) -> None:
+    for row in rows:
+        _writer_text(row, 'half_group_id', 'target_id', 'anchor_id')
+        _writer_identity(conn, row, standalone=standalone)
+        if row['query_side'] not in ('L', 'R'):
+            raise ValueError('Invalid half query side')
+        for key in ('shortest_len_nt', 'longest_len_nt'):
+            _writer_int(row, key, minimum=1)
+        for key in ('shortest_pass', 'longest_pass'):
+            _writer_int(row, key, maximum=1)
+        for key in ('shortest_hit_count', 'longest_hit_count'):
+            _writer_int(row, key, minimum=-1)
+        for key in ('safe_max_len_nt', 'backoff_test_count'):
+            _writer_int(row, key)
+        shortest, longest, safe = (row[key] for key in ('shortest_len_nt', 'longest_len_nt', 'safe_max_len_nt'))
+        if shortest > longest or (safe != 0 and not shortest <= safe <= longest):
+            raise ValueError('Inconsistent half lengths')
+        state = (row['screening_stage'], row['screening_status'])
+        if state == ('pending', 'pending'):
+            valid = (row['shortest_hit_count'] == row['longest_hit_count'] == -1
+                     and row['shortest_pass'] == row['longest_pass'] == safe == 0)
+        elif state == ('direct_all_lengths', 'direct_assessed'):
+            valid = row['shortest_hit_count'] >= 0 and row['longest_hit_count'] >= 0
+        else:
+            valid = False
+        if not valid:
+            raise ValueError('Invalid half screening status/count')
+        # A persisted summary lacks the configured locus limit and per-length
+        # ledger: never infer PASS from hit_count <= 1 or safe_max here.
+    _execute_score_batch(conn,
         """
         INSERT OR REPLACE INTO half_blast_screen (
             half_group_id,
@@ -2636,177 +4087,78 @@ def _representative_blast_screen(
     blast_defaults: dict[str, object],
     output_dir: Path,
     half_screen_rows: list[dict[str, object]],
-) -> tuple[list[dict[str, object]], dict[str, object]]:
-    shortest_fasta = output_dir / "blast_short_shortest_screen.fasta"
-    shortest_raw = output_dir / "blast_short_shortest_raw.tsv"
-    shortest_stderr = output_dir / "blast_short_shortest_stderr.log"
-
-    longest_fasta = output_dir / "blast_short_longest_screen.fasta"
-    longest_raw = output_dir / "blast_short_longest_raw.tsv"
-    longest_stderr = output_dir / "blast_short_longest_stderr.log"
-
-    backoff_fasta = output_dir / "blast_short_backoff_screen.fasta"
-    backoff_raw = output_dir / "blast_short_backoff_raw.tsv"
-    backoff_stderr = output_dir / "blast_short_backoff_stderr.log"
-
-    combined_hits_path = output_dir / "blast_short_hits.tsv"
-    half_summary_path = output_dir / "half_blast_screen.tsv"
-
-    combined_hit_rows: list[dict[str, object]] = []
-
-    # stage 1: shortest
-    shortest_records = [
-        (_make_half_screen_query_id(str(row["half_group_id"]), int(row["shortest_len_nt"])),
-         str(row["length_to_seq"][int(row["shortest_len_nt"])]))
+) -> tuple[list[dict[str, object]], list[dict[str, object]], dict[str, object]]:
+    # Every nested arm length is assessed directly; percentage gates are not monotone.
+    records = [
+        (_make_half_screen_query_id(str(row["half_group_id"]), int(length)), str(sequence))
         for row in half_screen_rows
+        for length, sequence in sorted(row["length_to_seq"].items())
     ]
-    _write_fasta_records(shortest_fasta, shortest_records)
-    shortest_completed = _run_blast_short(
-        blastn_executable=blastn_executable,
-        blast_db_prefix=blast_db_prefix,
-        targets_fasta=shortest_fasta,
-        out_path=shortest_raw,
-        stderr_path=shortest_stderr,
-        search_defaults=blast_defaults,
-    )
-    if shortest_completed.returncode != 0:
-        raise RuntimeError(f"BLAST shortest screening failed with returncode={shortest_completed.returncode}")
-
-    shortest_hits, _ = _parse_blast_hits_tsv(shortest_raw)
-    shortest_counts = _blast_hit_count_by_query(shortest_hits)
-    combined_hit_rows.extend(_build_half_screen_blast_hit_rows(hits=shortest_hits, screen_stage="shortest"))
-
-    pending_longest: list[dict[str, object]] = []
-    for row in half_screen_rows:
-        query_id = _make_half_screen_query_id(str(row["half_group_id"]), int(row["shortest_len_nt"]))
-        hit_count = int(shortest_counts.get(query_id, 0))
-        row["shortest_hit_count"] = hit_count
-        row["shortest_pass"] = 1 if hit_count <= 1 else 0
-        if row["shortest_pass"] == 0:
-            row["safe_max_len_nt"] = 0
-            row["screening_stage"] = "shortest"
-            row["screening_status"] = "reject_shortest"
-            row["longest_hit_count"] = -1
-            row["longest_pass"] = 0
-        else:
-            pending_longest.append(row)
-
-    # stage 2: longest
-    pending_backoff: list[dict[str, object]] = []
-    if pending_longest:
-        longest_records = [
-            (_make_half_screen_query_id(str(row["half_group_id"]), int(row["longest_len_nt"])),
-             str(row["length_to_seq"][int(row["longest_len_nt"])]))
-            for row in pending_longest
-        ]
-        _write_fasta_records(longest_fasta, longest_records)
-        longest_completed = _run_blast_short(
-            blastn_executable=blastn_executable,
-            blast_db_prefix=blast_db_prefix,
-            targets_fasta=longest_fasta,
-            out_path=longest_raw,
-            stderr_path=longest_stderr,
+    query_path = output_dir / "blast_short_shortest_screen.fasta"
+    raw_path = output_dir / "blast_short_shortest_raw.tsv"
+    stderr_path = output_dir / "blast_short_shortest_stderr.log"
+    _write_fasta_records(query_path, records)
+    command = []
+    if records:
+        completed = _run_blast_short(
+            blastn_executable=blastn_executable, blast_db_prefix=blast_db_prefix,
+            targets_fasta=query_path, out_path=raw_path, stderr_path=stderr_path,
             search_defaults=blast_defaults,
         )
-        if longest_completed.returncode != 0:
-            raise RuntimeError(f"BLAST longest screening failed with returncode={longest_completed.returncode}")
-
-        longest_hits, _ = _parse_blast_hits_tsv(longest_raw)
-        longest_counts = _blast_hit_count_by_query(longest_hits)
-        combined_hit_rows.extend(_build_half_screen_blast_hit_rows(hits=longest_hits, screen_stage="longest"))
-
-        for row in pending_longest:
-            query_id = _make_half_screen_query_id(str(row["half_group_id"]), int(row["longest_len_nt"]))
-            hit_count = int(longest_counts.get(query_id, 0))
-            row["longest_hit_count"] = hit_count
-            row["longest_pass"] = 1 if hit_count <= 1 else 0
-            if row["longest_pass"] == 1:
-                row["safe_max_len_nt"] = int(row["longest_len_nt"])
-                row["screening_stage"] = "longest"
-                row["screening_status"] = "accept_longest"
-            else:
-                row["screening_stage"] = "backoff"
-                row["screening_status"] = "backoff_pending"
-                pending_backoff.append(row)
+        command = list(getattr(completed, "spd_command", []))
+        if completed.returncode != 0:
+            raise RuntimeError(f"BLAST half screening failed with returncode={completed.returncode}")
+        hits, parse_summary = _parse_blast_hits_tsv(raw_path)
     else:
-        _write_fasta_records(longest_fasta, [])
-        _write_text(longest_raw, "")
-        _write_text(longest_stderr, "")
-
-    # stage 3: backoff on failed longest only
-    if pending_backoff:
-        backoff_records: list[tuple[str, str]] = []
-        for row in pending_backoff:
-            lengths = sorted(int(k) for k in row["length_to_seq"].keys())
-            query_lengths = [length for length in lengths if int(row["shortest_len_nt"]) < length < int(row["longest_len_nt"])]
-            row["backoff_test_count"] = len(query_lengths)
-            for length in query_lengths:
-                backoff_records.append(
-                    (
-                        _make_half_screen_query_id(str(row["half_group_id"]), int(length)),
-                        str(row["length_to_seq"][int(length)]),
-                    )
-                )
-
-        _write_fasta_records(backoff_fasta, backoff_records)
-        backoff_completed = _run_blast_short(
-            blastn_executable=blastn_executable,
-            blast_db_prefix=blast_db_prefix,
-            targets_fasta=backoff_fasta,
-            out_path=backoff_raw,
-            stderr_path=backoff_stderr,
-            search_defaults=blast_defaults,
-        )
-        if backoff_completed.returncode != 0:
-            raise RuntimeError(f"BLAST backoff screening failed with returncode={backoff_completed.returncode}")
-
-        backoff_hits, _ = _parse_blast_hits_tsv(backoff_raw)
-        backoff_counts = _blast_hit_count_by_query(backoff_hits)
-        combined_hit_rows.extend(_build_half_screen_blast_hit_rows(hits=backoff_hits, screen_stage="backoff"))
-
-        for row in pending_backoff:
-            lengths = sorted(int(k) for k in row["length_to_seq"].keys())
-            safe_lengths = [int(row["shortest_len_nt"])]
-            for length in lengths:
-                if length <= int(row["shortest_len_nt"]):
-                    continue
-                if length >= int(row["longest_len_nt"]):
-                    continue
-                query_id = _make_half_screen_query_id(str(row["half_group_id"]), int(length))
-                hit_count = int(backoff_counts.get(query_id, 0))
-                if hit_count <= 1:
-                    safe_lengths.append(int(length))
-            row["safe_max_len_nt"] = max(safe_lengths) if safe_lengths else int(row["shortest_len_nt"])
-            row["screening_status"] = "accept_backoff"
-    else:
-        _write_fasta_records(backoff_fasta, [])
-        _write_text(backoff_raw, "")
-        _write_text(backoff_stderr, "")
-
-    _write_half_screen_blast_hits_tsv(combined_hits_path, combined_hit_rows)
-    _write_half_blast_screen_tsv(half_summary_path, half_screen_rows)
-
-    summary = {
-        "half_group_count": len(half_screen_rows),
-        "shortest_reject_count": sum(1 for row in half_screen_rows if row["screening_status"] == "reject_shortest"),
-        "longest_accept_count": sum(1 for row in half_screen_rows if row["screening_status"] == "accept_longest"),
-        "backoff_accept_count": sum(1 for row in half_screen_rows if row["screening_status"] == "accept_backoff"),
-        "combined_hit_row_count": len(combined_hit_rows),
-        "artifacts": [
-            "blast_short_shortest_screen.fasta",
-            "blast_short_shortest_raw.tsv",
-            "blast_short_shortest_stderr.log",
-            "blast_short_longest_screen.fasta",
-            "blast_short_longest_raw.tsv",
-            "blast_short_longest_stderr.log",
-            "blast_short_backoff_screen.fasta",
-            "blast_short_backoff_raw.tsv",
-            "blast_short_backoff_stderr.log",
-            "blast_short_hits.tsv",
-            "half_blast_screen.tsv",
-        ],
+        _write_text(raw_path, "")
+        _write_text(stderr_path, "")
+        hits, parse_summary = [], {"total_hits": 0}
+    decisions = assess_blast_loci(hits, {query: len(seq) for query, seq in records}, blast_defaults)
+    evidence = {
+        "policy_version": BLAST_LOCUS_POLICY_VERSION,
+        "effective_settings": blast_locus_settings(blast_defaults),
+        "command": command,
+        "tool_identity": _tool_version_capture(blastn_executable, ["-version"]),
+        "raw_artifact": raw_path.name, "raw_sha256": _file_sha256(raw_path),
+        "raw_retention_status": "PERSISTED", "queries": decisions,
+        "legacy_max_hsps_ignored": blast_defaults.get("max_hsps", 1),
+        "subject_report_limit": BLAST_SUBJECT_REPORT_LIMIT,
+        "on_target_assigned": False,
     }
-    return half_screen_rows, combined_hit_rows, summary
+    _write_json(output_dir / "blast_locus_decisions.json", evidence)
+    if any(item["decision"] == "INDETERMINATE" for item in decisions.values()):
+        raise ValueError("BLAST locus decision INDETERMINATE; see blast_locus_decisions.json")
+    for row in half_screen_rows:
+        per_length = {
+            int(length): decisions[_make_half_screen_query_id(str(row["half_group_id"]), int(length))]
+            for length in row["length_to_seq"]
+        }
+        row["length_decisions"] = per_length
+        for label in ("shortest", "longest"):
+            item = per_length[int(row[f"{label}_len_nt"])]
+            row[f"{label}_hit_count"] = item["qualifying_genomic_locus_count"]
+            row[f"{label}_pass"] = int(item["decision"] == "PASS")
+        accepted = [length for length, item in per_length.items() if item["decision"] == "PASS"]
+        row["safe_max_len_nt"] = max(accepted, default=0)  # Compatibility summary only.
+        row["backoff_test_count"] = 0
+        row["screening_stage"] = "direct_all_lengths"
+        row["screening_status"] = "direct_assessed"
+    combined = _build_half_screen_blast_hit_rows(hits=hits, screen_stage="direct_all_lengths")
+    _write_half_screen_blast_hits_tsv(output_dir / "blast_short_hits.tsv", combined)
+    _write_half_blast_screen_tsv(output_dir / "half_blast_screen.tsv", half_screen_rows)
+    summary = {
+        "half_group_count": len(half_screen_rows), "query_count": len(decisions),
+        "combined_hit_row_count": len(combined), "f5_policy_version": BLAST_LOCUS_POLICY_VERSION,
+        "effective_settings": blast_locus_settings(blast_defaults),
+        "on_target_attribution": "NOT_REQUIRED_NOT_ASSIGNED",
+        "decision_evidence": "blast_locus_decisions.json",
+        "stage_evidence": [{"stage": "direct_all_lengths", "command": command,
+                            "raw_artifact": raw_path.name, "parsed_row_count": len(hits),
+                            "parse_summary": parse_summary}],
+        "artifacts": [query_path.name, raw_path.name, stderr_path.name, "blast_short_hits.tsv",
+                      "half_blast_screen.tsv", "blast_locus_decisions.json"],
+    }
+    return half_screen_rows, combined, summary
 
 
 def _read_fasta_records(path: Path) -> list[dict[str, str]]:
@@ -3072,19 +4424,33 @@ def _detect_repeat_motif(
 def _candidate_generation_config(run_context: dict) -> dict[str, object]:
     raw = dict((run_context.get("design_defaults_snapshot") or {}).get("candidate_generation") or run_context.get("candidate_generation") or {})
     return {
-        "gap_nt": int(raw.get("gap_nt", 2) or 2),
-        "anchor_step_nt": int(raw.get("anchor_step_nt", 1) or 1),
-        "half_len_min_nt": int(raw.get("half_len_min_nt", 18) or 18),
-        "half_len_max_nt": int(raw.get("half_len_max_nt", 23) or 23),
-        "gc_min_fraction": float(raw.get("gc_min_fraction", 0.40) or 0.40),
-        "gc_max_fraction": float(raw.get("gc_max_fraction", 0.65) or 0.65),
-        "max_homopolymer_nt": int(raw.get("max_homopolymer_nt", 4) or 4),
-        "low_complexity_entropy_min": float(raw.get("low_complexity_entropy_min", 1.50) or 1.50),
-        "repeat_motif_min_repeats_2mer": int(raw.get("repeat_motif_min_repeats_2mer", 4) or 4),
-        "repeat_motif_min_repeats_3mer": int(raw.get("repeat_motif_min_repeats_3mer", 3) or 3),
-        "repeat_motif_min_repeats_4mer": int(raw.get("repeat_motif_min_repeats_4mer", 3) or 3),
+        "gap_nt": _int_config_value(raw, "gap_nt", 2, min_value=1),
+        "anchor_step_nt": _int_config_value(raw, "anchor_step_nt", 1, min_value=1),
+        "half_len_min_nt": _int_config_value(raw, "half_len_min_nt", 23, min_value=1),
+        "half_len_max_nt": _int_config_value(raw, "half_len_max_nt", 27, min_value=1),
+        "gc_min_fraction": _float_config_value(raw, "gc_min_fraction", 0.40, min_value=0.0),
+        "gc_max_fraction": _float_config_value(raw, "gc_max_fraction", 0.65, min_value=0.0),
+        "max_homopolymer_nt": _int_config_value(raw, "max_homopolymer_nt", 4, min_value=1),
+        "low_complexity_entropy_min": _float_config_value(raw, "low_complexity_entropy_min", 1.50, min_value=0.0),
+        "repeat_motif_min_repeats_2mer": _int_config_value(raw, "repeat_motif_min_repeats_2mer", 4, min_value=1),
+        "repeat_motif_min_repeats_3mer": _int_config_value(raw, "repeat_motif_min_repeats_3mer", 3, min_value=1),
+        "repeat_motif_min_repeats_4mer": _int_config_value(raw, "repeat_motif_min_repeats_4mer", 3, min_value=1),
     }
 
+
+def _validate_run_context_preflight(
+    run_context: dict,
+    *,
+    target_lengths: dict[str, int] | None = None,
+) -> None:
+    if not isinstance(run_context, dict):
+        raise ValueError("run_context.json must contain a JSON object.")
+
+    validate_snapshot(
+        run_context,
+        max_arm_length=PRIMER3_MAX_ARM_LENGTH_NT,
+        target_lengths=target_lengths,
+    )
 
 # [P313] begin
 SCORE_CONTRACT_VERSION = "weighted_score_v1"
@@ -3130,10 +4496,10 @@ def _score_contract_config(run_context: dict) -> dict[str, object]:
     # [P314] end
 
     return {
-        "tm_quality_weight": float(scoring.get("tm_quality_weight", 1.0) or 0.0),
-        "primer3_quality_weight": float(scoring.get("primer3_quality_weight", 1.0) or 0.0),
-        "repeat_quality_weight": float(scoring.get("repeat_quality_weight", 1.0) or 0.0),
-        "structure_quality_weight": float(scoring.get("structure_quality_weight", 1.0) or 0.0),
+        "tm_quality_weight": float(_value_or_default(scoring, "tm_quality_weight", 1.0)),
+        "primer3_quality_weight": float(_value_or_default(scoring, "primer3_quality_weight", 1.0)),
+        "repeat_quality_weight": float(_value_or_default(scoring, "repeat_quality_weight", 1.0)),
+        "structure_quality_weight": float(_value_or_default(scoring, "structure_quality_weight", 1.0)),
         "primer3_penalty_reference_max": primer3_reference_max,
         "primer3_normalization_method": primer3_normalization_method,
         "primer3_reference_basis": primer3_reference_basis,
@@ -3141,12 +4507,129 @@ def _score_contract_config(run_context: dict) -> dict[str, object]:
         # viennarna_adapter.py / rnastructure_adapter.py (_single_alert_level)
         # and never actually reachable from run_context. Now sourced from here
         # and passed through to the adapter config (see call site in main()).
-        "structure_alert_threshold": float(scoring.get("structure_alert_threshold", 3.0) or 3.0),
-        "structure_score_reference": float(structure_score_reference or 8.0),
+        "structure_alert_threshold": float(_value_or_default(scoring, "structure_alert_threshold", 3.0)),
+        "structure_score_reference": float(8.0 if structure_score_reference is None or structure_score_reference == "" else structure_score_reference),
     }
 
 
+class ScientificScoreError(ValueError):
+    """A calculated score is invalid; do not downgrade this to an engine warning."""
+
+
+def _validate_unique_score_rows(rows, *, require_rank=False):
+    identities = set()
+    ranks = set()
+    for row in rows:
+        for key in ("candidate_id", "target_id"):
+            if not isinstance(row.get(key), str) or not row[key].strip():
+                raise ScientificScoreError(f"Missing score row identity: {key}")
+        if row["candidate_id"] in identities:
+            raise ScientificScoreError("Duplicate candidate_id in score batch")
+        identities.add(row["candidate_id"])
+        if require_rank:
+            rank = row.get("rank_index")
+            if type(rank) is not int or rank < 1 or rank in ranks:
+                raise ScientificScoreError("Invalid or duplicate selected rank_index")
+            ranks.add(rank)
+
+
+def _validate_candidate_score(row):
+    eligible = row.get("eligible_for_ranking")
+    if type(eligible) is not int or eligible not in (0, 1):
+        raise ScientificScoreError("Score row requires eligible_for_ranking=0 or 1")
+    if eligible:
+        _require_selected_number(row, "selection_score", minimum=0, maximum=100)
+    elif row.get("selection_score") is not None:
+        raise ScientificScoreError("Ineligible candidate must have NULL selection_score")
+    for key in ("tm_component_score", "primer3_component_score", "repeat_component_score"):
+        if eligible or row.get(key) is not None:
+            _require_selected_number(row, key, minimum=0, maximum=1)
+    status = row.get("structure_status", "not_requested")
+    if status not in ("not_requested", "completed", "engine_failed"):
+        raise ScientificScoreError("Invalid structure_status")
+    for key, maximum in (("structure_component_score", 1), ("structure_adjusted_score", 100)):
+        if row.get(key) is not None:
+            _require_selected_number(row, key, minimum=0, maximum=maximum)
+            if not eligible or status != "completed":
+                raise ScientificScoreError("Structure scores require completed eligible QC")
+        elif status == "completed":
+            raise ScientificScoreError("Completed structure QC requires both structure scores")
+    for key, default in (("score_contract_version", SCORE_CONTRACT_VERSION), ("stage", "pre_structure")):
+        value = row.get(key, default)
+        if not isinstance(value, str) or not value.strip():
+            raise ScientificScoreError(f"Invalid score metadata: {key}")
+    for key in ("component_weights_json", "normalization_params_json"):
+        value = row.get(key, "{}")
+        def reject_constant(constant):
+            raise ValueError(f"Non-finite JSON constant {constant}")
+        try:
+            parsed = json.loads(value, parse_constant=reject_constant) if isinstance(value, str) else None
+        except (ValueError, TypeError) as exc:
+            raise ScientificScoreError(f"Invalid score metadata: {key}") from exc
+        if not isinstance(parsed, dict):
+            raise ScientificScoreError(f"Invalid score metadata: {key}")
+
+
+def _execute_score_batch(conn, sql, parameters):
+    if not parameters:
+        return
+    # An outer transaction prevents RELEASE from committing a direct helper call.
+    if not conn.in_transaction:
+        conn.execute("BEGIN")
+    conn.execute("SAVEPOINT score_batch")
+    try:
+        conn.executemany(sql, parameters)
+    except Exception:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO score_batch")
+            conn.execute("RELEASE score_batch")
+        raise
+    conn.execute("RELEASE score_batch")
+
+
+def _require_selected_number(row, key, *, minimum=None, maximum=None):
+    value = row.get(key)
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or (minimum is not None and value < minimum)
+            or (maximum is not None and value > maximum)):
+        raise ScientificScoreError(f"Invalid selected candidate {key}={value!r}")
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:
+        finite = False
+    if not finite:
+        raise ScientificScoreError(f"Non-finite selected candidate {key}={value!r}")
+    return value
+
+
+def _validate_selected_candidate(row, *, require_rank):
+    for key in ("candidate_id", "target_id"):
+        if not isinstance(row.get(key), str) or not row[key].strip():
+            raise ScientificScoreError(f"Missing selected candidate identity: {key}")
+    if type(row.get("eligible_for_ranking")) is not int or row["eligible_for_ranking"] != 1:
+        raise ScientificScoreError("Selected candidate must be eligible_for_ranking=1")
+    _require_selected_number(row, "selection_score", minimum=0, maximum=100)
+    # Primer3 penalty is a sum of validated TH metrics, not a percentage.
+    _require_selected_number(row, "primer3_penalty")
+    for key in ("tile_start_1based", "tile_end_1based"):
+        if type(row.get(key)) is not int or row[key] < 1:
+            raise ScientificScoreError(f"Invalid selected candidate coordinate: {key}")
+    if row["tile_end_1based"] < row["tile_start_1based"]:
+        raise ScientificScoreError("Selected candidate interval is reversed")
+    # The selector assigns ranks after scheduling; a supplied rank must still be valid.
+    if require_rank or "rank_index" in row:
+        if type(row.get("rank_index")) is not int or row["rank_index"] < 1:
+            raise ScientificScoreError("Invalid selected candidate rank_index")
+
+
+def _require_finite_scores(**values: float | None) -> None:
+    for name, value in values.items():
+        if value is not None and not math.isfinite(value):
+            raise ScientificScoreError(f'Non-finite scientific score: {name}={value!r}')
+
+
 def _clamp01(value: float) -> float:
+    _require_finite_scores(normalized_component=value)
     if value < 0.0:
         return 0.0
     if value > 1.0:
@@ -3166,6 +4649,7 @@ def _tm_arm_quality(
     _apply_tm_filters_and_preference). Grounded entirely in the existing
     tm_min/tm_pref/tm_max parameters -- no invented range.
     """
+    _require_finite_scores(tm=tm, tm_min=tm_min, tm_pref=tm_pref, tm_max=tm_max)
     if tm is None or tm_min is None or tm_pref is None or tm_max is None:
         return None
     if tm <= tm_pref:
@@ -3193,6 +4677,7 @@ def _tm_component_quality(
 
 
 def _primer3_component_quality(primer3_penalty: float | None, *, reference_max: float) -> float | None:
+    _require_finite_scores(primer3_penalty=primer3_penalty, reference_max=reference_max)
     if primer3_penalty is None or reference_max <= 0:
         return None
     return round(_clamp01(1.0 - float(primer3_penalty) / reference_max), 6)
@@ -3205,6 +4690,7 @@ _DINUCLEOTIDE_ENTROPY_MAX_BITS = 4.0
 
 
 def _repeat_arm_quality(entropy: float | None, *, entropy_min: float | None) -> float | None:
+    _require_finite_scores(entropy=entropy, entropy_min=entropy_min)
     if entropy is None or entropy_min is None:
         return None
     span = _DINUCLEOTIDE_ENTROPY_MAX_BITS - entropy_min
@@ -3227,6 +4713,7 @@ def _repeat_component_quality(
 
 
 def _structure_component_quality(score_raw: float | None, *, reject_threshold: float) -> float | None:
+    _require_finite_scores(structure_raw=score_raw, structure_reference=reject_threshold)
     if score_raw is None or reject_threshold <= 0:
         return None
     return round(_clamp01(1.0 - float(score_raw) / reject_threshold), 6)
@@ -3246,27 +4733,41 @@ def _weighted_final_score(
     it does not drag the score down. Returns
     (eligible_for_ranking, final_score_or_None, active_weights_used).
     """
+    _require_finite_scores(**component_qualities)
+    _require_finite_scores(**component_weights)
     for name in mandatory_components:
         if component_qualities.get(name) is None:
             return False, None, {}
 
-    weighted_sum = 0.0
-    weight_total = 0.0
-    active_weights: dict[str, float] = {}
+    active_components: list[tuple[str, float, float]] = []
     for name, quality in component_qualities.items():
         if quality is None:
             continue
         weight = float(component_weights.get(name, 0.0) or 0.0)
         if weight <= 0.0:
             continue
-        weighted_sum += weight * quality
-        weight_total += weight
-        active_weights[name] = weight
+        active_components.append((name, float(quality), weight))
 
-    if weight_total <= 0.0:
+    if not active_components:
         return False, None, {}
 
+    # Dividing by the largest active weight preserves weighted-mean semantics
+    # while keeping finite subnormal or very large common scales numerically
+    # representable. The configured values remain in active_weights for the
+    # persisted scoring contract.
+    max_weight = max(weight for _name, _quality, weight in active_components)
+    weighted_sum = 0.0
+    weight_total = 0.0
+    active_weights: dict[str, float] = {}
+    for name, quality, weight in active_components:
+        normalized_weight = weight / max_weight
+        weighted_sum += normalized_weight * quality
+        weight_total += normalized_weight
+        _require_finite_scores(weighted_sum=weighted_sum, weight_total=weight_total)
+        active_weights[name] = weight
+
     final_score = round(100.0 * (weighted_sum / weight_total), 4)
+    _require_finite_scores(final_score=final_score)
     return True, final_score, active_weights
 # [P313] end
 
@@ -3771,6 +5272,29 @@ def _resolve_blastn_executable() -> str:
     return found
 
 
+def _execute_search(command: list[str], raw_path: Path, stderr_path: Path) -> subprocess.CompletedProcess:
+    # Journal before execution so a missing executable or partial output is not
+    # confused with successfully parsed evidence. No raw-retention policy change.
+    journal = raw_path.with_suffix(raw_path.suffix + ".execution.json")
+    payload = {"schema": "F6_SEARCH_EXECUTION_V1", "command": command,
+               "raw_path": raw_path.name, "status": "INCOMPLETE",
+               "evidence_kind": "original_search_output", "parameter_source": "command",
+               "run_context": "run_context.json", "reference_source": "command"}
+    atomic_json(journal, payload)
+    try:
+        completed = subprocess.run(command, capture_output=True, text=True, check=False)
+    except OSError as exc:
+        payload.update(status="UNAVAILABLE", error=str(exc))
+        atomic_json(journal, payload)
+        raise
+    stderr_path.write_text(completed.stderr or "", encoding="utf-8")
+    payload.update(status="EXECUTED_UNPARSED" if completed.returncode == 0 else "TOOL_FAILED",
+                   returncode=completed.returncode, raw_identity=_safe_file_identity(raw_path))
+    atomic_json(journal, payload)
+    setattr(completed, "spd_command", list(command))
+    return completed
+
+
 def _run_blast_short(
     *,
     blastn_executable: str,
@@ -3780,6 +5304,7 @@ def _run_blast_short(
     stderr_path: Path,
     search_defaults: dict[str, object],
 ) -> subprocess.CompletedProcess:
+    validate_blast_outfmt(search_defaults.get('outfmt'))
     command = [
         blastn_executable,
         "-task",
@@ -3791,34 +5316,21 @@ def _run_blast_short(
         "-out",
         str(out_path),
         "-outfmt",
-        str(
-            search_defaults.get(
-                "outfmt",
-                "6 qseqid sseqid sstart send sstrand length pident mismatch gapopen qstart qend evalue bitscore",
-            )
-            or "6 qseqid sseqid sstart send sstrand length pident mismatch gapopen qstart qend evalue bitscore"
-        ),
+        BLAST_OUTFMT,
         "-dust",
         str(search_defaults.get("dust", "no") or "no"),
         "-soft_masking",
         str(search_defaults.get("soft_masking", "false") or "false"),
         "-perc_identity",
-        str(search_defaults.get("perc_identity", 100) or 100),
+        str(_value_or_default(search_defaults, "perc_identity", 100)),
         "-qcov_hsp_perc",
-        str(search_defaults.get("qcov_hsp_perc", 100) or 100),
-        "-max_hsps",
-        str(search_defaults.get("max_hsps", 1) or 1),
+        str(_value_or_default(search_defaults, "qcov_hsp_perc", 100)),
+        "-max_target_seqs",
+        str(BLAST_SUBJECT_REPORT_LIMIT),
         "-num_threads",
         str(_resolved_thread_count(search_defaults, "threads")),
     ]
-    completed = subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    stderr_path.write_text(completed.stderr or "", encoding="utf-8")
-    return completed
+    return _execute_search(command, out_path, stderr_path)
 
 
 
@@ -3830,32 +5342,49 @@ def _parse_blast_hits_tsv(path: Path) -> tuple[list[dict[str, object]], dict[str
         raise FileNotFoundError(f"BLAST output is missing: {path}")
 
     with path.open("r", encoding="utf-8") as fh:
-        for line in fh:
-            line = line.rstrip("\n")
+        for line_number, raw_line in enumerate(fh, start=1):
+            line = raw_line.rstrip("\n")
             if not line:
                 continue
             fields = line.split("\t")
-            if len(fields) != 13:
-                continue
+            if len(fields) != len(BLAST_FIELDS):
+                raise ValueError(
+                    f"Malformed BLAST outfmt6 row in {path} at line {line_number}: "
+                    f"expected 13 tab-delimited fields, observed {len(fields)}"
+                )
 
-            candidate_id, query_side = _split_query_id(fields[0])
-            row = {
-                "target_id": fields[0],
-                "candidate_id": candidate_id,
-                "query_side": query_side,
-                "reference_name": fields[1],
-                "start_1based": int(fields[2]),
-                "end_1based": int(fields[3]),
-                "strand": fields[4],
-                "alignment_length": int(fields[5]),
-                "percent_identity": float(fields[6]),
-                "mismatch_count": int(fields[7]),
-                "gapopen_count": int(fields[8]),
-                "query_start_1based": int(fields[9]),
-                "query_end_1based": int(fields[10]),
-                "evalue": fields[11],
-                "bitscore": float(fields[12]),
-            }
+            values = dict(zip(BLAST_FIELDS, fields))
+            try:
+                candidate_id, query_side = _split_query_id(values['qseqid'])
+                evalue_number = float(values['evalue'])
+                row = {
+                    "target_id": values['qseqid'],
+                    "candidate_id": candidate_id,
+                    "query_side": query_side,
+                    "reference_name": values['sseqid'],
+                    "start_1based": int(values['sstart']),
+                    "end_1based": int(values['send']),
+                    "strand": values['sstrand'],
+                    "alignment_length": int(values['length']),
+                    "percent_identity": float(values['pident']),
+                    "mismatch_count": int(values['mismatch']),
+                    "gapopen_count": int(values['gapopen']),
+                    "query_start_1based": int(values['qstart']),
+                    "query_end_1based": int(values['qend']),
+                    "evalue": values['evalue'],
+                    "bitscore": float(values['bitscore']),
+                }
+            except ValueError as exc:
+                raise ValueError(
+                    f"Malformed BLAST numeric field in {path} at line {line_number}: {exc}"
+                ) from exc
+            numeric_values = (row["percent_identity"], row["bitscore"], evalue_number)
+            if (not fields[0] or not fields[1] or row["strand"] not in {"plus", "minus"}
+                    or not all(math.isfinite(value) and value >= 0 for value in numeric_values)
+                    or row["percent_identity"] > 100
+                    or any(row[key] <= 0 for key in ("start_1based", "end_1based", "alignment_length", "query_start_1based", "query_end_1based"))
+                    or row["mismatch_count"] < 0 or row["gapopen_count"] < 0):
+                raise ValueError(f"Malformed BLAST field domain in {path} at line {line_number}")
             hits.append(row)
             target_hit_counts[row["target_id"]] += 1
 
@@ -3863,6 +5392,8 @@ def _parse_blast_hits_tsv(path: Path) -> tuple[list[dict[str, object]], dict[str
         "total_hits": len(hits),
         "aligned_target_count": len(target_hit_counts),
         "target_hit_counts": dict(sorted(target_hit_counts.items())),
+        "malformed_row_count": 0,
+        "parser_policy": "strict_13_field_outfmt6_v1",
     }
     return hits, summary
 
@@ -3944,14 +5475,7 @@ def _run_bowtie2(
     if bool(search_defaults.get("no_unaligned", True)):
         command.append("--no-unal")
 
-    completed = subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    stderr_path.write_text(completed.stderr or "", encoding="utf-8")
-    return completed
+    return _execute_search(command, sam_path, stderr_path)
 
 
 
@@ -3963,12 +5487,12 @@ def _parse_bowtie2_sam(sam_path: Path) -> tuple[list[dict[str, object]], dict[st
         raise FileNotFoundError(f"SAM output is missing: {sam_path}")
 
     with sam_path.open("r", encoding="utf-8") as fh:
-        for line in fh:
+        for line_number, line in enumerate(fh, start=1):
             if not line or line.startswith("@"):
                 continue
             fields = line.rstrip("\n").split("\t")
             if len(fields) < 11:
-                continue
+                raise ValueError(f"Malformed SAM row in {sam_path} at line {line_number}: expected at least 11 fields")
 
             qname = fields[0]
             flag = int(fields[1])
@@ -4114,15 +5638,49 @@ def main() -> int:
         print(line, flush=True)
 
     conn: sqlite3.Connection | None = None
+    run_context: dict = {}
+    removed_artifacts: set[str] = set()
+    begin_finalization(output_dir)
+    capture_token = TOOL_CAPTURE_ROOT.set(output_dir)
 
     try:
+        atomic_json(output_dir / "run_identity.json", {
+            "schema": PROVENANCE_SCHEMA_VERSION, "run_id": run_id,
+            "primer3_diagnostic_contract": PRIMER3_DIAGNOSTIC_SCHEMA,
+            "primer3_parent_contract": PRIMER3_PARENT_SCHEMA,
+            "primer3_chemistry": PRIMER3_CHEMISTRY,
+            "f5_raw_evidence_contract": F5_RAW_EVIDENCE_CONTRACT,
+            "app_version": _read_package_version(), "package_version": _installed_package_version(),
+            "python_version": sys.version, "platform": platform.platform(),
+            "f5_policy_status": "AUTHOR_APPROVED_RETURNED_HSP_COUNT_ONLY", "search_evidence_status": "NOT_COLLECTED",
+            "tools": {name: {"resolved_path": shutil.which(name), "capture_status": "NOT_RUN_PREFLIGHT"}
+                      for name in ("bowtie2", "blastn", "primer3_core")},
+            **_runtime_source_identity(),
+        })
         write_phase("load_run_context", "Loading run context.")
         emit(f"[design-run] {run_id} loading run context")
         run_context = _load_run_context(output_dir)
-
+        identity_path = output_dir / "run_identity.json"
+        identity = json.loads(identity_path.read_text())
+        identity["reference_snapshot"] = _capture_reference_snapshot(run_context, output_dir)
+        atomic_json(identity_path, identity)
+        _validate_run_context_preflight(run_context)
         targets_fasta = output_dir / "targets.fasta"
         if not targets_fasta.exists():
             raise FileNotFoundError(f"targets.fasta is missing: {targets_fasta}")
+        target_records = _read_fasta_records(targets_fasta)
+        target_lengths = {
+            str(row["record_id"]): len(str(row["sequence"])) for row in target_records
+        }
+        _validate_run_context_preflight(run_context, target_lengths=target_lengths)
+        write_phase("reference_preflight", "Verifying declared genome FASTA checksum.")
+        _validate_reference_checksum(run_context)
+        identity["tools"] = {
+            name: (_tool_version_capture(executable, args) if executable else {"capture_status": "UNAVAILABLE"})
+            for name, args in (("bowtie2", ["--version"]), ("blastn", ["-version"]), ("primer3_core", ["--about"]))
+            for executable in [shutil.which(name)]
+        }
+        atomic_json(identity_path, identity)
 
         bowtie2_index_prefix = str(run_context.get("resolved_bowtie2_index_prefix", "") or "").strip()
         if not bowtie2_index_prefix:
@@ -4183,10 +5741,51 @@ def main() -> int:
             anchor_rows=anchor_rows,
             child_rows=child_rows,
         )
+        _record_run_identity_provenance(conn, run_id=run_id, run_context=run_context)
+        _record_reference_identity_provenance(
+            conn,
+            run_id=run_id,
+            run_context=run_context,
+            targets_fasta=targets_fasta,
+            bowtie2_index_prefix=bowtie2_index_prefix,
+            blast_db_prefix=blast_db_prefix,
+            reference_snapshot=identity["reference_snapshot"],
+        )
+        _record_file_manifest(
+            conn,
+            run_id=run_id,
+            output_dir=output_dir,
+            artifact_role="run_context",
+            path=output_dir / "run_context.json",
+        )
+        _record_file_manifest(
+            conn,
+            run_id=run_id,
+            output_dir=output_dir,
+            artifact_role="target_input_fasta",
+            path=targets_fasta,
+        )
         conn.commit()
 
         bowtie2_executable = _resolve_bowtie2_executable()
         blastn_executable = _resolve_blastn_executable()
+        _record_tool_identity_provenance(
+            conn,
+            run_id=run_id,
+            tool_name="bowtie2",
+            tool_role="tile_screen",
+            executable=bowtie2_executable,
+            version_args=["--version"],
+        )
+        _record_tool_identity_provenance(
+            conn,
+            run_id=run_id,
+            tool_name="blastn",
+            tool_role="half_screen",
+            executable=blastn_executable,
+            version_args=["-version"],
+        )
+        conn.commit()
 
         bowtie2_started_at = time.perf_counter()
         emit(f"[design-run] using bowtie2={bowtie2_executable}")
@@ -4253,6 +5852,29 @@ def main() -> int:
         emit("[design-run] parsing Bowtie2 tile SAM output")
         bowtie2_hits, bowtie2_hit_summary = _parse_bowtie2_sam(sam_path)
         _write_hits_tsv(hits_tsv_path, bowtie2_hits)
+        _record_search_evidence(
+            conn,
+            run_id=run_id,
+            phase="bowtie2_tile",
+            tool_name="bowtie2",
+            query_class="tile",
+            command=getattr(completed, "spd_command", []),
+            parameters=bowtie2_defaults,
+            raw_artifact_role="bowtie2_tile_alignments.sam",
+            raw_artifact_path=sam_path,
+            parsed_row_count=len(bowtie2_hits),
+            capture_status=_retention_policy_status(),
+            omission_reason="raw SAM is removed after parse unless SPLIT_PROBE_KEEP_INTERMEDIATES is enabled",
+        )
+        _record_file_manifest(
+            conn,
+            run_id=run_id,
+            output_dir=output_dir,
+            artifact_role="bowtie2_tile_hits",
+            path=hits_tsv_path,
+            retention_policy=_retention_policy_status(),
+            capture_status=_retention_policy_status(),
+        )
 
         tile_hit_counts = {str(k): int(v) for k, v in bowtie2_hit_summary["target_hit_counts"].items()}
         for row in tile_screen_rows:
@@ -4327,7 +5949,7 @@ def main() -> int:
         }
 
         blast_screen_started_at = time.perf_counter()
-        write_phase("blast_screen", "Running shortest/longest/backoff BLAST screening.")
+        write_phase("blast_screen", "Running direct BLAST half-probe screening.")
         emit("[design-run][timing] blast_screen start")
         half_screen_rows = [
             row for row in _collect_half_screen_groups(child_rows)
@@ -4341,6 +5963,32 @@ def main() -> int:
             half_screen_rows=half_screen_rows,
         )
         _insert_half_blast_screen_rows(conn, half_screen_rows)
+        for stage_info in list(half_blast_screen_summary.get("stage_evidence", [])):
+            raw_artifact = str(stage_info.get("raw_artifact", ""))
+            raw_path = output_dir / raw_artifact
+            _record_search_evidence(
+                conn,
+                run_id=run_id,
+                phase=f"blast_{stage_info.get('stage', 'unknown')}",
+                tool_name="blastn",
+                query_class="half_probe",
+                command=list(stage_info.get("command") or []),
+                parameters=blast_defaults,
+                raw_artifact_role=raw_artifact,
+                raw_artifact_path=raw_path,
+                parsed_row_count=int(stage_info.get("parsed_row_count", 0) or 0),
+                capture_status=_retention_policy_status(),
+                omission_reason="raw BLAST output is removed after parse unless SPLIT_PROBE_KEEP_INTERMEDIATES is enabled",
+            )
+        _record_file_manifest(
+            conn,
+            run_id=run_id,
+            output_dir=output_dir,
+            artifact_role="blast_short_hits",
+            path=output_dir / "blast_short_hits.tsv",
+            retention_policy=_retention_policy_status(),
+            capture_status=_retention_policy_status(),
+        )
         conn.commit()
         _write_json(half_blast_screen_summary_path, half_blast_screen_summary)
         emit(
@@ -4355,7 +6003,7 @@ def main() -> int:
             "run_id": run_id,
             "status": "completed",
             "completed_at_utc": _utc_now(),
-            "message": "P0049 BLAST shortest/longest/backoff screening completed.",
+            "message": "BLAST returned-HSP locus screening completed.",
             "blastn_executable": blastn_executable,
             "blast_db_prefix": blast_db_prefix,
             "search_defaults_snapshot": blast_defaults,
@@ -4412,7 +6060,6 @@ def main() -> int:
             "screen_pass_count": sum(int(row["blast_screen_pass"]) for row in candidate_eval_rows),
             "off_target_risk_count": sum(int(row["off_target_risk_flag"]) for row in candidate_eval_rows),
             "top_candidate_id": candidate_eval_rows[0]["candidate_id"] if candidate_eval_rows else "",
-            "top_rank_score": candidate_eval_rows[0]["rank_score"] if candidate_eval_rows else None,
         }
         _write_json(candidate_eval_summary_path, candidate_eval_summary)
         emit(
@@ -4436,7 +6083,7 @@ def main() -> int:
             f"candidate_rows={len(candidate_primer3_rows)} "
             f"elapsed_sec={time.perf_counter() - primer3_eval_started_at:.3f}"
         )
-        _insert_candidate_primer3_rows(conn, candidate_primer3_rows)
+        _insert_candidate_primer3_rows(conn, candidate_primer3_rows, run_id=run_id)
         conn.commit()
         _write_candidate_primer3_tsv(candidate_primer3_tsv_path, candidate_primer3_rows)
         _write_json(candidate_primer3_summary_path, candidate_primer3_summary)
@@ -4456,6 +6103,13 @@ def main() -> int:
         )
         _insert_display_candidate_subset_rows(conn, subset_table_rows)
         _insert_candidate_score_rows(conn, scored_candidate_rows)  # [P313]
+        _record_candidate_trace_provenance(
+            conn,
+            run_id=run_id,
+            candidate_eval_rows=candidate_eval_rows,
+            subset_table_rows=subset_table_rows,
+            design_defaults=design_defaults,
+        )
         conn.commit()
         _write_json(output_dir / "display_candidate_subset_summary.json", subset_candidate_summary)
         emit(
@@ -4551,6 +6205,10 @@ def main() -> int:
                                 },
                             )
                             score_after = score_before + float(single_result["penalty"])
+                            _require_finite_scores(
+                                structure_raw=float(single_result['score_raw']),
+                                structure_penalty=float(single_result['penalty']),
+                                score_before=score_before, score_after=score_after)
                             alert_level = str(single_result["alert_level"])
                             strand_score_raws.append(float(single_result["score_raw"]))
                             upsert_full_probe_single_structure_qc(
@@ -4578,6 +6236,8 @@ def main() -> int:
                             )
                             engine_saved_rows += 1
                             saved_full_probe_stub_rows += 1
+                        except ScientificScoreError:
+                            raise
                         except Exception as exc:
                             strand_any_failure = True
                             engine_errors.append(f"{probe_id}: {exc}")
@@ -4762,6 +6422,11 @@ def main() -> int:
             "full_probe_qc_engine_mode": requested_full_probe_qc_engine,
             "full_probe_qc_executed_engines": executed_full_probe_qc_engines,
             "full_probe_qc_summary": full_probe_qc_summary,
+            **_completed_run_outcome(
+                selected_count=int(subset_candidate_summary.get("subset_candidate_count", 0) or 0),
+                requested_structure_engine=requested_full_probe_qc_engine,
+                full_probe_qc_status=full_probe_qc_status,
+            ),
             "design_defaults_snapshot": design_defaults,
             "bowtie2": {
                 "executable": bowtie2_executable,
@@ -4787,12 +6452,18 @@ def main() -> int:
                 "result_stub.json",
             ],
         }
-        _write_json(result_stub_path, result_payload)
-
+        _retain_raw_search_evidence(conn, run_id=run_id, output_dir=output_dir)
         cleanup_summary = _cleanup_success_intermediates(output_dir)
+        removed_artifacts = set(cleanup_summary["removed_intermediate_artifacts"])
+        _reconcile_retained_evidence(conn, output_dir, removed_artifacts)
         result_payload["cleanup_policy"] = "successful_run_remove_intermediates_keep_sql"
         result_payload.update(cleanup_summary)
-        _write_json(result_stub_path, result_payload)
+        atomic_json(result_stub_path, result_payload)
+        _record_file_manifest(
+            conn, run_id=run_id, output_dir=output_dir,
+            artifact_role="result_stub", path=result_stub_path,
+        )
+        conn.commit()
 
         emit(f"[design-run] removed_intermediate_count={len(cleanup_summary['removed_intermediate_artifacts'])}")
         emit(f"[design-run] retained_artifact_count={len(cleanup_summary['retained_artifacts'])}")
@@ -4800,9 +6471,7 @@ def main() -> int:
         emit(f"[design-run] tile_pass_count={tile_bowtie_screen_summary['tile_pass_count']}")
         emit(f"[design-run] tile_reject_count={tile_bowtie_screen_summary['tile_reject_count']}")
         emit(f"[design-run] half_group_count={half_blast_screen_summary['half_group_count']}")
-        emit(f"[design-run] shortest_reject_count={half_blast_screen_summary['shortest_reject_count']}")
-        emit(f"[design-run] longest_accept_count={half_blast_screen_summary['longest_accept_count']}")
-        emit(f"[design-run] backoff_accept_count={half_blast_screen_summary['backoff_accept_count']}")
+        emit(f"[design-run] directly_assessed_query_count={half_blast_screen_summary['query_count']}")
         emit(f"[design-run] candidate_eval_count={len(candidate_eval_rows)}")
         emit(f"[design-run] primer3_evaluated_count={candidate_primer3_summary['evaluated_count']}")
         emit(f"[design-run] {run_id} split-probe candidate search completed")
@@ -4820,6 +6489,14 @@ def main() -> int:
 
     except Exception as exc:  # noqa: BLE001
         trace_text = traceback.format_exc()
+        if conn is not None:
+            # Finalization commits its own manifest records, never failed stage writes.
+            conn.rollback()
+        identity_path = output_dir / "run_identity.json"
+        if identity_path.exists():
+            identity = json.loads(identity_path.read_text())
+            identity["failure"] = {"stage": current_phase, "status": "FAILED", "reason": f"{type(exc).__name__}: {exc}"}
+            atomic_json(identity_path, identity)
         emit(f"[design-run] failed: {type(exc).__name__}: {exc}")
         _write_text(error_traceback_path, trace_text)
         write_phase(
@@ -4829,9 +6506,15 @@ def main() -> int:
             extra={"traceback_path": str(error_traceback_path)},
         )
         # [P0060b-r5b-1] begin
-        requested_full_probe_qc_engine, executed_full_probe_qc_engines = (
-            _resolve_requested_full_probe_qc_engines(run_context)
-        )
+        try:
+            requested_full_probe_qc_engine, executed_full_probe_qc_engines = (
+                _resolve_requested_full_probe_qc_engines(run_context)
+            )
+        except Exception:
+            requested_full_probe_qc_engine = str(
+                run_context.get("full_probe_qc_engine", "none") or "none"
+            ).strip().lower()
+            executed_full_probe_qc_engines = []
         # [P0060b-r5b-1] end
         result_payload = {
             "run_id": run_id,
@@ -4864,9 +6547,32 @@ def main() -> int:
         _write_json(result_stub_path, result_payload)
         return 1
     finally:
+        TOOL_CAPTURE_ROOT.reset(capture_token)
+        _finalize_capture_metadata(output_dir, run_context, current_phase, removed_artifacts)
         if conn is not None:
-            _checkpoint_run_db(conn)
-            conn.close()
+            try:
+                _retain_raw_search_evidence(conn, run_id=run_id, output_dir=output_dir)
+                if (output_dir / "blast_locus_decisions.json").exists():
+                    _record_file_manifest(
+                        conn, run_id=run_id, output_dir=output_dir,
+                        artifact_role="blast_locus_decisions", path=output_dir / "blast_locus_decisions.json",
+                    )
+                _reconcile_retained_evidence(conn, output_dir, removed_artifacts)
+                _checkpoint_run_db(conn)
+            finally:
+                conn.close()
+        try:
+            finalize_run(output_dir, run_id=run_id, status=current_phase)
+        except Exception as exc:
+            begin_finalization(output_dir)
+            write_phase('failed', f'Provenance finalization failed: {exc}', status='failed')
+            identity_path = output_dir / 'run_identity.json'
+            identity = json.loads(identity_path.read_text())
+            identity.update(run_status='failed', failure=f'Provenance finalization failed: {exc}')
+            atomic_json(identity_path, identity)
+            _write_text(error_traceback_path, traceback.format_exc())
+            _write_json(result_stub_path, {'run_id': run_id, 'status': 'failed', 'message': str(exc)})
+            raise
 
 
 if __name__ == "__main__":

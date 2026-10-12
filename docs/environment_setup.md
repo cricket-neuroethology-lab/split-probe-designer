@@ -1,122 +1,95 @@
-# Environment setup
+# Environment Setup
 
-This document describes the recommended runtime environment for `split-probe-designer`.
+This page is the concise environment reference for Split Probe Designer 2.0.0.
+For first-run asset registration and operation, use the
+[User Manual](user_manual.md).
 
-## Supported platforms
+## Qualification Status
 
-- macOS
-- Linux
+The repository provides tooling for macOS Apple Silicon and Ubuntu desktop.
+Automated source, offscreen GUI, and launcher checks have passed. Real native
+desktop acceptance and installed 2.0.0 metadata checks remain pending until a
+post-prerelease phase. Windows is not supported.
 
-Windows is not supported in this release.
+## Create the Conda Environment
 
-## Recommended environment model
-
-The standard deployment model for this project is:
-
-1. Clone the repository
-2. Create a dedicated conda environment from `environment.yml`
-3. Activate that environment
-4. Install `RNAstructure` separately if required by your workflow
-5. Launch the application from the conda environment
-
-## Repository
-
-GitHub organization:
-
-- `https://github.com/cricket-neuroethology-lab`
-
-Repository URL should be inserted here once the repository is created.
-
-## Conda environment
-
-Create the environment from `environment.yml`:
+From the repository root:
 
 ```bash
 conda env create -f environment.yml
 conda activate split-probe-designer
 ```
 
-If you prefer to specify the environment name explicitly:
-
-```bash
-conda env create -n split-probe-designer -f environment.yml
-conda activate split-probe-designer
-```
-
-## What is installed through environment.yml
-
-The conda environment is expected to provide the main runtime dependencies for the public workflow, including:
+The environment definition supplies:
 
 - Python 3.11
-- PyQt5
-- PyYAML
-- SQLite
-- Bowtie2
+- PyQt 5.15 and SQLite
+- Bowtie2 2.5.5
 - BLAST+
-- Primer3
-- primer3-py
+- Primer3 2.6.1 and primer3-py 2.3.0
 - ViennaRNA
+- openpyxl 3.1 or later through `requirements.txt`
 
-In this context, ViennaRNA includes tools such as:
+RNAstructure is optional and is not installed by `environment.yml`.
 
-- `RNAfold`
-- `RNAduplex`
-
-## What is not installed through environment.yml
-
-`RNAstructure` is not currently installed through `environment.yml`.
-
-If your workflow requires RNAstructure-based evaluation, install it separately and configure its executable directory in the application.
-
-## External tools
-
-The public workflow may rely on the following tools, depending on which design and QC steps are used:
-
-- Bowtie2
-- BLAST+
-- Primer3 / `primer3_core`
-- primer3-py
-- ViennaRNA (`RNAfold`, `RNAduplex`)
-- RNAstructure (separate installation)
-
-Not all tools are required for every operation, but they may be needed for off-target search or structure-related QC.
-
-## Local application data
-
-This application stores local state in the user data directory.
-
-Examples include:
-
-- local SQLite databases
-- run history
-- asset registry / asset store
-- per-run output directories
-
-These are created under the user environment at runtime. They are **not** intended to be tracked in Git or bundled as repository contents.
-
-No separate database server is required.
-
-## Public release policy
-
-For GitHub release / repository distribution:
-
-- Do not include user-specific run history
-- Do not include local asset databases
-- Do not include generated SQLite files
-- Do not include large genome FASTA files, indices, or other large runtime artifacts unless they are intentional examples
-
-Only source code, documentation, environment definitions, and intentionally provided example files should be included in the public repository.
-
-## Launch
-
-Run the GUI from the activated conda environment:
+## Audit, Create, or Narrowly Repair
 
 ```bash
+bash scripts/ensure_runtime_environment.sh
+```
+
+The helper audits the named environment. A ready environment is left
+unchanged. Creation or a known narrow repair requires confirmation unless the
+user explicitly supplies the non-interactive approval options. The helper
+never installs conda, deletes an environment, or runs a blanket
+`conda env update`.
+
+Run `bash scripts/ensure_runtime_environment.sh --help` for the supported
+options.
+
+## Launch from Source
+
+```bash
+conda activate split-probe-designer
 python3 scripts/launch_app.py
 ```
 
-## Notes
+The default local data root is `~/.split-probe-designer`. It contains the
+asset store and run-history store unless the user chooses other paths under
+`Assets / Settings` > `Storage`. No database server is required.
 
-- The application is intended for researchers in related fields, not as a general consumer application.
-- Some legacy internal-only code paths may remain in the codebase, but they are not part of the supported public GUI workflow.
-- If a required external tool is not detected, configure it through the application’s assets / external tools settings.
+## Select the Environment in the Application
+
+Environment creation and GUI selection are different operations.
+
+1. Open `Assets / Settings`.
+2. In `External Tools / Environment + Tool Paths / Status`, set
+   `Resolution Mode` to `Conda Environment`.
+3. Confirm `Conda Executable` and enter `Conda Environment Name`.
+4. Optionally supply `Env Python Path (optional)`.
+5. Click `Auto Detect` when appropriate, then `Test All`.
+6. Review the tool statuses and click `Save`.
+
+The GUI selects an existing environment; it does not create one.
+
+## Optional User-Level Launchers
+
+```bash
+bash scripts/install_macos_launcher.sh
+bash scripts/install_ubuntu_launcher.sh
+```
+
+The macOS installer supports `arm64` only and defaults to
+`~/Applications/Split Probe Designer.app`. The Ubuntu installer writes only
+under the current user's XDG data directories. Both call the environment audit
+first and neither requires `sudo`.
+
+If a launcher fails, activate the environment and use the source launch
+command above. Do not interpret the presence of these scripts as completed
+real-desktop acceptance for this prerelease.
+
+## Public Distribution Safety
+
+Do not include user history, asset databases, genome FASTA files, generated
+indexes, or run outputs in a public source archive. These are runtime data, not
+repository content.

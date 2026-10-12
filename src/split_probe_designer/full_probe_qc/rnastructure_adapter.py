@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 
 from split_probe_designer.db.asset_db import resolve_external_tool_executable
+from split_probe_designer.provenance import run_recorded
 
 from .adapter_api import (
     FullProbePairwiseResult,
@@ -85,7 +86,7 @@ def _write_fasta(path: Path, title: str, sequence: str) -> None:
 
 
 def _run_command(args: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
-    completed = subprocess.run(
+    completed = run_recorded(
         args,
         cwd=str(cwd),
         capture_output=True,

@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 
 from split_probe_designer.db.asset_db import resolve_external_tool_executable
+from split_probe_designer.provenance import run_recorded
 
 from .adapter_api import (
     FullProbePairwiseResult,
@@ -86,7 +87,7 @@ def _run_command(
     cwd: Path,
     input_text: str,
 ) -> subprocess.CompletedProcess[str]:
-    completed = subprocess.run(
+    completed = run_recorded(
         args,
         cwd=str(cwd),
         input=input_text,

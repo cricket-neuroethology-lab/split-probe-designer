@@ -70,10 +70,15 @@ def get_app_setting(
 ) -> Optional[str]:
     connection = connect_asset_db(db_path)
     try:
-        row = connection.execute(
-            "SELECT setting_value FROM app_setting WHERE setting_key = ?",
-            (setting_key,),
-        ).fetchone()
+        try:
+            row = connection.execute(
+                "SELECT setting_value FROM app_setting WHERE setting_key = ?",
+                (setting_key,),
+            ).fetchone()
+        except sqlite3.OperationalError as exc:
+            if "no such table: app_setting" in str(exc):
+                return default
+            raise
         if row is None:
             return default
         return str(row["setting_value"])
@@ -1622,7 +1627,6 @@ _DESIGN_RUN_SETTING_KEYS: dict[str, dict[str, object]] = {
     },
     "search_defaults": {
         "bowtie2": {
-            "report_all_alignments": "search_bowtie2_report_all",
             "alignment_mode": "search_bowtie2_alignment_mode",
             "sensitivity_preset": "search_bowtie2_sensitivity_preset",
             "no_unaligned": "search_bowtie2_no_unaligned",
@@ -1648,12 +1652,14 @@ def _packaged_design_defaults_path() -> Path:
 
 
 def _load_packaged_design_defaults() -> dict[str, Any]:
+    from split_probe_designer.scientific_contracts import BLAST_OUTFMT
     path = _packaged_design_defaults_path()
     if not path.exists():
         raise FileNotFoundError(f"Packaged design defaults file not found: {path}")
     payload = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
         raise ValueError("Packaged design defaults must be a JSON object.")
+    payload['search_defaults']['blast_short']['outfmt'] = BLAST_OUTFMT
     return payload
 
 
@@ -1665,6 +1671,441 @@ def _coerce_setting_string(value: Any) -> str:
 
 def _coerce_setting_bool(value: Any) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+S1_V200_ARM_DEFAULTS_MIGRATION_ID = "S1_V200_ARM_DEFAULTS_MIGRATION_V1"
+S1_V200_LEGACY_APP_HALF_LENGTHS = (18, 23)
+S1_V200_CURRENT_APP_HALF_LENGTHS = (23, 27)
+
+
+def _s1_v200_current_default_sections() -> dict[str, dict[str, object]]:
+    return {
+        "sweep": {
+            "probe_len_min": 48,
+            "probe_len_pref": 52,
+            "probe_len_max": 56,
+            "half_len_min": 23,
+            "half_len_pref": 25,
+            "half_len_max": 27,
+            "scan_step": 1,
+            "gap_nt": 2,
+        },
+        "search": {
+            "bt2_enabled": True,
+            "blast_enabled": True,
+            "percent_identity": 85.0,
+            "query_coverage": 100.0,
+            "max_hsps": 1,
+            "full_length_mode": True,
+        },
+        "primer3": {
+            "tm_min": 58.0,
+            "tm_pref": 60.0,
+            "tm_max": 64.0,
+            "gc_min": 40.0,
+            "gc_max": 65.0,
+            "salt_monovalent_mM": 50.0,
+            "salt_divalent_mM": 1.5,
+            "dntp_mM": 0.6,
+            "dna_concentration_nM": 50.0,
+            "tm_formula": 1,
+            "salt_corrections": 1,
+        },
+        "scoring": {
+            "offtarget_penalty": 100.0,
+            "tm_penalty": 10.0,
+            "gc_penalty": 10.0,
+            "repeat_penalty": 25.0,
+        },
+    }
+
+
+def _current_design_parameter_default_sections() -> dict[str, dict[str, object]]:
+    sections = _s1_v200_current_default_sections()
+    sections["search"].pop("max_hsps", None)
+    sections["search"]["max_qualifying_loci"] = 1
+    for stale_key in ("probe_len_min", "probe_len_pref", "probe_len_max", "half_len_pref"):
+        sections["sweep"].pop(stale_key, None)
+    sections["scoring"] = {
+        "score_contract_version": "weighted_score_v1",
+        "tm_quality_weight": 1.0,
+        "primer3_quality_weight": 1.0,
+        "repeat_quality_weight": 1.0,
+        "structure_quality_weight": 1.0,
+        "primer3_penalty_reference_max": 150.0,
+        "primer3_normalization_method": "fixed_reference",
+        "primer3_reference_basis": "empirical_multi_run_p95_v1",
+        "structure_alert_threshold": 3.0,
+        "structure_score_reference": 8.0,
+    }
+    return sections
+
+
+def _s1_v200_legacy_default_sections() -> dict[str, dict[str, object]]:
+    return {
+        "sweep": {
+            "probe_len_min": 18,
+            "probe_len_pref": 20,
+            "probe_len_max": 24,
+            "half_len_min": 9,
+            "half_len_pref": 10,
+            "half_len_max": 12,
+            "scan_step": 1,
+        },
+        "search": {
+            "bt2_enabled": True,
+            "blast_enabled": True,
+            "percent_identity": 85.0,
+            "query_coverage": 100.0,
+            "max_hsps": 1,
+            "full_length_mode": True,
+        },
+        "primer3": {
+            "tm_min": 58.0,
+            "tm_pref": 60.0,
+            "tm_max": 64.0,
+            "gc_min": 35.0,
+            "gc_max": 65.0,
+            "adaptor_aware_quality": True,
+        },
+        "scoring": {
+            "offtarget_penalty": 100.0,
+            "tm_penalty": 10.0,
+            "gc_penalty": 10.0,
+            "repeat_penalty": 25.0,
+        },
+    }
+
+
+def _s1_v200_legacy_stringent_sections() -> dict[str, dict[str, object]]:
+    sections = _s1_v200_legacy_default_sections()
+    sections["search"] = {
+        "bt2_enabled": True,
+        "blast_enabled": True,
+        "percent_identity": 90.0,
+        "query_coverage": 100.0,
+        "max_hsps": 1,
+        "full_length_mode": True,
+    }
+    return sections
+
+
+def _s1_v200_current_stringent_sections() -> dict[str, dict[str, object]]:
+    sections = _s1_v200_current_default_sections()
+    sections["search"] = {
+        "bt2_enabled": True,
+        "blast_enabled": True,
+        "percent_identity": 90.0,
+        "query_coverage": 100.0,
+        "max_hsps": 1,
+        "full_length_mode": True,
+    }
+    return sections
+
+
+S1_V200_BUILTIN_PRESET_MIGRATION_SEEDS: dict[str, dict[str, dict[str, dict[str, object]]]] = {
+    "default": {"old": _s1_v200_legacy_default_sections(), "new": _s1_v200_current_default_sections()},
+    "stringent_offtarget": {"old": _s1_v200_legacy_stringent_sections(), "new": _s1_v200_current_stringent_sections()},
+}
+
+
+def _s1_json_loads_object(raw: object) -> dict[str, object]:
+    try:
+        payload = json.loads(str(raw or "{}"))
+    except json.JSONDecodeError:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _s1_sections_from_preset_row(row: sqlite3.Row | dict[str, object]) -> dict[str, dict[str, object]]:
+    return {
+        "sweep": _s1_json_loads_object(row["sweep_json"]),
+        "search": _s1_json_loads_object(row["search_json"]),
+        "primer3": _s1_json_loads_object(row["primer3_json"]),
+        "scoring": _s1_json_loads_object(row["scoring_json"]),
+    }
+
+
+def _s1_sections_equal(left: dict[str, dict[str, object]], right: dict[str, dict[str, object]]) -> bool:
+    return json.dumps(left, ensure_ascii=False, sort_keys=True, separators=(",", ":")) == json.dumps(
+        right, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+
+
+def _s1_table_exists(connection: sqlite3.Connection, table_name: str) -> bool:
+    row = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+        (table_name,),
+    ).fetchone()
+    return row is not None
+
+
+def _s1_create_migration_audit_schema(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS app_migration_audit (
+            migration_audit_pk INTEGER PRIMARY KEY,
+            migration_id TEXT NOT NULL,
+            status TEXT NOT NULL,
+            dry_run INTEGER NOT NULL DEFAULT 0,
+            planned_json TEXT NOT NULL,
+            changed_json TEXT NOT NULL,
+            skipped_json TEXT NOT NULL,
+            errors_json TEXT NOT NULL,
+            backup_path TEXT,
+            started_at TEXT NOT NULL,
+            completed_at TEXT NOT NULL
+        )
+        """
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_app_migration_audit_id ON app_migration_audit(migration_id)"
+    )
+
+
+def _s1_read_app_setting_from_connection(connection: sqlite3.Connection, key: str) -> str | None:
+    row = connection.execute(
+        "SELECT setting_value FROM app_setting WHERE setting_key = ?",
+        (key,),
+    ).fetchone()
+    if row is None:
+        return None
+    return str(row["setting_value"])
+
+
+def _s1_set_app_setting_in_connection(connection: sqlite3.Connection, key: str, value: str, now: str) -> None:
+    connection.execute(
+        """
+        INSERT INTO app_setting(setting_key, setting_value, updated_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(setting_key) DO UPDATE SET
+            setting_value = excluded.setting_value,
+            updated_at = excluded.updated_at
+        """,
+        (key, value, now),
+    )
+
+
+def _s1_migration_marker(connection: sqlite3.Connection) -> dict[str, object] | None:
+    raw = _s1_read_app_setting_from_connection(connection, S1_V200_ARM_DEFAULTS_MIGRATION_ID)
+    if not raw:
+        return None
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        return {"status": "malformed", "raw": raw}
+    return payload if isinstance(payload, dict) else {"status": "malformed", "raw": raw}
+
+
+def _s1_backup_sqlite_db(db_path: Path, backup_dir: Path | None = None) -> Path:
+    if not db_path.exists():
+        raise FileNotFoundError(f"Cannot back up missing database: {db_path}")
+    destination_dir = backup_dir or db_path.parent
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup_path = destination_dir / f"{db_path.stem}.{S1_V200_ARM_DEFAULTS_MIGRATION_ID}.{stamp}.sqlite3"
+    source = sqlite3.connect(str(db_path))
+    destination = sqlite3.connect(str(backup_path))
+    try:
+        source.backup(destination)
+        destination.commit()
+    finally:
+        destination.close()
+        source.close()
+    if not backup_path.exists() or backup_path.stat().st_size <= 0:
+        raise RuntimeError(f"SQLite backup failed: {backup_path}")
+    return backup_path
+
+
+def _s1_open_db_for_dry_run(db_path: Path) -> sqlite3.Connection:
+    if not db_path.exists():
+        raise FileNotFoundError(f"Dry-run database does not exist: {db_path}")
+    connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def _s1_plan_app_setting_migration(connection: sqlite3.Connection) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    changes: list[dict[str, object]] = []
+    skipped: list[dict[str, object]] = []
+    min_raw = _s1_read_app_setting_from_connection(connection, "design_half_len_min_nt")
+    max_raw = _s1_read_app_setting_from_connection(connection, "design_half_len_max_nt")
+    if min_raw is None and max_raw is None:
+        skipped.append({"target": "app_settings", "reason": "missing_half_length_settings"})
+        return changes, skipped
+    try:
+        min_value = int(str(min_raw))
+        max_value = int(str(max_raw))
+    except (TypeError, ValueError):
+        skipped.append({"target": "app_settings", "reason": "malformed_half_length_settings", "old": {"design_half_len_min_nt": min_raw, "design_half_len_max_nt": max_raw}})
+        return changes, skipped
+    if (min_value, max_value) == S1_V200_LEGACY_APP_HALF_LENGTHS:
+        changes.append({"target": "app_settings", "kind": "legacy_app_half_lengths", "old": {"design_half_len_min_nt": min_value, "design_half_len_max_nt": max_value}, "new": {"design_half_len_min_nt": S1_V200_CURRENT_APP_HALF_LENGTHS[0], "design_half_len_max_nt": S1_V200_CURRENT_APP_HALF_LENGTHS[1]}})
+    elif (min_value, max_value) == S1_V200_CURRENT_APP_HALF_LENGTHS:
+        skipped.append({"target": "app_settings", "reason": "already_current", "old": {"design_half_len_min_nt": min_value, "design_half_len_max_nt": max_value}})
+    else:
+        skipped.append({"target": "app_settings", "reason": "custom_or_partial_override_preserved", "old": {"design_half_len_min_nt": min_value, "design_half_len_max_nt": max_value}})
+    return changes, skipped
+
+
+def _s1_plan_preset_migration(connection: sqlite3.Connection) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    changes: list[dict[str, object]] = []
+    skipped: list[dict[str, object]] = []
+    if not (_s1_table_exists(connection, "design_parameter_preset") and _s1_table_exists(connection, "design_parameter_preset_values")):
+        skipped.append({"target": "presets", "reason": "preset_tables_absent"})
+        return changes, skipped
+    rows = connection.execute(
+        """
+        SELECT p.preset_id, p.preset_name, p.is_enabled,
+               v.sweep_json, v.search_json, v.primer3_json, v.scoring_json
+          FROM design_parameter_preset AS p
+          JOIN design_parameter_preset_values AS v ON v.preset_id = p.preset_id
+         ORDER BY p.preset_id
+        """
+    ).fetchall()
+    for row in rows:
+        preset_id = str(row["preset_id"] or "")
+        sections = _s1_sections_from_preset_row(row)
+        seed = S1_V200_BUILTIN_PRESET_MIGRATION_SEEDS.get(preset_id)
+        if seed is None:
+            skipped.append({"target": f"preset:{preset_id}", "reason": "user_or_non_s1_builtin_preset_preserved"})
+            continue
+        if _s1_sections_equal(sections, seed["new"]):
+            skipped.append({"target": f"preset:{preset_id}", "reason": "already_current_builtin_seed"})
+            continue
+        if not _s1_sections_equal(sections, seed["old"]):
+            skipped.append({"target": f"preset:{preset_id}", "reason": "builtin_preset_payload_not_exact_legacy_seed_preserved"})
+            continue
+        changes.append({"target": f"preset:{preset_id}", "kind": "legacy_builtin_preset_seed", "preset_id": preset_id, "old": seed["old"], "new": seed["new"]})
+    return changes, skipped
+
+
+def _s1_apply_change(connection: sqlite3.Connection, change: dict[str, object], now: str) -> None:
+    if change.get("target") == "app_settings":
+        new_values = dict(change.get("new") or {})
+        _s1_set_app_setting_in_connection(connection, "design_half_len_min_nt", str(new_values["design_half_len_min_nt"]), now)
+        _s1_set_app_setting_in_connection(connection, "design_half_len_max_nt", str(new_values["design_half_len_max_nt"]), now)
+        return
+    if change.get("kind") == "legacy_builtin_preset_seed":
+        preset_id = str(change["preset_id"])
+        new_sections = dict(change.get("new") or {})
+        if _s1_sections_equal(new_sections, _s1_v200_current_default_sections()) or _s1_sections_equal(new_sections, _s1_v200_current_stringent_sections()):
+            sanitized = _current_design_parameter_default_sections()
+            if preset_id == "stringent_offtarget":
+                sanitized["search"] = dict(_s1_v200_current_stringent_sections()["search"])
+            new_sections = sanitized
+        connection.execute(
+            """
+            UPDATE design_parameter_preset_values
+               SET sweep_json = ?, search_json = ?, primer3_json = ?, scoring_json = ?, updated_at = ?
+             WHERE preset_id = ?
+            """,
+            (_json_dumps_sorted(dict(new_sections["sweep"])), _json_dumps_sorted(dict(new_sections["search"])), _json_dumps_sorted(dict(new_sections["primer3"])), _json_dumps_sorted(dict(new_sections["scoring"])), now, preset_id),
+        )
+        connection.execute("UPDATE design_parameter_preset SET updated_at = ? WHERE preset_id = ?", (now, preset_id))
+        return
+    raise ValueError(f"Unknown S1 migration change: {change}")
+
+
+def migrate_s1_v200_arm_defaults(
+    db_path: str | Path,
+    *,
+    dry_run: bool = False,
+    create_backup: bool = True,
+    backup_dir: str | Path | None = None,
+    _inject_failure_after_changes: bool = False,
+    _force_backup_error: bool = False,
+) -> dict[str, object]:
+    """Migrate exact-match legacy S1 arm-length defaults to v2.0.0 defaults.
+
+    Dry-run is strictly read-only: it does not create schema, markers, backups,
+    or audit rows. Non-dry runs are idempotent and use a SQLite backup before
+    the first mutating migration transaction.
+    """
+    path = Path(db_path).expanduser().resolve()
+    report: dict[str, object] = {
+        "migration_id": S1_V200_ARM_DEFAULTS_MIGRATION_ID,
+        "dry_run": bool(dry_run),
+        "already_applied": False,
+        "planned_changes": [],
+        "changed": [],
+        "skipped": [],
+        "errors": [],
+        "backup_path": "",
+        "status": "planned" if dry_run else "not_started",
+    }
+    connection: sqlite3.Connection | None = None
+    try:
+        if dry_run:
+            connection = _s1_open_db_for_dry_run(path)
+        else:
+            initialize_asset_db(path)
+            connection = connect_asset_db(path)
+            _s1_create_migration_audit_schema(connection)
+            connection.commit()
+            marker = _s1_migration_marker(connection)
+        app_changes, app_skipped = _s1_plan_app_setting_migration(connection)
+        preset_changes, preset_skipped = _s1_plan_preset_migration(connection)
+        planned_changes = app_changes + preset_changes
+        skipped = app_skipped + preset_skipped
+        report["planned_changes"] = planned_changes
+        report["skipped"] = skipped
+        if dry_run:
+            report["status"] = "planned"
+            return report
+        if marker and marker.get("status") == "success" and not planned_changes:
+            report["already_applied"] = True
+            report["status"] = "already_applied"
+            report["skipped"] = skipped + [{"target": "migration", "reason": "success_marker_present"}]
+            return report
+        if not planned_changes:
+            report["status"] = "success"
+            return report
+        if _force_backup_error and planned_changes:
+            raise RuntimeError("Forced S1 backup failure for test")
+        backup_path = ""
+        if create_backup and planned_changes:
+            backup_destination = Path(backup_dir).expanduser().resolve() if backup_dir else None
+            backup_path = str(_s1_backup_sqlite_db(path, backup_destination))
+            report["backup_path"] = backup_path
+        now = _utc_now_iso()
+        changed: list[dict[str, object]] = []
+        connection.execute("BEGIN")
+        for change in planned_changes:
+            _s1_apply_change(connection, change, now)
+            changed.append(change)
+            if _inject_failure_after_changes:
+                raise RuntimeError("Injected S1 migration failure after applying changes")
+        marker_payload = {
+            "migration_id": S1_V200_ARM_DEFAULTS_MIGRATION_ID,
+            "status": "success",
+            "changed_count": len(changed),
+            "completed_at": now,
+            "backup_path": backup_path,
+        }
+        _s1_set_app_setting_in_connection(connection, S1_V200_ARM_DEFAULTS_MIGRATION_ID, json.dumps(marker_payload, sort_keys=True), now)
+        connection.execute(
+            """
+            INSERT INTO app_migration_audit(
+                migration_id, status, dry_run, planned_json, changed_json, skipped_json,
+                errors_json, backup_path, started_at, completed_at
+            ) VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (S1_V200_ARM_DEFAULTS_MIGRATION_ID, "success", _json_dumps_sorted({"planned_changes": planned_changes}), _json_dumps_sorted({"changed": changed}), _json_dumps_sorted({"skipped": skipped}), _json_dumps_sorted({"errors": []}), backup_path, now, now),
+        )
+        connection.commit()
+        report["changed"] = changed
+        report["status"] = "success"
+        return report
+    except Exception as exc:
+        if connection is not None and not dry_run:
+            connection.rollback()
+        report["status"] = "failed"
+        report["errors"] = [{"message": str(exc), "type": type(exc).__name__}]
+        return report
+    finally:
+        if connection is not None:
+            connection.close()
 
 
 def _flatten_design_run_defaults(payload: dict[str, Any]) -> dict[str, str]:
@@ -1685,7 +2126,6 @@ def _flatten_design_run_defaults(payload: dict[str, Any]) -> dict[str, str]:
         "design_repeat_motif_min_repeats_2mer": _coerce_setting_string(candidate["repeat_motif_min_repeats_2mer"]),
         "design_repeat_motif_min_repeats_3mer": _coerce_setting_string(candidate["repeat_motif_min_repeats_3mer"]),
         "design_repeat_motif_min_repeats_4mer": _coerce_setting_string(candidate["repeat_motif_min_repeats_4mer"]),
-        "search_bowtie2_report_all": _coerce_setting_string(bowtie2["report_all_alignments"]),
         "search_bowtie2_alignment_mode": _coerce_setting_string(bowtie2["alignment_mode"]),
         "search_bowtie2_sensitivity_preset": _coerce_setting_string(bowtie2["sensitivity_preset"]),
         "search_bowtie2_no_unaligned": _coerce_setting_string(bowtie2["no_unaligned"]),
@@ -1698,6 +2138,12 @@ def _flatten_design_run_defaults(payload: dict[str, Any]) -> dict[str, str]:
 
 
 def ensure_design_run_defaults(db_path: str | Path) -> None:
+    connection = connect_asset_db(db_path)
+    try:
+        if not _s1_table_exists(connection, "app_setting"):
+            return
+    finally:
+        connection.close()
     flat_defaults = _flatten_design_run_defaults(_load_packaged_design_defaults())
     for setting_key, default_value in flat_defaults.items():
         current = get_app_setting(db_path, setting_key, None)
@@ -1709,6 +2155,7 @@ def ensure_design_run_defaults(db_path: str | Path) -> None:
     if get_app_setting(db_path, "full_probe_qc_engine", None) is None:
         set_app_setting(db_path, "full_probe_qc_engine", "none")
     # [P0060b-r4] end
+    migrate_s1_v200_arm_defaults(db_path)
 
 def get_design_run_defaults(db_path: str | Path) -> dict[str, Any]:
     ensure_design_run_defaults(db_path)
@@ -1730,7 +2177,6 @@ def get_design_run_defaults(db_path: str | Path) -> dict[str, Any]:
         },
         "search_defaults": {
             "bowtie2": {
-                "report_all_alignments": _coerce_setting_bool(get_app_setting(db_path, "search_bowtie2_report_all", packaged_defaults["search_bowtie2_report_all"]) or packaged_defaults["search_bowtie2_report_all"]),
                 "alignment_mode": str(get_app_setting(db_path, "search_bowtie2_alignment_mode", packaged_defaults["search_bowtie2_alignment_mode"]) or packaged_defaults["search_bowtie2_alignment_mode"]).strip(),
                 "sensitivity_preset": str(get_app_setting(db_path, "search_bowtie2_sensitivity_preset", packaged_defaults["search_bowtie2_sensitivity_preset"]) or packaged_defaults["search_bowtie2_sensitivity_preset"]).strip(),
                 "no_unaligned": _coerce_setting_bool(get_app_setting(db_path, "search_bowtie2_no_unaligned", packaged_defaults["search_bowtie2_no_unaligned"]) or packaged_defaults["search_bowtie2_no_unaligned"]),
@@ -1761,40 +2207,46 @@ def reset_design_run_defaults_to_packaged(db_path: str | Path) -> dict[str, Any]
 
 # [P0010] begin
 def get_environment_config(db_path: str | Path, config_name: str = "default") -> dict[str, Any]:
+    default_config = {
+        "config_name": config_name,
+        "resolution_mode": "conda_env",
+        "conda_executable_path": "",
+        "conda_env_name": "split-probe-designer",
+        "env_python_path": "",
+        "auto_detect_on_startup": 1,
+        "last_test_status": "",
+        "last_test_message": "",
+        "last_detected_tools_json": "",
+        "updated_at": "",
+    }
     connection = connect_asset_db(db_path)
     try:
-        row = connection.execute(
-            """
-            SELECT
-                config_name,
-                resolution_mode,
-                conda_executable_path,
-                conda_env_name,
-                env_python_path,
-                auto_detect_on_startup,
-                last_test_status,
-                last_test_message,
-                last_detected_tools_json,
-                updated_at
-            FROM environment_config
-            WHERE config_name = ?
-            """,
-            (config_name,),
-        ).fetchone()
+        try:
+            row = connection.execute(
+                """
+                SELECT
+                    config_name,
+                    resolution_mode,
+                    conda_executable_path,
+                    conda_env_name,
+                    env_python_path,
+                    auto_detect_on_startup,
+                    last_test_status,
+                    last_test_message,
+                    last_detected_tools_json,
+                    updated_at
+                FROM environment_config
+                WHERE config_name = ?
+                """,
+                (config_name,),
+            ).fetchone()
+        except sqlite3.OperationalError as exc:
+            if "no such table: environment_config" in str(exc):
+                return default_config
+            raise
 
         if row is None:
-            return {
-                "config_name": config_name,
-                "resolution_mode": "conda_env",
-                "conda_executable_path": "",
-                "conda_env_name": "split-probe-designer",
-                "env_python_path": "",
-                "auto_detect_on_startup": 1,
-                "last_test_status": "",
-                "last_test_message": "",
-                "last_detected_tools_json": "",
-                "updated_at": "",
-            }
+            return default_config
 
         return {key: row[key] for key in row.keys()}
     finally:
@@ -1867,21 +2319,26 @@ def set_environment_config(
 def _read_external_tool_config_rows(db_path: str | Path) -> dict[str, dict[str, Any]]:
     connection = connect_asset_db(db_path)
     try:
-        rows = connection.execute(
-            """
-            SELECT
-                tool_name,
-                executable_path,
-                resolution_mode,
-                is_enabled,
-                detected_version,
-                last_test_status,
-                last_test_message,
-                updated_at
-            FROM external_tool_config
-            ORDER BY tool_name
-            """
-        ).fetchall()
+        try:
+            rows = connection.execute(
+                """
+                SELECT
+                    tool_name,
+                    executable_path,
+                    resolution_mode,
+                    is_enabled,
+                    detected_version,
+                    last_test_status,
+                    last_test_message,
+                    updated_at
+                FROM external_tool_config
+                ORDER BY tool_name
+                """
+            ).fetchall()
+        except sqlite3.OperationalError as exc:
+            if "no such table: external_tool_config" in str(exc):
+                return {}
+            raise
 
         result: dict[str, dict[str, Any]] = {}
         for row in rows:
@@ -4023,40 +4480,15 @@ def ensure_design_parameter_preset_schema(db_path: str | Path) -> None:
         connection.commit()
     finally:
         connection.close()
+    migrate_s1_v200_arm_defaults(db_path)
 
 
 def _default_design_parameter_sections() -> dict[str, dict[str, object]]:
-    return {
-        "sweep": {
-            "probe_len_min": 18,
-            "probe_len_max": 24,
-            "half_len_min": 9,
-            "half_len_max": 12,
-            "scan_step": 1,
-        },
-        "search": {
-            "bt2_enabled": True,
-            "blast_enabled": True,
-            "percent_identity": 85.0,
-            "query_coverage": 100.0,
-            "max_hsps": 1,
-            "full_length_mode": True,
-        },
-        "primer3": {
-            "tm_min": 58.0,
-            "tm_pref": 60.0,
-            "tm_max": 64.0,
-            "gc_min": 35.0,
-            "gc_max": 65.0,
-            "adaptor_aware_quality": True,
-        },
-        "scoring": {
-            "offtarget_penalty": 100.0,
-            "tm_penalty": 10.0,
-            "gc_penalty": 10.0,
-            "repeat_penalty": 25.0,
-        },
-    }
+    return _current_design_parameter_default_sections()
+
+
+def get_default_design_parameter_sections() -> dict[str, dict[str, object]]:
+    return _default_design_parameter_sections()
 
 
 def _json_dumps_sorted(payload: dict[str, object]) -> str:
@@ -4085,6 +4517,7 @@ def _normalize_design_parameter_sections(
         defaults["primer3"].update(dict(primer3))
     if scoring:
         defaults["scoring"].update(dict(scoring))
+    defaults["search"].pop("max_hsps", None)
     return defaults
 
 
@@ -4195,6 +4628,8 @@ def create_design_parameter_preset(
             primer3=primer3,
             scoring=scoring,
         )
+        from split_probe_designer.scientific_contracts import validate_new_run_policy
+        validate_new_run_policy(sections['search'], sections['scoring'])
 
         connection.execute(
             """
@@ -4294,7 +4729,10 @@ def update_design_parameter_preset(
             sections["primer3"] = dict(primer3)
         if scoring is not None:
             sections["scoring"] = dict(scoring)
+        sections["search"].pop("max_hsps", None)
 
+        from split_probe_designer.scientific_contracts import validate_new_run_policy
+        validate_new_run_policy(sections['search'], sections['scoring'])
         now = _utc_now_iso_z()
         connection.execute(
             """

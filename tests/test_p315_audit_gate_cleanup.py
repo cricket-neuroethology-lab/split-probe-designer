@@ -9,8 +9,10 @@ from tempfile import TemporaryDirectory
 
 from split_probe_designer.jobs.design_run_stub import (
     _apply_tm_filters_and_preference,
+    _build_primer3_check_record,
     _build_candidate_primer3_rows,
     _candidate_generation_config,
+    _collect_tile_screen_rows,
     _is_valid_primer3_metric,
     _primer3_cfg_from_run_context,
     _resolve_requested_full_probe_qc_engines,
@@ -97,6 +99,20 @@ class HalfLenPrefRemovalTests(unittest.TestCase):
         resolved_with = _candidate_generation_config(run_context_with_stale_key)
         self.assertEqual(resolved_without, resolved_with)
         self.assertNotIn("half_len_pref_nt", resolved_with)
+
+    def test_new_default_preset_writes_omit_dead_sweep_fields(self) -> None:
+        from split_probe_designer.db.asset_db import (
+            create_design_parameter_preset,
+            get_design_parameter_preset,
+        )
+
+        with TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "assets.sqlite3"
+            preset_id = create_design_parameter_preset(db_path, preset_name="Fresh")
+            sweep = get_design_parameter_preset(db_path, preset_id)["sweep"]
+            self.assertEqual((sweep["half_len_min"], sweep["half_len_max"], sweep["gap_nt"]), (23, 27, 2))
+            for stale_key in ("half_len_pref", "probe_len_min", "probe_len_pref", "probe_len_max"):
+                self.assertNotIn(stale_key, sweep)
 
 
 # ---------------------------------------------------------------------------
@@ -339,6 +355,52 @@ class Primer3TmSentinelValidationTests(unittest.TestCase):
         self.assertNotIn("C1", scored_ids)
         self.assertIn("C2", scored_ids)
 
+    def test_tm_filter_uses_candidate_identity_not_shared_anchor_only(self) -> None:
+        rows = [
+            {
+                "candidate_id": "C1", "target_id": "T001", "anchor_id": "A1", "gap_nt": 2,
+                "eval_status": "completed", "left_tm": 80.0, "right_tm": 80.0,
+                "left_len_nt": 23, "right_len_nt": 23,
+                "left_start_1based": 1, "left_end_1based": 23,
+                "right_start_1based": 26, "right_end_1based": 48,
+                "left_seq": "A" * 23, "right_seq": "C" * 23,
+            },
+            {
+                "candidate_id": "C2", "target_id": "T001", "anchor_id": "A1", "gap_nt": 2,
+                "eval_status": "completed", "left_tm": 60.0, "right_tm": 60.0,
+                "left_len_nt": 23, "right_len_nt": 23,
+                "left_start_1based": 1, "left_end_1based": 23,
+                "right_start_1based": 26, "right_end_1based": 48,
+                "left_seq": "A" * 23, "right_seq": "C" * 23,
+            },
+        ]
+        run_context = {
+            "design_defaults_snapshot": {
+                "primer3": {"tm_min": 58.0, "tm_pref": 60.0, "tm_max": 64.0},
+            }
+        }
+        filtered_rows, summary = _apply_tm_filters_and_preference(
+            run_context, rows, emit=lambda _msg: None
+        )
+        self.assertEqual([row["candidate_id"] for row in filtered_rows], ["C2"])
+        self.assertEqual(summary["rejected_group_count"], 0)
+
+    def test_tm_filter_rejects_missing_candidate_identity(self) -> None:
+        row = {
+            "target_id": "T001", "anchor_id": "A1", "gap_nt": 2,
+            "eval_status": "completed", "left_tm": 60.0, "right_tm": 60.0,
+            "left_len_nt": 23, "right_len_nt": 23,
+            "left_start_1based": 1, "left_end_1based": 23,
+            "right_start_1based": 26, "right_end_1based": 48,
+            "left_seq": "A" * 23, "right_seq": "C" * 23,
+        }
+        with self.assertRaisesRegex(ValueError, "candidate_id"):
+            _apply_tm_filters_and_preference(
+                {"design_defaults_snapshot": {"primer3": {"tm_min": 58.0, "tm_max": 64.0}}},
+                [row],
+                emit=lambda _msg: None,
+            )
+
     def test_valid_but_out_of_range_tm_gets_different_reason_than_sentinel(self) -> None:
         # A real, finite Tm (95.0) that is simply outside tm_min/tm_max must
         # be rejected by the group-level Tm range filter with its own
@@ -473,7 +535,7 @@ class UiToEngineConsumptionGateTests(unittest.TestCase):
             dialog = self._make_dialog(Path(tmp_dir))
             dialog.percent_identity.setValue(77.5)
             dialog.query_coverage.setValue(66.5)
-            dialog.max_hsps.setValue(4)
+            self.assertFalse(hasattr(dialog, "max_hsps"))
             idx = dialog.blast_dust.findText("yes")
             dialog.blast_dust.setCurrentIndex(idx)
             idx = dialog.blast_soft_masking.findText("true")
@@ -503,7 +565,8 @@ class UiToEngineConsumptionGateTests(unittest.TestCase):
             command = captured["command"]
             self.assertEqual(_flag_value(command, "-perc_identity"), "77.5")
             self.assertEqual(_flag_value(command, "-qcov_hsp_perc"), "66.5")
-            self.assertEqual(_flag_value(command, "-max_hsps"), "4")
+            self.assertIsNone(_flag_value(command, "-max_hsps"))
+            self.assertEqual(_flag_value(command, "-max_target_seqs"), "10000")
             self.assertEqual(_flag_value(command, "-dust"), "yes")
             self.assertEqual(_flag_value(command, "-soft_masking"), "true")
 
@@ -567,6 +630,62 @@ class UiToEngineConsumptionGateTests(unittest.TestCase):
             # must not exist as widgets at all.
             self.assertFalse(hasattr(dialog, "half_len_pref"))
             self.assertFalse(hasattr(dialog, "bowtie2_report_all_alignments"))
+
+
+class ExplicitZeroAndGeometryContractTests(unittest.TestCase):
+    def test_candidate_generation_preserves_legal_explicit_zero_values(self) -> None:
+        resolved = _candidate_generation_config(
+            {
+                "design_defaults_snapshot": {
+                    "candidate_generation": {
+                        "gc_min_fraction": 0.0,
+                        "low_complexity_entropy_min": 0.0,
+                    }
+                }
+            }
+        )
+        self.assertEqual(resolved["gc_min_fraction"], 0.0)
+        self.assertEqual(resolved["low_complexity_entropy_min"], 0.0)
+
+    def test_candidate_generation_omitted_values_use_defaults(self) -> None:
+        resolved = _candidate_generation_config({"design_defaults_snapshot": {"candidate_generation": {}}})
+        self.assertEqual(resolved["gap_nt"], 2)
+        self.assertEqual(resolved["half_len_min_nt"], 23)
+        self.assertEqual(resolved["half_len_max_nt"], 27)
+
+    def test_candidate_generation_rejects_invalid_zero_lengths(self) -> None:
+        for key in ("gap_nt", "anchor_step_nt", "half_len_min_nt", "half_len_max_nt"):
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(ValueError, key):
+                    _candidate_generation_config(
+                        {"design_defaults_snapshot": {"candidate_generation": {key: 0}}}
+                    )
+
+    def test_bowtie2_tile_uses_contiguous_antisense_orientation(self) -> None:
+        child_rows = [
+            {
+                "candidate_id": "C1", "target_id": "T001", "anchor_id": "A1",
+                "pass_pair": 1, "left_len_nt": 4, "right_len_nt": 4,
+                "gap_start_1based": 5, "gap_end_1based": 6,
+                "left_seq": "LLLL", "right_seq": "RRRR",
+            }
+        ]
+        rows = _collect_tile_screen_rows(child_rows)
+        self.assertEqual(rows[0]["tile_sequence"], "RRRRNNLLLL")
+
+    def test_primer3_record_sets_explicit_user_facing_size_and_tm_contract(self) -> None:
+        record = _build_primer3_check_record(
+            "BASE::C1",
+            "A" * 23,
+            "C" * 27,
+            {"tm_min": 58.0, "tm_pref": 60.0, "tm_max": 64.0},
+        )
+        self.assertEqual(record["PRIMER_MIN_SIZE"], "23")
+        self.assertEqual(record["PRIMER_OPT_SIZE"], "25")
+        self.assertEqual(record["PRIMER_MAX_SIZE"], "27")
+        self.assertEqual(record["PRIMER_MIN_TM"], "58.0")
+        self.assertEqual(record["PRIMER_OPT_TM"], "60.0")
+        self.assertEqual(record["PRIMER_MAX_TM"], "64.0")
 
 
 if __name__ == "__main__":

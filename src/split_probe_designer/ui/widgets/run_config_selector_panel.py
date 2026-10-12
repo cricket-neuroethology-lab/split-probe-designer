@@ -483,6 +483,8 @@ class RunConfigSelectorPanel(QGroupBox):
 
         return {
             "selected_genome_id": resource_id,
+            "genome_fasta_path": row.get("source_path", ""),
+            "genome_fasta_sha256": row.get("source_sha", ""),
             "selected_adaptor_pair_id": selected_adaptor_pair_id,
             "selected_adapter_library_id": "",
             "selected_score_profile_id": "managed_in_design_parameters_dialog",

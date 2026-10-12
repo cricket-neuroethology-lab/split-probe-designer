@@ -1,5 +1,11 @@
 # split-probe-designer: Algorithm description for experimental researchers
 
+**Current screening note:** new runs use direct per-query percentage
+qualification, returned-HSP locus deduplication, and a configurable maximum
+qualifying-loci value. See [Genomic Reference Screening](f5_returned_hsp_screening.md).
+Historical runtime evidence in this document predates that BLAST policy and is
+not its qualification evidence.
+
 **Scope:** this document describes the split-probe candidate design algorithm as implemented in the current codebase (post-P317). Every substantive claim below was checked directly against the source code in this repository, and the scoring/ranking/Structure QC/annotation-exclusion/legacy-run claims were additionally confirmed by executing a real Design Run (real Bowtie2, BLAST, Primer3, RNAfold subprocesses) and inspecting the resulting database — see Section 18 for the evidence split between "read from code" and "observed in a real run."
 
 ---
@@ -75,7 +81,7 @@ Both arms are **antisense** to the target: the application takes the target-stra
 - Anchor ID: `{target_id}__A{anchor_index:06d}`
 - Candidate ID: `{anchor_id}__L{left_len}_R{right_len}`
 
-A target of length 600 nt with the default settings (`half_len_min_nt=18`, `half_len_max_nt=23`, `gap_nt=2`, `anchor_step_nt=1`) produces on the order of `(600 − 2·18 − 2) × 6 × 6 ≈ 20,000` raw candidate rows before any filtering — most targets in practice generate tens of thousands of raw candidates, of which a small fraction survive the full filtering pipeline (see the worked real-run numbers in Section 18).
+Candidate half-probe lengths are user configurable. With the default search range (`half_len_min_nt=23`, `half_len_max_nt=27`, `gap_nt=2`, `anchor_step_nt=1`), a target of length 600 nt produces on the order of `(600 − 2·23 − 2) × 5 × 5 ≈ 14,000` raw candidate rows before any filtering — most targets in practice generate thousands to tens of thousands of raw candidates, of which a small fraction survive the full filtering pipeline (see the worked real-run numbers in Section 18).
 
 **A minor pre-generation filter** exists at the anchor level: if you have an adaptor pair configured, the application checks whether the gap sequence would collide with the adaptor's spacer sequence; if so, the *entire anchor* (all arm-length combinations at that gap position) is skipped before any arm-level work happens. This only applies when an adaptor pair is selected; without one, it is a no-op.
 
@@ -90,7 +96,7 @@ A **hard filter** is a pass/fail rule: a candidate that fails is either never ge
 The filters run in this order, on each arm independently unless noted:
 
 1. **Canonical-base check** — the arm must consist only of A/C/G/T (no ambiguity codes).
-2. **GC content** — the arm's GC fraction must fall within `[gc_min_fraction, gc_max_fraction]` (default 0.35–0.65, i.e. 35–65%).
+2. **GC content** — the arm's GC fraction must fall within `[gc_min_fraction, gc_max_fraction]` (default 0.40–0.65, i.e. 40–65%).
 3. **Homopolymer run** — the longest run of a single repeated base must not exceed `max_homopolymer_nt` (default 4).
 4. **Low-complexity (Shannon dinucleotide entropy)** — see Section 7.3 for the exact formula; the arm's entropy must be at least `low_complexity_entropy_min` (default 1.50 bits).
 5. **Repeat motif** — the arm must not contain a 2-, 3-, or 4-mer motif repeated at least `repeat_motif_min_repeats_{2,3,4}mer` times (defaults 4/3/3 copies).
@@ -110,7 +116,7 @@ A candidate whose **either** arm fails filters 1–5 is never even written out f
 | Repeat motif | 2/3/4-mer copy count | below configured min-repeats | candidate not generated | No |
 | Annotation exclusion | overlap with `exclude_design` interval | no overlap | row kept, `reject_reason="excluded_annotation"`, never sent downstream | No |
 | Off-target (Bowtie2 tile screen) | one representative full-tile's alignment hit count *(one query per anchor, not per candidate — see Section 6.1)* | `hit_count ≤ 1` | entire anchor (every candidate sharing it) excluded from ranking | **No** |
-| Off-target (BLAST half-arm screen) | each candidate's own arm length vs. its anchor+side's tested-safe maximum length *(shortest/longest/backoff ladder — see Section 6.2)* | `arm length ≤ safe_max_len_nt` | that candidate excluded from ranking | **No** |
+| Off-target (BLAST half-arm screen) | distinct qualifying returned-HSP loci for each arm | `locus_count <= max_qualifying_loci` | that candidate excluded from ranking | **No** |
 | Primer3 metric validity | 8 structural metrics + left/right Tm | finite and `|value| ≤ 1×10⁶` | `eval_status="invalid_primer3_metric"` / `"invalid_primer3_tm"`, excluded from ranking | N/A (gate, not a quality) |
 | Tm range | left/right Tm | `tm_min ≤ Tm ≤ tm_max` | excluded from ranking | No (hard cutoff; the *distance to tm_pref* is the separate continuous Tm quality — Section 8.1) |
 
@@ -153,10 +159,8 @@ anchor (one gap position, all its left/right arm-length candidates)
   │
   └─→ every distinct left-arm length, and every distinct right-arm length,
         that occurs among this anchor's candidates
-        ───────────────────────────────────────→  BLAST, shortest → longest → backoff
-                                                    (per anchor, per side; each candidate's
-                                                     own arm length is checked against the
-                                                     result individually)
+        ───────────────────────────────────────→  BLAST, one direct assessment per
+                                                    distinct arm query (per anchor and side)
 ```
 
 ### 6.1 Stage 1 — Bowtie2 tile screen
@@ -169,23 +173,38 @@ The command itself is built with a bounded `-k` (report-at-most-N-alignments) co
 
 ### 6.2 Stage 2 — BLAST half-arm screen
 
-Only candidates belonging to an anchor whose representative tile passed the Bowtie2 screen proceed to BLAST. Unlike Bowtie2, BLAST **does** query individual arm sequences — but still grouped per anchor per side (left/right) rather than per individual candidate, since multiple candidates at the same anchor commonly share the same arm sequence at a given length. For each anchor+side, BLAST (`blastn-short` task, exact-match hit definition: `query_start=1`, `query_end=query_length`, `alignment_length=query_length`, `mismatch_count=0`, `gapopen_count=0`) is run in up to three stages:
+Only candidates belonging to an anchor whose representative tile passed the
+Bowtie2 screen proceed to BLAST. BLAST queries every distinct surviving arm
+sequence/length directly, grouped by anchor and side so identical queries are
+not repeated. A returned HSP qualifies when it meets both the configured
+minimum identity and minimum query coverage. Distinct qualifying genomic loci
+are counted by reference sequence, inclusive interval, and strand. The arm
+passes when the count is at or below `max_qualifying_loci` and rejects when the
+count is greater. Both arms must pass.
 
-1. **Shortest** — the shortest arm length present at that anchor+side is queried first. If it already has more than 1 hit, the entire anchor+side is rejected outright (a longer, more specific sequence could not do better).
-2. **Longest** — if the shortest length passed, the longest arm length present at that anchor+side is queried. If it also has at most 1 hit, the whole length range from shortest to longest is considered safe.
-3. **Backoff** — if the longest length failed, every intermediate length strictly between shortest and longest is individually queried to find the actual maximum arm length that still has at most 1 hit.
-
-This produces a per-anchor-per-side "safe maximum length." An individual candidate's arm then passes the BLAST screen if that specific candidate's own arm length is at or below its anchor+side's safe maximum — so, unlike the shared Bowtie2 result, **BLAST outcomes can differ between candidates that share the same anchor** if they use different arm lengths.
+This decision is conditional on the HSPs BLAST returns. It is not exhaustive,
+does not subtract a presumed self hit, and does not attribute an exact
+on-target locus. Lower identity or coverage minima generally allow more
+returned HSPs to qualify and may reject more candidates.
 
 ### 6.3 Pass criterion and consequence
 
-Both stages use the same underlying pass rule, **at most 1 hit** (`hit_count ≤ 1`), but at different granularities: one shared hit-count test per anchor for Bowtie2, versus a per-anchor-per-side safe-length determination (from which each candidate's own arm length is individually checked) for BLAST. Either stage failing excludes the affected candidate(s) from ranking — off-target results are **not** folded into the continuous weighted score; they are exclusively pass/fail gates (see Section 8, and Section 15 for why).
+Bowtie2 retains its bounded mapped-record tile gate. BLAST applies the separate
+returned-HSP locus threshold described above, whose new-run value must be an
+integer of at least 1. Either stage failing excludes the affected candidates
+from ranking. Genomic-screening outcomes are hard gates, not weighted score
+components.
 
-**What this does and does not establish:** passing both stages means the anchor's representative tile (Bowtie2) and this specific candidate's own arm lengths (BLAST), under the alignment stringency configured (percent identity, query coverage, dust/soft-masking, sensitivity preset — all Design Parameters that reach the actual Bowtie2/BLAST commands), did not produce more than one hit against your chosen reference. It does **not** guarantee zero off-target binding in a real hybridization experiment, it is only as good as the reference database you provided, and — because Bowtie2 tests only one representative tile per anchor — a non-representative candidate's own exact tile sequence is never itself submitted to Bowtie2.
+**What this does and does not establish:** passing both stages means the shared
+Bowtie2 tile gate passed and each arm's count among qualifying BLAST-returned
+loci did not exceed the configured maximum. It does not guarantee zero
+off-target binding, exhaustive genomic detection, or experimental success; it
+is only as good as the selected reference and the alignments returned by the
+tools.
 
-**Implementation:** `_collect_tile_screen_rows()`, `_run_bowtie2()`, `_collect_half_screen_groups()`, `_representative_blast_screen()`, `_run_blast_short()`, `_build_candidate_eval_rows()` (per-candidate propagation of both screens' results).
-
-**Implementation:** `_run_bowtie2()`, `_run_blast_short()`, `_is_full_length_exact_half_screen_hit()`, `_resolved_max_alignments_for_tile_screen()`.
+Technical implementation details are covered by the source and focused tests;
+the user-facing scientific contract is maintained in
+[Genomic Reference Screening](f5_returned_hsp_screening.md).
 
 ---
 
@@ -243,7 +262,7 @@ primer3_quality = clamp(1 − primer3_penalty / primer3_penalty_reference_max, 0
 
 ### 8.3 Repeat/complexity quality
 
-The raw quantity is **Shannon entropy of the arm's dinucleotide distribution** (base-2 log, over all 15 overlapping dinucleotide windows in an 18–23 nt arm):
+The raw quantity is **Shannon entropy of the arm's dinucleotide distribution** (base-2 log, over all overlapping dinucleotide windows in a target-complementary arm):
 
 ```
 entropy = −Σ p(dinuc) · log2(p(dinuc))     over observed dinucleotides
@@ -415,10 +434,9 @@ Target sequence
   → sequence hard filters (canonical / GC / homopolymer /
     low-complexity / repeat-motif)                                 [removes: poor-composition arms; never generated at all]
   → off-target screening (Bowtie2 representative-tile screen per
-    anchor, then BLAST per-arm-length screen per anchor+side)       [removes: every candidate at an anchor whose
-                                                                      representative tile has >1 hit, plus any
-                                                                      candidate whose own arm length exceeds its
-                                                                      anchor+side's BLAST-safe maximum]
+    anchor, then direct BLAST assessment of each distinct arm)      [removes: every candidate at a failing Bowtie2
+                                                                      anchor, plus candidates whose arms exceed the
+                                                                      maximum qualifying returned-HSP locus count]
   → Primer3 evaluation + Tm/sentinel validation                     [adds: Tm, primer3_penalty, per-metric validity;
                                                                       removes: invalid/out-of-range candidates]
   → eligible candidates (eval_status == "completed")
@@ -438,10 +456,10 @@ Target sequence
 
 *All numeric values below (sequences, Tm, entropy, penalty) are **illustrative**, not measured data. The equations applied to them are the real implementation equations from Sections 7–11.*
 
-Suppose a 600 nt target, default Design Parameters (`half_len_min_nt=18`, `half_len_max_nt=23`, `gap_nt=2`, `tm_min=58`, `tm_pref=60`, `tm_max=64`, `gc_min_fraction=0.35`, `gc_max_fraction=0.65`, all quality weights = 1.0, `primer3_penalty_reference_max=150.0`).
+Suppose a 600 nt target, default Design Parameters (`half_len_min_nt=23`, `half_len_max_nt=27`, `gap_nt=2`, `tm_min=58`, `tm_pref=60`, `tm_max=64`, `gc_min_fraction=0.40`, `gc_max_fraction=0.65`, all quality weights = 1.0, `primer3_penalty_reference_max=150.0`). The default range is centered on 25 nt and permits several nucleotides of length adjustment; it does not force 25 nt or require symmetric left/right arm lengths.
 
 1. **Arm generation:** at anchor position 300, a left arm of length 20 and a right arm of length 20 are cut from the target and reverse-complemented → candidate `T1__A000300__L20_R20`.
-2. **Hard-filter pass:** GC = 48% (within 35–65%), no homopolymer run > 4, dinucleotide entropy = 1.8 bits (≥ 1.50), no qualifying repeat motif, no annotation overlap. Off-target: assume this candidate is anchor 300's representative (longest-arm) candidate, so its full tile (`left_seq+NN+right_seq`) is the one Bowtie2 query for this anchor and reports exactly 1 hit (the on-target locus); BLAST then separately reports exactly 1 hit for this candidate's own 20 nt left-arm and 20 nt right-arm lengths → passes off-target screening.
+2. **Hard-filter pass:** GC = 48% (within 40–65%), no homopolymer run > 4, dinucleotide entropy = 1.8 bits (≥ 1.50), no qualifying repeat motif, no annotation overlap. Off-target: assume this candidate is anchor 300's representative (longest-arm) candidate, so its full tile (`left_seq+NN+right_seq`) is the one Bowtie2 query for this anchor and reports exactly 1 hit (the on-target locus); BLAST then separately reports exactly 1 hit for this candidate's own 20 nt left-arm and 20 nt right-arm lengths → passes off-target screening.
 3. **Primer3:** left Tm = 61.2 °C, right Tm = 59.8 °C, both finite and within [58, 64] → passes Tm filter. `primer3_penalty` (sum of 8 structural metrics) = 45.0, all 8 values finite.
 4. **Tm quality:** left = `1 − (61.2−60)/(64−60) = 0.70`; right = `1 − (60−59.8)/(60−58) = 0.90`; average = **0.80**.
 5. **Primer3 quality:** `1 − 45.0/150.0 = 0.70`.
@@ -462,7 +480,7 @@ Suppose a 600 nt target, default Design Parameters (`half_len_min_nt=18`, `half_
 - GC content and off-target hit count are hard filters only, never continuous score components.
 - Annotation exclusion uses full-footprint (left-arm-start to right-arm-end) overlap, checked before the BLAST/Bowtie2/Primer3 stages.
 - Bowtie2 uses a bounded `-k` contract (never `-a`), with an enforced floor of 2 on the alignment count.
-- Bowtie2 queries exactly one representative full-tile sequence per anchor (the candidate with the greatest combined arm length at that anchor), not every arm and not every candidate; its pass/fail result is shared by every candidate at that anchor. BLAST, by contrast, queries each distinct arm length actually present at an anchor+side individually, via a shortest→longest→backoff ladder, so BLAST outcomes can differ between candidates sharing the same anchor.
+- Bowtie2 queries one representative full-tile sequence per anchor; its pass/fail result is shared by candidates at that anchor. BLAST queries each distinct arm sequence/length directly and counts qualifying loci among returned HSPs, so BLAST outcomes can differ between candidates sharing the same anchor.
 - Both the eight Primer3 structural metrics and the two Tm values are explicitly validated for finiteness/sentinel values before entering any arithmetic; invalid candidates are excluded, never zero-filled.
 - `selection_score` is computed from Tm, Primer3, and Repeat/complexity quality only; Structure quality is excluded from it by construction.
 - Non-overlapping subset selection is a weighted-interval dynamic-programming optimization, not a naive top-N sort.
@@ -502,7 +520,7 @@ Full detail and raw counts: `docs/P316_real_run_validation.md`.
 | Repeat motif | 2/3/4-mer copy count | below configured minimum | not generated | No |
 | Annotation exclusion | overlap with `exclude_design` interval | no overlap | excluded, `reject_reason="excluded_annotation"` | No |
 | Off-target (Bowtie2) | one representative full-tile's alignment hit count, one query per anchor | `≤ 1` | entire anchor (every candidate sharing it) excluded from ranking | No |
-| Off-target (BLAST) | each candidate's own arm length vs. its anchor+side's BLAST-tested-safe maximum length | arm length within safe range | that candidate excluded from ranking | No |
+| Off-target (BLAST) | distinct qualifying loci among returned HSPs for each arm | count `<= max_qualifying_loci` | that candidate excluded from ranking | No |
 | Primer3 validity | 8 structural metrics + 2 Tm | finite, `|value| ≤ 1e6` | excluded from ranking | No (gate only) |
 | Tm range | left/right Tm | within `[tm_min, tm_max]` | excluded from ranking | No (separate continuous version exists, Section 8.1) |
 
@@ -521,15 +539,15 @@ Every parameter below was traced UI widget → working-JSON snapshot → `run_co
 
 | Parameter | Default | Affects |
 |---|---|---|
-| Arm length min/max (nt per side) | 18 / 23 | Candidate generation |
+| Arm length min/max (nt per side) | 23 / 27 | Candidate generation |
 | Gap length (nt) | 2 | Candidate generation |
 | Sweep step (nt) | 1 | Candidate generation (anchor spacing) |
-| GC content min/max | 35% / 65% | Hard filter |
+| GC content min/max | 40% / 65% | Hard filter |
 | Max homopolymer (nt) | 4 | Hard filter |
 | Low-complexity entropy min | 1.50 bits | Hard filter (+ continuous quality floor) |
 | Repeat motif min repeats (2/3/4-mer) | 4 / 3 / 3 | Hard filter |
 | Tm min / preferred / max | 58 / 60 / 64 °C | Hard filter + Tm quality |
-| Percent identity, query coverage, max HSPs (BLAST) | 85% / 100% / 1 | Off-target screening |
+| BLAST minimum identity / query coverage / maximum qualifying loci | 85% / 100% / 1 | Returned-HSP genomic screening |
 | BLAST dust / soft masking | no / false | Off-target screening |
 | Bowtie2 alignment mode, sensitivity preset, suppress-unaligned | end-to-end / very-sensitive / on | Off-target screening |
 | Tm / Primer3 / Repeat / Structure quality weight | 1.0 each | Weighted scoring |

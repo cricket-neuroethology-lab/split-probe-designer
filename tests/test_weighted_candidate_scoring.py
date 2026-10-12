@@ -364,7 +364,7 @@ class CandidateScoreDbRoundtripTests(unittest.TestCase):
                     "stage": "pre_structure",
                 }
             ]
-            _insert_candidate_score_rows(conn, rows)
+            _insert_candidate_score_rows(conn, rows, standalone=True)
             conn.commit()
 
             fetched = conn.execute(
@@ -392,7 +392,7 @@ class CandidateScoreDbRoundtripTests(unittest.TestCase):
                     "repeat_component_score": 0.74,
                     "score_contract_version": SCORE_CONTRACT_VERSION,
                 }
-            ])
+            ], standalone=True)
             conn.commit()
 
             from split_probe_designer.jobs.design_run_stub import _update_candidate_score_structure_result
@@ -427,9 +427,11 @@ class CandidateScoreDbRoundtripTests(unittest.TestCase):
                 {
                     "candidate_id": "C1", "target_id": "T001", "eligible_for_ranking": 1,
                     "selection_score": 87.42, "structure_status": "not_requested",
+                    "tm_component_score": 0.92, "primer3_component_score": 0.81,
+                    "repeat_component_score": 0.74,
                     "score_contract_version": SCORE_CONTRACT_VERSION,
                 }
-            ])
+            ], standalone=True)
             conn.commit()
 
             from split_probe_designer.jobs.design_run_stub import _update_candidate_score_structure_result

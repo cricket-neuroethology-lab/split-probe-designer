@@ -195,11 +195,66 @@ case "${ENSURE_EXIT_CODE}" in
     ;;
 esac
 
-# --- Icon generation helper (P323R-1/2/9/10) ----------------------------
-# Resizes only, via macOS's own sips/iconutil -- the canonical source PNG
+# --- Icon generation helper (P323R-1/2/9/10, L1-A) -----------------------
+# Resizes only, via macOS's own sips -- the canonical source PNG
 # (assets/app_icon/split_probe_designer_icon.png) is never modified, and
 # no blur/glow/shadow/sharpening/color-correction/crop/aspect-ratio/content
-# changes are ever applied.
+# changes are ever applied. iconutil is still attempted first, but macOS
+# 26.4.1 can reject a valid PNG iconset with "Invalid Iconset"; when that
+# happens, the installer writes the same validated PNG payloads into a
+# minimal modern .icns container with the documented Retina type codes.
+validate_icon_png() {
+  local png_path="$1"
+  local expected_px="$2"
+  local info width height
+  info="$(sips -g pixelWidth -g pixelHeight "${png_path}" 2>/dev/null)" || return 1
+  width="$(printf '%s\n' "${info}" | awk '/pixelWidth:/ {print $2; exit}')"
+  height="$(printf '%s\n' "${info}" | awk '/pixelHeight:/ {print $2; exit}')"
+  [ "${width}" = "${expected_px}" ] && [ "${height}" = "${expected_px}" ]
+}
+
+write_icns_from_iconset() {
+  local set_dir="$1"
+  local output_icns="$2"
+  python3 - "${set_dir}" "${output_icns}" <<'PY'
+import struct
+import sys
+from pathlib import Path
+
+set_dir = Path(sys.argv[1])
+output = Path(sys.argv[2])
+entries = [
+    ("icp4", "icon_16x16.png"),
+    ("ic11", "icon_16x16@2x.png"),
+    ("icp5", "icon_32x32.png"),
+    ("ic12", "icon_32x32@2x.png"),
+    ("ic07", "icon_128x128.png"),
+    ("ic13", "icon_128x128@2x.png"),
+    ("ic08", "icon_256x256.png"),
+    ("ic14", "icon_256x256@2x.png"),
+    ("ic09", "icon_512x512.png"),
+    ("ic10", "icon_512x512@2x.png"),
+]
+
+payloads = []
+for icns_type, name in entries:
+    png_path = set_dir / name
+    data = png_path.read_bytes()
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise SystemExit(f"{png_path} is not a PNG")
+    payloads.append((icns_type.encode("ascii"), data))
+
+total_size = 8 + sum(8 + len(data) for _, data in payloads)
+with output.open("wb") as fh:
+    fh.write(b"icns")
+    fh.write(struct.pack(">I", total_size))
+    for icns_type, data in payloads:
+        fh.write(icns_type)
+        fh.write(struct.pack(">I", 8 + len(data)))
+        fh.write(data)
+PY
+}
+
 generate_icns() {
   local source_png="$1"
   local output_icns="$2"
@@ -229,10 +284,24 @@ generate_icns() {
       rm -rf "${iconset_root}"
       return 1
     fi
+    if ! validate_icon_png "${set_dir}/${name}" "${px}"; then
+      echo "FAIL: generated icon ${name} does not have expected ${px}x${px} dimensions" >&2
+      rm -rf "${iconset_root}"
+      return 1
+    fi
   done
 
   if ! iconutil -c icns "${set_dir}" -o "${output_icns}" >/dev/null 2>&1; then
-    echo "FAIL: iconutil -c icns failed" >&2
+    echo "WARN: iconutil -c icns rejected the validated iconset; using built-in .icns writer fallback." >&2
+    if ! write_icns_from_iconset "${set_dir}" "${output_icns}"; then
+      echo "FAIL: fallback .icns writer failed" >&2
+      rm -rf "${iconset_root}"
+      return 1
+    fi
+  fi
+
+  if [ ! -s "${output_icns}" ]; then
+    echo "FAIL: .icns output was not created" >&2
     rm -rf "${iconset_root}"
     return 1
   fi

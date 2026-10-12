@@ -63,6 +63,7 @@ class MainWindow(QMainWindow):
         tab = self._run_setup_tab
         has_active_worker = getattr(tab, "has_active_design_worker", None)
         if not callable(has_active_worker) or not has_active_worker():
+            tab.stop_status_polling()
             event.accept()
             return
 
@@ -91,7 +92,12 @@ class MainWindow(QMainWindow):
         if callable(abort_method):
             abort_method()
 
+        tab.stop_status_polling()
         event.accept()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._run_setup_tab.resume_status_polling()
     # [P0046] end
 
     # [P0027c] begin

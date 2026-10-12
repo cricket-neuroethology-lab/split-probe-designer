@@ -2,8 +2,8 @@
   "candidate_generation": {
     "gap_nt": 2,
     "anchor_step_nt": 1,
-    "half_len_min_nt": 18,
-    "half_len_max_nt": 23,
+    "half_len_min_nt": 23,
+    "half_len_max_nt": 27,
     "gc_min_fraction": 0.4,
     "gc_max_fraction": 0.65,
     "max_homopolymer_nt": 4,
@@ -23,8 +23,7 @@
       "task": "blastn-short",
       "dust": "no",
       "soft_masking": "false",
-      "outfmt": "6 qseqid sseqid sstart send sstrand length pident mismatch gapopen qstart qend evalue bitscore",
-      "perc_identity": 95
+      "perc_identity": 85
     }
   }
 }

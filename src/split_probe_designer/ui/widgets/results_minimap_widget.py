@@ -144,7 +144,7 @@ class ResultsMinimapWidget(QWidget):
             lane_idx = 0
             placed = False
             while lane_idx < len(lanes):
-                overlap = any(not (e <= ls or s >= le) for ls, le in lanes[lane_idx])
+                overlap = any(not (e < ls or s > le) for ls, le in lanes[lane_idx])
                 if not overlap:
                     lanes[lane_idx].append((s, e))
                     assignments.append(lane_idx)

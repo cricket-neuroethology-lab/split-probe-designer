@@ -1,8 +1,17 @@
 from __future__ import annotations
 
 from pathlib import Path
+import math
+
+from PyQt5.QtCore import pyqtSignal
+
+from split_probe_designer.scientific_contracts import (
+    SCORING_WEIGHTS, SCORING_WEIGHT_MIN, SCORING_WEIGHT_MAX,
+    validate_scoring_weight, validate_scoring_weights,
+)
 
 from PyQt5.QtWidgets import (
+    QAbstractSpinBox,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -35,6 +44,71 @@ from split_probe_designer.utils.design_parameters_state import (
     load_design_parameters_working_json,
     save_design_parameters_working_json,
 )
+
+PRIMER3_MAX_ARM_LENGTH_NT = 36
+_LEGACY_PRESET_SWEEP_KEYS = {"probe_len_min", "probe_len_pref", "probe_len_max", "half_len_pref"}
+
+
+def _has_preserved_legacy_preset_semantics(payload: dict[str, object]) -> bool:
+    sweep = payload.get("sweep") if isinstance(payload.get("sweep"), dict) else {}
+    search = payload.get("search") if isinstance(payload.get("search"), dict) else {}
+    primer3 = payload.get("primer3") if isinstance(payload.get("primer3"), dict) else {}
+    return bool(
+        _LEGACY_PRESET_SWEEP_KEYS.intersection(sweep)
+        or "max_hsps" in search
+        or "adaptor_aware_quality" in primer3
+    )
+
+
+class ScoringWeightSpinBox(QAbstractSpinBox):
+    """Round-trip Python floats without QDoubleSpinBox decimal quantization."""
+
+    valueChanged = pyqtSignal(float)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._special_text = ''
+        self.lineEdit().setText('1.0')
+        self.lineEdit().textChanged.connect(self._text_changed)
+
+    def _text_changed(self, _text):
+        self.valueChanged.emit(self.value())
+
+    def value(self):
+        try:
+            return float(self.lineEdit().text())
+        except ValueError:
+            # Preserve unfinished/invalid input; Apply/save reject it explicitly.
+            return math.nan
+
+    def setValue(self, value):
+        validate_scoring_weight('scoring weight', value)
+        text = self._special_text if value == self.minimum() and self._special_text else repr(float(value))
+        self.lineEdit().setText(text)
+
+    def minimum(self):
+        return SCORING_WEIGHT_MIN
+
+    def maximum(self):
+        return SCORING_WEIGHT_MAX
+
+    def setSpecialValueText(self, text):
+        self._special_text = text
+
+    def stepEnabled(self):
+        value = self.value()
+        if not math.isfinite(value) or not self.minimum() <= value <= self.maximum():
+            return QAbstractSpinBox.StepNone
+        flags = QAbstractSpinBox.StepNone
+        if value < self.maximum():
+            flags |= QAbstractSpinBox.StepUpEnabled
+        if value > self.minimum():
+            flags |= QAbstractSpinBox.StepDownEnabled
+        return flags
+
+    def stepBy(self, steps):
+        if self.stepEnabled() != QAbstractSpinBox.StepNone:
+            self.setValue(max(self.minimum(), min(self.maximum(), self.value() + steps)))
 
 
 # [P0059b-r2b] begin
@@ -214,10 +288,10 @@ class DesignParametersDialog(QDialog):
 
     def _build_sweep_group(self) -> QGroupBox:
         self.half_len_min = QSpinBox(self)
-        self.half_len_min.setRange(1, 200)
+        self.half_len_min.setRange(1, PRIMER3_MAX_ARM_LENGTH_NT)
 
         self.half_len_max = QSpinBox(self)
-        self.half_len_max.setRange(1, 200)
+        self.half_len_max.setRange(1, PRIMER3_MAX_ARM_LENGTH_NT)
 
         self.scan_step = QSpinBox(self)
         self.scan_step.setRange(1, 50)
@@ -308,8 +382,11 @@ class DesignParametersDialog(QDialog):
         self.query_coverage.setRange(0.0, 100.0)
         self.query_coverage.setDecimals(1)
 
-        self.max_hsps = QSpinBox(self)
-        self.max_hsps.setRange(1, 100)
+        self.max_qualifying_loci = QSpinBox(self)
+        self.max_qualifying_loci.setRange(1, 2147483647)
+        self.max_qualifying_loci.setValue(1)
+        self.loci_validation_label = QLabel(self)
+        self.loci_validation_label.setWordWrap(True)
 
         # [P310] begin: previously only editable via the unreachable
         # DesignSearchSettingsDialog.
@@ -337,11 +414,12 @@ class DesignParametersDialog(QDialog):
         # [P310] end
 
         return self._build_two_column_group(
-            "Search / Off-target",
+            "Genomic Reference Screening",
             [
-                ("Percent identity", self.percent_identity),
-                ("Query coverage", self.query_coverage),
-                ("Max HSPs", self.max_hsps),
+                ("BLAST minimum identity (%)", self.percent_identity),
+                ("BLAST minimum query coverage (%)", self.query_coverage),
+                ("Maximum qualifying genomic loci", self.max_qualifying_loci),
+                ("", self.loci_validation_label),
                 ("Bowtie2 alignment mode", self.bowtie2_alignment_mode),
                 ("Bowtie2 sensitivity preset", self.bowtie2_sensitivity_preset),
                 ("", self.bowtie2_no_unaligned),
@@ -499,25 +577,10 @@ class DesignParametersDialog(QDialog):
         # (1.0 each): no component's existing default weight had a
         # documented rationale, so this starts from a neutral baseline the
         # user is expected to tune rather than inheriting arbitrary values.
-        self.tm_quality_weight = QDoubleSpinBox(self)
-        self.tm_quality_weight.setRange(0.0, 100.0)
-        self.tm_quality_weight.setDecimals(2)
-        self.tm_quality_weight.setValue(1.0)
-
-        self.primer3_quality_weight = QDoubleSpinBox(self)
-        self.primer3_quality_weight.setRange(0.0, 100.0)
-        self.primer3_quality_weight.setDecimals(2)
-        self.primer3_quality_weight.setValue(1.0)
-
-        self.repeat_quality_weight = QDoubleSpinBox(self)
-        self.repeat_quality_weight.setRange(0.0, 100.0)
-        self.repeat_quality_weight.setDecimals(2)
-        self.repeat_quality_weight.setValue(1.0)
-
-        self.structure_quality_weight = QDoubleSpinBox(self)
-        self.structure_quality_weight.setRange(0.0, 100.0)
-        self.structure_quality_weight.setDecimals(2)
-        self.structure_quality_weight.setValue(1.0)
+        self.tm_quality_weight = ScoringWeightSpinBox(self)
+        self.primer3_quality_weight = ScoringWeightSpinBox(self)
+        self.repeat_quality_weight = ScoringWeightSpinBox(self)
+        self.structure_quality_weight = ScoringWeightSpinBox(self)
 
         # [P318] Static explanation, full width (see footer_widget below) --
         # separate from scoring_weight_total_label, which stays a short,
@@ -535,6 +598,12 @@ class DesignParametersDialog(QDialog):
 
         self.scoring_weight_total_label = QLabel(self)
         self.scoring_weight_total_label.setWordWrap(True)
+        self._invalid_scoring_values: dict[str, object] = {}
+        self.scoring_validation_label = QLabel(self)
+        self.scoring_validation_label.setWordWrap(True)
+        for key in SCORING_WEIGHTS:
+            getattr(self, key).valueChanged.connect(
+                lambda _value, name=key: self._scoring_weight_edited(name))
 
         for widget in (
             self.tm_quality_weight,
@@ -572,6 +641,7 @@ class DesignParametersDialog(QDialog):
         footer_layout.setSpacing(4)
         footer_layout.addWidget(self.scoring_explanation_label)
         footer_layout.addWidget(self.scoring_weight_total_label)
+        footer_layout.addWidget(self.scoring_validation_label)
 
         return self._build_two_column_group(
             "Scoring Weights (weighted_score_v1)",
@@ -585,22 +655,36 @@ class DesignParametersDialog(QDialog):
             footer_widget=footer,
         )
 
+    def _scoring_weight_edited(self, key: str) -> None:
+        self._invalid_scoring_values.pop(key, None)
+        getattr(self, key).setSpecialValueText('')
+        self._refresh_scoring_validation_label()
+
+    def _refresh_scoring_validation_label(self) -> None:
+        self.scoring_validation_label.setText(
+            'Invalid stored scoring weights: ' + ', '.join(
+                f'{key}={value!r}' for key, value in self._invalid_scoring_values.items())
+            + '. Enter values from 0 to 100 before Apply/save. The stored preset is unchanged.'
+            if self._invalid_scoring_values else '')
+
     def _update_scoring_weight_total_label(self) -> None:
         # [P318] Short dynamic status line only -- the "weights need not sum
         # to 100" explanation now lives once, statically, in
         # scoring_explanation_label above it.
-        total = (
+        selection_total = (
             float(self.tm_quality_weight.value())
             + float(self.primer3_quality_weight.value())
             + float(self.repeat_quality_weight.value())
-            + float(self.structure_quality_weight.value())
         )
-        if total <= 0.0:
+        total = selection_total + float(self.structure_quality_weight.value())
+        if not math.isfinite(total):
+            self.scoring_weight_total_label.setText("Invalid scoring weight. Enter a finite value from 0 to 100.")
+        elif selection_total <= 0.0:
             self.scoring_weight_total_label.setText(
-                "Warning: all scoring weights are 0. At least one must be > 0."
+                "Warning: at least one Tm, Primer3, or Repeat weight must be > 0."
             )
         else:
-            self.scoring_weight_total_label.setText(f"Weight total: {total:.2f}.")
+            self.scoring_weight_total_label.setText(f"Weight total: {total!r}.")
         # [P313] end
 
     def _on_engine_changed(self) -> None:
@@ -651,7 +735,6 @@ class DesignParametersDialog(QDialog):
                 search={
                     "percent_identity": 90.0,
                     "query_coverage": 100.0,
-                    "max_hsps": 1,
                     "full_length_mode": True,
                 },
             )
@@ -661,11 +744,10 @@ class DesignParametersDialog(QDialog):
                 preset_id="relaxed_sweep",
                 preset_name="Relaxed Sweep",
                 sweep={
-                    "probe_len_min": 16,
-                    "probe_len_max": 28,
                     "half_len_min": 8,
                     "half_len_max": 14,
                     "scan_step": 1,
+                    "gap_nt": 2,
                 },
             )
 
@@ -680,6 +762,13 @@ class DesignParametersDialog(QDialog):
         for row_index, row in enumerate(rows):
             preset_id = str(row.get("preset_id") or "").strip()
             preset_name = str(row.get("preset_name") or preset_id).strip()
+            if preset_id in {"default", "stringent_offtarget", "relaxed_sweep"}:
+                try:
+                    payload = get_design_parameter_preset(self._db_path, preset_id)
+                except (KeyError, OSError, ValueError):
+                    payload = {}
+                if _has_preserved_legacy_preset_semantics(payload):
+                    preset_name += " (Legacy settings preserved)"
             self.preset_combo.addItem(f"{preset_name} [{preset_id}]", preset_id)
             if preset_id == current_id:
                 selected_index = row_index
@@ -847,6 +936,14 @@ class DesignParametersDialog(QDialog):
         self._update_summary_label()
 
     def _validate_before_apply(self) -> bool:
+        if self._invalid_scoring_values:
+            QMessageBox.warning(self, 'Invalid design parameters', self.scoring_validation_label.text())
+            return False
+        try:
+            validate_scoring_weights({key: getattr(self, key).value() for key in SCORING_WEIGHTS})
+        except ValueError as exc:
+            QMessageBox.warning(self, 'Invalid design parameters', str(exc))
+            return False
         half_len_min = int(self.half_len_min.value())
         half_len_max = int(self.half_len_max.value())
 
@@ -881,27 +978,11 @@ class DesignParametersDialog(QDialog):
             )
             return False
 
-        weight_total = (
-            float(self.tm_quality_weight.value())
-            + float(self.primer3_quality_weight.value())
-            + float(self.repeat_quality_weight.value())
-            + float(self.structure_quality_weight.value())
-        )
-        if weight_total <= 0.0:
-            QMessageBox.warning(
-                self,
-                "Invalid design parameters",
-                "At least one Scoring Weight must be greater than 0.",
-            )
-            return False
-
         return True
 
     def _collect_sections(self) -> dict[str, dict[str, object]]:
         return {
             "sweep": {
-                "probe_len_min": self._derived_full_probe_length(int(self.half_len_min.value())),
-                "probe_len_max": self._derived_full_probe_length(int(self.half_len_max.value())),
                 "half_len_min": int(self.half_len_min.value()),
                 "half_len_max": int(self.half_len_max.value()),
                 "scan_step": int(self.scan_step.value()),
@@ -917,7 +998,7 @@ class DesignParametersDialog(QDialog):
                 "blast_enabled": True,
                 "percent_identity": float(self.percent_identity.value()),
                 "query_coverage": float(self.query_coverage.value()),
-                "max_hsps": int(self.max_hsps.value()),
+                "max_qualifying_loci": int(self.max_qualifying_loci.value()),
                 "full_length_mode": True,
                 "bowtie2_alignment_mode": self.bowtie2_alignment_mode.currentText().strip(),
                 "bowtie2_sensitivity_preset": self.bowtie2_sensitivity_preset.currentText().strip(),
@@ -931,7 +1012,12 @@ class DesignParametersDialog(QDialog):
                 "tm_max": float(self.tm_max.value()),
                 "gc_min": float(self.gc_min.value()),
                 "gc_max": float(self.gc_max.value()),
-                "adaptor_aware_quality": False,
+                "salt_monovalent_mM": 50.0,
+                "salt_divalent_mM": 1.5,
+                "dntp_mM": 0.6,
+                "dna_concentration_nM": 50.0,
+                "tm_formula": 1,
+                "salt_corrections": 1,
             },
             "scoring": {
                 # [P313/P314] weighted_score_v1 contract -- see _build_scoring_group.
@@ -959,12 +1045,12 @@ class DesignParametersDialog(QDialog):
         primer3 = dict(sections.get("primer3") or {})
         scoring = dict(sections.get("scoring") or {})
 
-        self.half_len_min.setValue(int(sweep.get("half_len_min", 9)))
+        self.half_len_min.setValue(int(sweep.get("half_len_min", 23)))
         # [P315-1] half_len_pref (a.k.a. half_len_pref_nt) is intentionally not
         # read here anymore -- it never reached the candidate-generation
         # engine. A legacy working JSON/preset containing the key loads fine;
         # the key is simply ignored.
-        self.half_len_max.setValue(int(sweep.get("half_len_max", 12)))
+        self.half_len_max.setValue(int(sweep.get("half_len_max", 27)))
         self.scan_step.setValue(int(sweep.get("scan_step", 1)))
         self.gap_nt.setValue(int(sweep.get("gap_nt", 2)))
         self.max_homopolymer_nt.setValue(int(sweep.get("max_homopolymer_nt", 4)))
@@ -978,7 +1064,12 @@ class DesignParametersDialog(QDialog):
 
         self.percent_identity.setValue(float(search.get("percent_identity", 85.0)))
         self.query_coverage.setValue(float(search.get("query_coverage", 100.0)))
-        self.max_hsps.setValue(int(search.get("max_hsps", 1)))
+        stored_loci = search.get('max_qualifying_loci', 1)
+        valid_loci = isinstance(stored_loci, int) and not isinstance(stored_loci, bool) and 1 <= stored_loci <= 2147483647
+        self.loci_validation_label.setText('' if valid_loci else
+            f'Stored maximum qualifying genomic loci ({stored_loci!r}) is invalid for a new run. '
+            'Select a value >= 1 and Apply to use it. The stored preset has not been changed.')
+        self.max_qualifying_loci.setValue(stored_loci if valid_loci else 1)
 
         # [P315-2] bowtie2_report_all_alignments is intentionally not read
         # here anymore -- _run_bowtie2() never acted on it. A legacy working
@@ -1001,7 +1092,7 @@ class DesignParametersDialog(QDialog):
         self.tm_min.setValue(float(primer3.get("tm_min", 58.0)))
         self.tm_pref.setValue(float(primer3.get("tm_pref", 60.0)))
         self.tm_max.setValue(float(primer3.get("tm_max", 64.0)))
-        self.gc_min.setValue(float(primer3.get("gc_min", 35.0)))
+        self.gc_min.setValue(float(primer3.get("gc_min", 40.0)))
         self.gc_max.setValue(float(primer3.get("gc_max", 65.0)))
 
         # [P313] weighted_score_v1 -- old keys (tm_penalty, gc_penalty,
@@ -1010,10 +1101,23 @@ class DesignParametersDialog(QDialog):
         # self_structure_*) are intentionally no longer read here. Presets
         # saved before this change still load without error; those keys are
         # simply ignored now.
-        self.tm_quality_weight.setValue(float(scoring.get("tm_quality_weight", 1.0)))
-        self.primer3_quality_weight.setValue(float(scoring.get("primer3_quality_weight", 1.0)))
-        self.repeat_quality_weight.setValue(float(scoring.get("repeat_quality_weight", 1.0)))
-        self.structure_quality_weight.setValue(float(scoring.get("structure_quality_weight", 1.0)))
+        self._invalid_scoring_values.clear()
+        for key in SCORING_WEIGHTS:
+            value = scoring.get(key, 1.0)
+            widget = getattr(self, key)
+            blocked = widget.blockSignals(True)
+            try:
+                validate_scoring_weight(key, value)
+            except ValueError:
+                self._invalid_scoring_values[key] = value
+                widget.setSpecialValueText('Invalid stored value')
+                widget.setValue(SCORING_WEIGHT_MIN)
+            else:
+                widget.setSpecialValueText('')
+                widget.setValue(value)
+            finally:
+                widget.blockSignals(blocked)
+        self._refresh_scoring_validation_label()
         self.primer3_penalty_reference_max.setValue(
             float(scoring.get("primer3_penalty_reference_max", 150.0))
         )
@@ -1048,6 +1152,8 @@ class DesignParametersDialog(QDialog):
 
 
     def _save_as_new_preset(self) -> None:
+        if not self._validate_before_apply():
+            return
         name, ok = QInputDialog.getText(self, "Save Design Parameters", "Preset name:")
         if not ok:
             return
@@ -1069,6 +1175,8 @@ class DesignParametersDialog(QDialog):
         self._load_selected_preset_into_editor()
 
     def _update_current_preset(self) -> None:
+        if not self._validate_before_apply():
+            return
         preset_id = self._current_preset_id()
         if not preset_id:
             QMessageBox.warning(self, "Design Parameters", "Select a preset first.")
@@ -1146,7 +1254,7 @@ class DesignParametersDialog(QDialog):
                 f"score reference = {self.structure_score_reference.value():.2f} "
                 f"(|MFE|, kcal/mol; post-selection quality ceiling, not a "
                 f"selection-time reject boundary); structure quality weight = "
-                f"{self.structure_quality_weight.value():.2f}."
+                f"{self.structure_quality_weight.value()!r}."
             )
         self.summary_label.setText(
             f"Preset '{self.preset_combo.currentText()}' is loaded from the asset DB. "

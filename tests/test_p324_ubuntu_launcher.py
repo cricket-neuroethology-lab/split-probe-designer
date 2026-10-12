@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import stat
 import subprocess
 import time
@@ -153,6 +154,15 @@ class StaticSafetyTests(unittest.TestCase):
         for forbidden in ("conda env create", "conda install ", "conda env update"):
             self.assertNotIn(forbidden, code)
         self.assertIn("ensure_runtime_environment.sh", INSTALL_SCRIPT.read_text(encoding="utf-8"))
+
+    def test_installer_reuses_ensure_audit_output_without_second_audit(self) -> None:
+        # [L1-B] The READY installer path must not spend time re-running
+        # audit_runtime_environment.py after ensure_runtime_environment.sh
+        # has already produced the authoritative machine-readable audit.
+        code = _strip_comments_and_heredoc_bodies(INSTALL_SCRIPT.read_text(encoding="utf-8"))
+        self.assertIn("ENSURE_OUTPUT=", code)
+        self.assertIn("CONDA_EXECUTABLE=", code)
+        self.assertNotIn("audit_runtime_environment.py\" --env-name", code)
 
     def test_desktop_exec_has_no_conda_activate_or_bashrc(self) -> None:
         # [P324I, P324Q-9] Static check on the installer's own Exec=
@@ -312,6 +322,7 @@ class NotificationFailureTests(unittest.TestCase):
             self.assertIn("Repository moved or no longer exists", result.stderr)
 
 
+@unittest.skipUnless(IS_REAL_LINUX, "real Ubuntu/Linux installer acceptance requires a Linux host")
 class RealInstallTests(unittest.TestCase):
     """Uses the real, already-validated 'split-probe-designer' conda
     environment (READY -- confirmed by P322's own real-env audit), so
@@ -470,6 +481,7 @@ class RealInstallTests(unittest.TestCase):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             env=self.env,
+            start_new_session=True,
         )
         try:
             deadline = time.time() + 20
@@ -481,11 +493,21 @@ class RealInstallTests(unittest.TestCase):
                 time.sleep(0.5)
             self.assertTrue(found, "launcher never reached the conda run launch-command stage")
         finally:
-            proc.kill()
-            proc.wait(timeout=10)
-            subprocess.run(["pkill", "-f", "scripts/launch_app.py"], capture_output=True)
+            if proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                    proc.wait(timeout=10)
+                except ProcessLookupError:
+                    pass
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    proc.wait(timeout=10)
 
 
+@unittest.skipUnless(IS_REAL_LINUX, "real Ubuntu/Linux installer acceptance requires a Linux host")
 class RealInstallSpacesTests(unittest.TestCase):
     """[P324Q-5] A dedicated, isolated HOME containing a space in its
     path -- kept separate from RealInstallTests' shared fixture so the
@@ -536,6 +558,7 @@ class RealInstallSpacesTests(unittest.TestCase):
         self.assertEqual(exec_line, f'Exec="{launcher_path}"')
 
 
+@unittest.skipUnless(IS_REAL_LINUX, "real Ubuntu/Linux installer acceptance requires a Linux host")
 class XdgOverrideTests(unittest.TestCase):
     """[P324Q-2,3] Explicit XDG_DATA_HOME / XDG_STATE_HOME overrides are
     honored instead of the defaults."""
@@ -593,6 +616,7 @@ class XdgOverrideTests(unittest.TestCase):
             self.assertTrue(expected_log.exists())
 
 
+@unittest.skipUnless(IS_REAL_LINUX, "real Ubuntu/Linux installer acceptance requires a Linux host")
 class DesktopFileValidateTests(unittest.TestCase):
     """[P324Q-22] If desktop-file-validate is available, the installed
     entry must PASS it. Skipped (not failed) when the tool isn't
@@ -631,6 +655,7 @@ class DesktopFileValidateTests(unittest.TestCase):
             self.assertIn("desktop-file-validate: PASS", result.stdout)
 
 
+@unittest.skipUnless(IS_REAL_LINUX, "real Ubuntu/Linux installer acceptance requires a Linux host")
 class UninstallTests(unittest.TestCase):
     """[P324Q-17,18] Uninstall removes only the launcher dir, .desktop
     entry, and installed icons -- never the repo, env, user data, launcher

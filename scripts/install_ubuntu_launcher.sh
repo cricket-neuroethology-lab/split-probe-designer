@@ -150,8 +150,9 @@ if [ "${NON_INTERACTIVE}" -eq 1 ]; then
   ENSURE_ARGS+=("--non-interactive")
 fi
 
-bash "${ENSURE_SCRIPT}" "${ENSURE_ARGS[@]}"
+ENSURE_OUTPUT="$(bash "${ENSURE_SCRIPT}" "${ENSURE_ARGS[@]}" 2>&1)"
 ENSURE_EXIT_CODE=$?
+printf '%s\n' "${ENSURE_OUTPUT}"
 
 case "${ENSURE_EXIT_CODE}" in
   0)
@@ -184,22 +185,15 @@ case "${ENSURE_EXIT_CODE}" in
     ;;
 esac
 
-# The conda executable actually resolved by the audit above -- needed
-# below to run the icon-resize helper inside the same env (reuses PyQt5,
-# already a mandatory dependency, instead of introducing a new one).
-# python3 on PATH is assumed here exactly as ensure_runtime_environment.sh
-# itself assumes (PYTHON_BIN default) -- this installer is a
-# terminal-invoked, interactive-shell context, unlike the desktop-launched
-# runtime context that launch_split_probe_designer_linux.sh must handle
-# with a minimal PATH.
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "FAIL: python3 not found on PATH; cannot re-query the runtime audit for the conda executable." >&2
-  exit 1
-fi
-AUDIT_OUTPUT="$(python3 "${SCRIPT_DIR}/audit_runtime_environment.py" --env-name "${ENV_NAME}" --quiet 2>&1 || true)"
-CONDA_EXECUTABLE="$(printf '%s\n' "${AUDIT_OUTPUT}" | grep '^CONDA_EXECUTABLE=' | head -1 | cut -d= -f2-)"
+# The conda executable actually resolved by the READY audit above --
+# needed below to run the icon-resize helper inside the same env (reuses
+# PyQt5, already a mandatory dependency, instead of introducing a new
+# one). L1-B keeps installer/runtime duties separate and avoids a second
+# audit in the real-install path; the installer consumes the authoritative
+# ensure_runtime_environment.sh output it already required.
+CONDA_EXECUTABLE="$(printf '%s\n' "${ENSURE_OUTPUT}" | grep '^CONDA_EXECUTABLE=' | tail -1 | cut -d= -f2-)"
 if [ -z "${CONDA_EXECUTABLE}" ]; then
-  echo "FAIL: could not re-resolve the conda executable after a READY audit; this should not happen." >&2
+  echo "FAIL: could not resolve the conda executable from the READY environment audit; this should not happen." >&2
   exit 1
 fi
 

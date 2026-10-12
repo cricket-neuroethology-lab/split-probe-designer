@@ -42,8 +42,10 @@ python scripts/split_probe_fasta_to_idt_plate.py \\
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
+import traceback
 from pathlib import Path
 
 # [P0003] begin
@@ -51,6 +53,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = REPO_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
+
+from split_probe_designer.provenance import ProvenanceError, file_identity, record_export, export_source_identity
 
 # [P326D] This top-level import must stay openpyxl-free: `--format csv`/
 # `tsv` runs (and this module's own import) must succeed without
@@ -197,11 +201,22 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print the plate map summary to stdout; do not write any file (format-independent)",
     )
+    parser.add_argument("--debug", action="store_true", help="Include traceback details for export errors.")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    try:
+        return _export(args)
+    except (ProvenanceError, OSError, json.JSONDecodeError, UnicodeError) as exc:
+        print(f"ERROR: {exc}. Verify the source FASTA and its provenance sidecar; re-export from the source run if needed.", file=sys.stderr)
+        if args.debug:
+            traceback.print_exc()
+        return 1
+
+
+def _export(args: argparse.Namespace) -> int:
     fasta_paths = _resolve_input_files(args)
 
     try:
@@ -214,6 +229,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
+    source_identities = [export_source_identity(path) for path in fasta_paths]
     if args.dry_run:
         print_dry_run_summary(target_groups, assignments)
         return 0
@@ -228,6 +244,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         xlsx_path = output_stem.parent / f"{output_stem.name}.xlsx"
         write_idt_workbook(assignments, xlsx_path)
+        written_paths = [xlsx_path]
         print(f"Wrote {xlsx_path}")
     else:
         written_paths = write_idt_delimited(assignments, output_stem, fmt=args.format)
@@ -236,6 +253,12 @@ def main(argv: list[str] | None = None) -> int:
 
     manifest_path = manifest_output_path(output_stem)
     write_manifest_csv(assignments, manifest_path)
+    record_export(output_stem.parent / f"{output_stem.name}.provenance.json", {
+        "schema": "F6_IDT_EXPORT_V1", "format": args.format,
+        "sources": source_identities,
+        "artifacts": [{"path": path.name, **file_identity(path)} for path in [*written_paths, manifest_path]],
+        "transform_contract": "existing_idt_plate_assignment_unchanged",
+    })
     print(f"Wrote {manifest_path}")
     return 0
 

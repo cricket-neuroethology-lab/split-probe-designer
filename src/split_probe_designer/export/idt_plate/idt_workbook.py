@@ -16,7 +16,11 @@ serialization only").
 
 from __future__ import annotations
 
+import os
+import tempfile
+import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 try:
     from openpyxl import Workbook, load_workbook
@@ -46,6 +50,73 @@ from split_probe_designer.export.idt_plate.plate_serialization import (
 )
 
 
+_CANONICAL_ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
+_CANONICAL_CORE_TIMESTAMP = "1980-01-01T00:00:00Z"
+_CORE_TIMESTAMP_TAGS = {
+    "{http://purl.org/dc/terms/}created",
+    "{http://purl.org/dc/terms/}modified",
+}
+
+
+def _canonicalize_core_properties(data: bytes) -> bytes:
+    root = ElementTree.fromstring(data)
+    for element in root.iter():
+        if element.tag in _CORE_TIMESTAMP_TAGS:
+            element.text = _CANONICAL_CORE_TIMESTAMP
+    ElementTree.register_namespace("cp", "http://schemas.openxmlformats.org/package/2006/metadata/core-properties")
+    ElementTree.register_namespace("dc", "http://purl.org/dc/elements/1.1/")
+    ElementTree.register_namespace("dcterms", "http://purl.org/dc/terms/")
+    ElementTree.register_namespace("xsi", "http://www.w3.org/2001/XMLSchema-instance")
+    return ElementTree.tostring(root, encoding="utf-8", xml_declaration=False)
+
+
+def _write_canonical_xlsx(source: Path, destination: Path) -> None:
+    """Rewrite volatile OOXML package metadata without changing workbook content."""
+
+    with zipfile.ZipFile(source, "r") as source_archive, zipfile.ZipFile(
+        destination, "w", allowZip64=True
+    ) as destination_archive:
+        destination_archive.comment = source_archive.comment
+        for source_info in source_archive.infolist():
+            data = source_archive.read(source_info.filename)
+            if source_info.filename == "docProps/core.xml":
+                data = _canonicalize_core_properties(data)
+
+            canonical_info = zipfile.ZipInfo(source_info.filename, _CANONICAL_ZIP_TIMESTAMP)
+            canonical_info.compress_type = source_info.compress_type
+            canonical_info.create_system = source_info.create_system
+            canonical_info.create_version = source_info.create_version
+            canonical_info.extract_version = source_info.extract_version
+            canonical_info.external_attr = source_info.external_attr
+            canonical_info.internal_attr = source_info.internal_attr
+            canonical_info.flag_bits = source_info.flag_bits
+            destination_archive.writestr(canonical_info, data)
+
+
+def _save_deterministic_workbook(workbook: Workbook, output_path: Path) -> None:
+    output_path = Path(output_path)
+    raw_path: Path | None = None
+    canonical_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=output_path.parent, prefix=f".{output_path.name}.", suffix=".raw", delete=False
+        ) as handle:
+            raw_path = Path(handle.name)
+        with tempfile.NamedTemporaryFile(
+            dir=output_path.parent, prefix=f".{output_path.name}.", suffix=".canonical", delete=False
+        ) as handle:
+            canonical_path = Path(handle.name)
+
+        workbook.save(str(raw_path))
+        _write_canonical_xlsx(raw_path, canonical_path)
+        os.replace(canonical_path, output_path)
+        canonical_path = None
+    finally:
+        for temporary_path in (raw_path, canonical_path):
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+
+
 def write_idt_workbook(assignments: list[WellAssignment], output_path: str | Path) -> None:
     """Write one worksheet per plate: Well Position / Sequence Name / Sequence.
 
@@ -62,7 +133,7 @@ def write_idt_workbook(assignments: list[WellAssignment], output_path: str | Pat
         for assignment in plate_assignments:
             worksheet.append([assignment.well, assignment.sequence_name, assignment.sequence])
 
-    workbook.save(str(output_path))
+    _save_deterministic_workbook(workbook, Path(output_path))
 
 
 def read_idt_workbook(path: str | Path) -> dict[str, list[tuple[str, str, str]]]:

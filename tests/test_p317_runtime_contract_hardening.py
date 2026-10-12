@@ -115,6 +115,7 @@ class StructureStatusReasonPersistenceTests(unittest.TestCase):
                     "score_contract_version": "weighted_score_v1",
                 }
             ],
+            standalone=True,
         )
         conn.commit()
 
