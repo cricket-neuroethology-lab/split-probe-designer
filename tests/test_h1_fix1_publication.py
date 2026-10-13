@@ -6,12 +6,17 @@ from split_probe_designer.export import _publication as p
 from split_probe_designer import provenance as v
 
 TEXT='>Name|candidate=C|P1\nACGT\n>Name|candidate=C|P2\nTGCA\n'
-SETTINGS={'scope':'all','include_candidate_id':True}
+SETTINGS={'scope':'all','include_candidate_id':True,'include_target':True,'include_adapter':False}
 
 class PublicationTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.parent=Path(self.tmp.name);self.root=self.parent/'run';self.root.mkdir(mode=0o700);self.dest=self.parent/'native.fa';(self.root/'run_context.json').write_text(json.dumps({'run_id':'RUN'}))
-        c=sqlite3.connect(self.root/'run_db.sqlite3');c.execute('CREATE TABLE provenance_export_trace(run_id,export_id,export_type,export_path,export_sha256,source_candidate_ids_json,transform_contract_version,adaptor_identity_json,plate_manifest_sha256,created_at_utc)');c.commit();c.close()
+        c=sqlite3.connect(self.root/'run_db.sqlite3');c.execute('CREATE TABLE provenance_export_trace(run_id,export_id,export_type,export_path,export_sha256,source_candidate_ids_json,transform_contract_version,adaptor_identity_json,plate_manifest_sha256,created_at_utc)');c.execute('CREATE TABLE candidate_primer3_eval(candidate_id,target_id,left_augmented_seq,right_augmented_seq,left_probe_seq,right_probe_seq,primer3_penalty)')
+        c.execute('INSERT INTO candidate_primer3_eval VALUES (?,?,?,?,?,?,?)',('C','T','ACGT','TGCA','ACGT','TGCA',0))
+        c.execute('CREATE TABLE display_candidate_subset(candidate_id,rank_index,tile_start_1based,tile_end_1based)')
+        c.execute('INSERT INTO display_candidate_subset VALUES (?,?,?,?)',('C',1,1,4))
+        c.execute('CREATE TABLE target_input(target_id,target_name)');c.execute('INSERT INTO target_input VALUES (?,?)',('T','Name'))
+        c.commit();c.close()
         # This fixture isolates publication logic. Scientific authority is mocked
         # only here; separate real-run crash tests execute the full F5/F6 oracle.
         self.proof={'status':'VERIFIED','run_status':'completed','run_id':'RUN','scientific_database':'VERIFIED_R5_STRUCTURE_AWARE_UNCAPPED_V1'}
@@ -66,3 +71,18 @@ class PublicationTests(unittest.TestCase):
         with patch.object(p,'_fault',side_effect=lambda s:(_ for _ in ()).throw(RuntimeError('retry interrupted')) if s=='during_repeated_recovery' else None):
             with self.assertRaises(RuntimeError):p._recover(self.root,self.register)
         self.assertEqual(self.dest.read_bytes(),before);self.assertEqual(v.verify_run(self.root)['export_publication'],'VERIFIED_DURABLE_PUBLICATION')
+
+    def test_committed_state_cannot_reenter_pending(self):
+        self.publish();j=next((self.root/p._FOLDER).glob('*.json'));saved=json.loads(j.read_text());saved['state']='STAGED';j.write_text(json.dumps(saved));before=self.dest.read_bytes()
+        with self.assertRaises(v.ProvenanceError):p._recover(self.root,self.register)
+        self.assertEqual(before,self.dest.read_bytes())
+    def test_immutable_commit_receipt_closing_window_recovers_without_db_write(self):
+        with patch.object(p,'_fault',side_effect=lambda x:(_ for _ in ()).throw(RuntimeError('crash')) if x=='after_commit_receipt_before_journal' else None):
+            with self.assertRaises(RuntimeError):self.publish()
+        with self.assertRaises(v.ProvenanceError):v.verify_run(self.root)
+        before=(self.root/'run_db.sqlite3').read_bytes();native=self.dest.read_bytes();p._recover(self.root,self.register)
+        self.assertEqual(before,(self.root/'run_db.sqlite3').read_bytes());self.assertEqual(native,self.dest.read_bytes());self.assertEqual(v.verify_run(self.root)['export_publication'],'VERIFIED_DURABLE_PUBLICATION')
+    def test_missing_commit_receipt_never_downgrades_to_legacy(self):
+        self.publish();j=next((self.root/p._FOLDER).glob('*.json'));saved=json.loads(j.read_text());p._commit_receipt(self.root,saved).unlink()
+        with self.assertRaises(v.ProvenanceError):v.verify_run(self.root)
+        with self.assertRaises(v.ProvenanceError):p._recover(self.root,self.register)

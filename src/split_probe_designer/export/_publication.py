@@ -17,6 +17,7 @@ import sqlite3
 import uuid
 
 _SCHEMA = 'R5_EXPORT_PUBLICATION_V1'
+_IDENTITY = 'H5_FIX1_PUBLICATION_INTENT_V1'
 _FOLDER = '.export_publication'
 _DECLARATION = '.export_publication_contract.json'
 _owner = ContextVar('private_export_registration_owner', default=None)
@@ -66,7 +67,9 @@ def _journal(root, path):
     required = {'schema','id','run_id','state','ids','settings','destination','stage','text','sha256','context_sha256','parent_identity','stage_inode','archive_preexisted','historical_traces'}
     if (not required <= j.keys() or type(j.get('text')) is not str
             or type(j.get('destination')) is not str or type(j.get('parent_identity')) is not list
-            or len(j.get('parent_identity', [])) != 2 or type(j.get('historical_traces')) is not list):
+            or len(j.get('parent_identity', [])) != 2
+            or any(type(x) is not int or x < 0 for x in j['parent_identity'])
+            or type(j.get('historical_traces')) is not list):
         _error('incomplete/incorrectly typed journal')
     if (j.get('schema') != _SCHEMA or not re.fullmatch('[0-9a-f]{32}', str(j.get('id', '')))
             or path.name != j['id'] + '.json' or j.get('run_id') != _context(root).get('run_id')
@@ -91,7 +94,16 @@ def _marker(dest):
 
 
 def _expected_marker(root, j):
-    return dict(schema=_SCHEMA, root=str(root), id=j['id'], destination=j['destination'], sha256=j['sha256'])
+    marker = dict(schema=_SCHEMA, root=str(root), id=j['id'], destination=j['destination'], sha256=j['sha256'])
+    contract = j.get('identity_contract')
+    if contract is not None:
+        if contract != _IDENTITY: _error('unknown publication identity contract')
+        intent = {key: j[key] for key in ('id', 'run_id', 'destination', 'parent_identity',
+                  'context_sha256', 'sha256', 'ids', 'settings', 'stage',
+                  'archive_preexisted', 'historical_traces')}
+        marker.update(identity_contract=_IDENTITY, intent_sha256=_sha(
+            json.dumps(intent, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()))
+    return marker
 
 
 def _declaration(root):
@@ -108,9 +120,21 @@ def _traces(root):
         return [dict(x) for x in conn.execute("SELECT * FROM provenance_export_trace WHERE export_type='FASTA'")]
 
 
+def _commit_receipt(root, j):
+    return root / _FOLDER / (j['id'] + '.commit')
+
+
 def _receipt(root, j):
     from split_probe_designer.provenance import _export_source_identity_core, file_identity
+    if j.get('identity_contract') == _IDENTITY and j['state'] == 'COMMITTED':
+        if _read(_commit_receipt(root, j)) != j:
+            _error('committed journal differs from immutable commit receipt')
     dest = Path(j['destination'])
+    _parent(j)
+    if (type(j.get('stage_inode')) is not list or len(j['stage_inode']) != 2
+            or any(type(x) is not int or x < 0 for x in j['stage_inode'])
+            or [dest.lstat().st_dev, dest.lstat().st_ino] != j['stage_inode']):
+        _error('committed destination inode differs')
     if dest.is_symlink() or not dest.is_file() or file_identity(dest)['sha256'] != j['sha256']:
         _error('published destination missing/substituted')
     if _read(_marker(dest)) != _expected_marker(root, j): _error('publication marker differs')
@@ -129,6 +153,15 @@ def _receipt(root, j):
             or rows[0]['transform_contract_version'] != 'F6_EXPORT_PROVENANCE_V1/R5PUB:' + j['id']
             or json.loads(rows[0]['source_candidate_ids_json']) != sorted(j['ids'])):
         _error('DB registration differs')
+    # Public/reopened receipt verification independently checks canonical F6 bytes.
+    from split_probe_designer.jobs.annotation_integrity import native_bytes
+    archive = root / ('r5_native_export_' + j['sha256'] + '.fa')
+    if archive.is_symlink() or not archive.is_file() or file_identity(archive) != file_identity(dest):
+        _error('committed native archive differs')
+    with sqlite3.connect((root/'run_db.sqlite3').as_uri()+'?mode=ro', uri=True) as conn:
+        conn.row_factory = sqlite3.Row
+        native_bytes(root, conn, dest.read_bytes(), j['ids'], j['settings'], p.get('header_contract'))
+        native_bytes(root, conn, archive.read_bytes(), j['ids'], j['settings'], p.get('header_contract'))
     if j.get('revision'):
         revision = root / j['revision']
         if revision.parent != root / '.provenance' or file_identity(revision)['sha256'] != j['revision_sha256']:
@@ -160,6 +193,14 @@ def _check_run(root):
         old = next((x for x in historical if x['export_id'] == row['export_id']), None)
         if old != row: _error('unjournaled/substituted export trace')
     return 'VERIFIED_DURABLE_PUBLICATION'
+
+
+def _metadata_classification(root):
+    records = [_journal(root, path) for path in sorted((root/_FOLDER).glob('*.json'))]
+    contracts = {j.get('identity_contract') for j in records}
+    if contracts == {_IDENTITY}: return _IDENTITY
+    if contracts == {None}: return 'LEGACY_V1_LIVE_PARENT_AND_F6_VALIDATED'
+    return 'MIXED_LEGACY_V1_AND_H5_FIX1_VALIDATED'
 
 
 def _check_external(dest):
@@ -326,8 +367,13 @@ def _advance(root, path, j, register, recovery, fd):
         _fault('before_final_verification')
         _verification_for_registration(root)
         _receipt(root,j)
-        pointer=_read(root/'provenance_manifest.json');j['revision']=pointer['revision'];j['revision_sha256']=pointer['sha256']
-        j['state']='COMMITTED';_save(path,j)
+        pointer=_read(root/'provenance_manifest.json')
+        committed = dict(j, revision=pointer['revision'], revision_sha256=pointer['sha256'], state='COMMITTED')
+        # Immutable final record precedes the mutable journal pointer. Recovery
+        # recognizes only the precise REGISTERING-without-revision closing window.
+        _save(_commit_receipt(root, committed), committed, immutable=True)
+        _fault('after_commit_receipt_before_journal')
+        j = committed; _save(path,j)
     finally:_owner.reset(token)
     _check_run(root)
     return dest.with_suffix(dest.suffix+'.provenance.json')
@@ -343,6 +389,19 @@ def _recover(root, register):
             j=_journal(root,path)
             if j['state']=='COMMITTED':
                 _receipt(root,j);_fault('during_repeated_recovery');continue
+            sealed = _commit_receipt(root, j)
+            if j.get('identity_contract') == _IDENTITY and sealed.exists():
+                if j['state'] != 'REGISTERING' or 'revision' in j or 'revision_sha256' in j:
+                    _error('committed transaction state was altered')
+                committed = _read(sealed)
+                if (committed.get('state') != 'COMMITTED'
+                        or {k: v for k, v in committed.items() if k not in ('revision', 'revision_sha256', 'state')}
+                           != {k: v for k, v in j.items() if k != 'state'}):
+                    _error('closing-window immutable record differs')
+                _receipt(root, committed)
+                _save(path, committed)
+                result.append(Path(committed['destination']).with_suffix(Path(committed['destination']).suffix+'.provenance.json'))
+                continue
             result.append(_advance(root,path,j,register,True,fd))
     _check_run(root)
     return result
@@ -373,7 +432,7 @@ def _publish(root, dest, ids, settings, text, register):
         if info.st_uid!=os.getuid() or info.st_mode & 0o022:_error('destination parent allows unowned writers')
         ident=uuid.uuid4().hex;sha=_sha(text.encode());archive=root/('r5_native_export_'+sha+'.fa');declaration=_declaration(root)
         historical=declaration['historical_traces'] if declaration else _traces(root)
-        j=dict(schema=_SCHEMA,id=ident,run_id=_context(root)['run_id'],context_sha256=_sha((root/'run_context.json').read_bytes()),
+        j=dict(schema=_SCHEMA,identity_contract=_IDENTITY,id=ident,run_id=_context(root)['run_id'],context_sha256=_sha((root/'run_context.json').read_bytes()),
                destination=str(dest),parent_identity=[info.st_dev,info.st_ino],sha256=sha,text=text,ids=list(ids),settings=dict(settings),
                stage='.spd-export-'+ident+'.stage',stage_inode=None,state='INTENT',archive_preexisted=archive.exists(),historical_traces=historical)
         path=root/_FOLDER/(ident+'.json');_save(path,j,immutable=True)

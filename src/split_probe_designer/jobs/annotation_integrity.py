@@ -55,6 +55,10 @@ def targets(root, conn):
     for row in rows:
         cid=row.get('target_id')
         if not cid or cid in mapped:fail('duplicate/missing retained target')
+        if record.get('schema') == 'R5_FIX2_SCIENTIFIC_IDENTITY_V2':
+            from split_probe_designer.io._owned_directory import validate_query_id
+            try: validate_query_id(cid)
+            except ValueError as exc: fail('retained query ID contract: ' + str(exc))
         mapped[cid]=row
     saved={r['target_id']:dict(r) for r in conn.execute('SELECT * FROM target_input')}
     if set(saved)!=set(mapped):fail('target population differs')
@@ -113,6 +117,20 @@ def authority(conn):
         t.target_name FROM candidate_primer3_eval p JOIN display_candidate_subset s USING(candidate_id)
         JOIN target_input t ON t.target_id=p.target_id''')}
 
+def canonical_export_order(known, ids):
+    """Check persisted rank evidence, never repair a caller-supplied ordering."""
+    ranks = [row.get('rank_index') for row in known.values()]
+    if (any(type(rank) is not int for rank in ranks)
+            or sorted(ranks) != list(range(1, len(ranks) + 1))):
+        fail('invalid canonical persisted export ranks')
+    if (type(ids) is not list or any(type(cid) is not str for cid in ids)
+            or len(ids) != len(set(ids)) or any(cid not in known for cid in ids)):
+        fail('export unknown/duplicate candidate')
+    wanted = [cid for cid in sorted(known, key=lambda cid: known[cid]['rank_index'])
+              if cid in set(ids)]
+    if ids != wanted:
+        fail('noncanonical persisted selected-rank export order')
+
 def label(context):
     pair=context.get('selected_adaptor_pair') or {}
     return str(context.get('selected_adaptor_pair_name') or pair.get('pair_name') or context.get('selected_adaptor_pair_id') or context.get('adapter_library_id') or 'Unknown').strip()
@@ -138,6 +156,7 @@ def native_bytes(root,conn,data,ids,settings,contract=None):
     if contract not in (None,HEADER_CONTRACT):fail('unknown header contract')
     if len(ids)!=len(set(ids)) or any(cid not in known for cid in ids):fail('export unknown/duplicate candidate')
     if settings.get('scope','all')=='all' and set(ids)!=set(known):fail('incomplete export')
+    canonical_export_order(known, ids)
     lines=data.decode('utf-8').splitlines()
     if len(lines)!=4*len(ids):fail('native record count')
     for i,cid in enumerate(ids):

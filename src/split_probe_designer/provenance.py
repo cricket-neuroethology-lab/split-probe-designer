@@ -558,10 +558,10 @@ def _verify_run_science(root: Path) -> dict:
 
 
 def verify_run(root: Path) -> dict:
-    from split_probe_designer.export._publication import _check_run
+    from split_probe_designer.export._publication import _check_run, _metadata_classification
     try:
         publication = _check_run(root)
     except (OSError, KeyError, TypeError, ValueError, sqlite3.Error) as exc:
         raise ProvenanceError(f"Export publication verification failed: {exc}") from exc
     proof = _verify_run_science(root)
-    return proof if publication == "HISTORICAL_NOT_RECORDED" else {**proof, "export_publication": publication}
+    return proof if publication == "HISTORICAL_NOT_RECORDED" else {**proof, "export_publication": publication, "export_publication_metadata_contract": _metadata_classification(root)}

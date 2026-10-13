@@ -18,17 +18,24 @@ def _identity(st):
     return [st.st_dev, st.st_ino]
 
 
+def validate_query_id(value):
+    """Declared H1/FIX1 query grammar; display names have a separate contract."""
+    if (type(value) is not str or not value or value != value.strip()
+            or not value.isascii() or '@' in value
+            or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value)
+            or len(value.encode('utf-8')) > 128):
+        raise ValueError('Invalid query ID: bounded printable ASCII without whitespace/control/@; Unicode display names remain supported')
+
+
 def _validate_targets(targets):
     ids = set()
     for record in targets:
         value = record.target_id
         # FASTA/SAM query IDs are single non-whitespace tokens. Reserve space
         # for the existing anchor/arm suffix; this is an input identity limit.
-        if (type(value) is not str or not value or value != value.strip()
-                or not value.isascii() or value.startswith('@')
-                or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value)
-                or len(value.encode('utf-8')) > 128 or value in ids):
-            raise ValueError('Invalid/duplicate query ID: use bounded printable ASCII without whitespace; Unicode display names remain supported')
+        validate_query_id(value)
+        if value in ids:
+            raise ValueError('Duplicate query ID')
         if type(record.target_name) is not str or any(c in record.target_name for c in '\t\r\n'):
             raise ValueError('Target name cannot contain TSV/FASTA line controls')
         ids.add(value)

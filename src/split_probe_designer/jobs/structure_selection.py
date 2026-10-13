@@ -486,15 +486,20 @@ def validate_export_rows(root, rows, settings):
         raise StructureSelectionError('Incomplete/unqualified R5 run cannot export')
     with sqlite3.connect((root/'run_db.sqlite3').as_uri()+'?mode=ro&immutable=1',uri=True) as conn:
         conn.row_factory=sqlite3.Row
-        from .annotation_integrity import authority, equal
+        from .annotation_integrity import authority, equal, canonical_export_order
         expected=authority(conn)
     ids=[r.get('candidate_id') for r in rows]
     if len(set(ids))!=len(ids) or any(cid not in expected for cid in ids):
         raise StructureSelectionError('Export rejected/unknown/duplicate candidate')
     if settings.get('scope','all')=='all' and set(ids)!=set(expected):
         raise StructureSelectionError('Capped/incomplete all-selection export')
+    canonical_export_order(expected, ids)
     for row in rows:
         wanted_row=expected[row['candidate_id']]
+        if settings.get('include_rank'):
+            displayed=str(row.get('final_rank_display') or row.get('final_rank') or row.get('rank') or '').strip()
+            if displayed!=str(wanted_row['rank_index']):
+                raise StructureSelectionError('Missing/modified authoritative export rank')
         equal(row.get('target_id'),wanted_row['target_id'],'export target ID')
         for key in ('tile_start_1based','tile_end_1based'):
             if key in row:equal(row[key],wanted_row[key],'export '+key)
