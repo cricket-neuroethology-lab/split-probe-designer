@@ -34,8 +34,8 @@ class R5Tests(unittest.TestCase):
  def test_sequential_replacements(self):
   rows=[row('a',1,52,99),row('b',1,52,98),row('c',1,52,97),row('d',1,52,96)]
   final,_,rounds,calls=self.run_lazy(rows,{'a','b','c'});self.assertEqual([x['candidate_id'] for x in final],['d']);self.assertEqual(len(rounds),4);self.assertEqual(calls,['a','b','c','d'])
- def test_exactly_50_51_and_80_across_targets_no_cap(self):
-  for n in (50,51,80):
+ def test_zero_50_51_64_75_and_80_across_targets_no_cap(self):
+  for n in (0,50,51,64,75,80):
    rows=[row(str(i),1+60*i,52+60*i,target='T'+str(i%2)) for i in range(n)]
    final,outcomes,_,_=self.run_lazy(rows);self.assertEqual(len(final),n);self.assertEqual(len(outcomes),n)
  def test_empty_all_reject_legitimate_zero(self):
