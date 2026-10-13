@@ -31,6 +31,9 @@ dependencies = [
   "PyQt5>=5.15"
 ]
 
+[project.scripts]
+split-probe-headless = "split_probe_designer.headless:main"
+
 [tool.setuptools]
 package-dir = {"" = "src"}
 

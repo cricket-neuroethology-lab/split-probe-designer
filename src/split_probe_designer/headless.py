@@ -1,0 +1,191 @@
+"""Supported Linux noninteractive workflow. No GUI imports or scientific reimplementation."""
+from __future__ import annotations
+import argparse,ctypes,hashlib,json,math,os,re,shutil,signal,sqlite3,subprocess,sys,time,traceback
+from pathlib import Path
+from split_probe_designer.application.preparation import PreparationRequest,prepare_run,register_prepared_run
+from split_probe_designer.application.native_export import NativeExportService
+from split_probe_designer.io.fasta_io import make_target_record
+from split_probe_designer.io._owned_directory import _validate_targets
+from split_probe_designer.db.history_db import initialize_history_db
+from split_probe_designer.provenance import ProvenanceError,atomic_json,verify_run,export_source_identity,file_identity
+from split_probe_designer.process_ownership import terminate_tree,_stat
+
+SCHEMA='SPD_HEADLESS_REQUEST_V1'
+STATUS_SCHEMA='SPD_HEADLESS_STATUS_V1'
+EXIT_CODES={'COMPLETE_VERIFIED':0,'COMPLETE_ZERO':0,'FAILED_TECHNICAL':10,'DEFERRED_TIMEOUT':11,'CANCELLED':12,'BLOCKED':13,'INCOMPLETE_EXPORT':14}
+class CliCancelled(RuntimeError): pass
+
+def digest(path):
+ h=hashlib.sha256()
+ with Path(path).open('rb') as f:
+  for data in iter(lambda:f.read(4*1024*1024),b''):h.update(data)
+ return h.hexdigest()
+
+def package_identity():
+ root=Path(__file__).resolve().parent;rows=[]
+ for p in sorted(root.rglob('*')):
+  if p.is_file() and not p.is_symlink() and p.suffix in ('.py','.sql','.json') and '__pycache__' not in p.parts:
+   rows.append([str(p.relative_to(root)),digest(p)])
+ return dict(schema='SPD_PACKAGE_PAYLOAD_V1',sha256=hashlib.sha256(json.dumps(rows,separators=(',',':')).encode()).hexdigest(),resources=rows,python=sys.executable)
+
+def _read_object(path):
+ p=Path(path)
+ if p.is_symlink():raise ValueError('SYMLINK_INPUT')
+ value=json.loads(p.read_text())
+ if type(value) is not dict:raise ValueError('INVALID_OBJECT')
+ return value
+
+def request_digest(request):return hashlib.sha256(json.dumps(request,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode()).hexdigest()
+
+def validate_request(value):
+ if value.get('schema')!=SCHEMA:raise ValueError('INVALID_REQUEST_SCHEMA')
+ if value.get('package_sha256')!=package_identity()['sha256']:raise ValueError('PACKAGE_RESOURCE_IDENTITY_MISMATCH')
+ prep=value.get('preparation')
+ if type(prep) is not dict or type(value.get('targets')) is not list or not value['targets']:raise ValueError('INVALID_PREPARATION_OR_TARGETS')
+ records=tuple(make_target_record(x['target_id'],x['target_name'],x['sequence']) for x in value['targets']);_validate_targets(records)
+ for x in records:
+  if not x.sequence or x.invalid_count:raise ValueError('INVALID_TARGET_SEQUENCE')
+ source=Path(value['asset_db_source'])
+ if source.is_symlink() or not source.is_file() or digest(source)!=value['asset_db_sha256']:raise ValueError('ASSET_DB_IDENTITY_MISMATCH')
+ references=value.get('reference_files');tools=value.get('tools')
+ if type(references) is not dict or not references or type(tools) is not dict or set(tools)!={'bowtie2','blastn','primer3_core','RNAfold'}:raise ValueError('MISSING_REFERENCE_TOOL_IDENTITIES')
+ selector=prep['selector_state'];genome=str(Path(selector['genome_fasta_path']).resolve())
+ if references.get(genome)!=selector['genome_fasta_sha256']:raise ValueError('REFERENCE_SNAPSHOT_IDENTITY_MISMATCH')
+ for name,expected in references.items():
+  p=Path(name)
+  if not p.is_absolute() or not p.is_file() or digest(p)!=expected:raise ValueError('REFERENCE_FILE_IDENTITY_MISMATCH: '+name)
+ for key in ('resolved_bowtie2_index_prefix','resolved_blast_db_prefix'):
+  prefix=selector[key]
+  files=[p for p in Path(prefix).parent.glob(Path(prefix).name+'*') if p.is_file()]
+  if not files or any(str(p.resolve()) not in references for p in files):raise ValueError('INDEX_IDENTITIES_MISSING: '+key)
+ for name,row in tools.items():
+  p=Path(row['path'])
+  if not p.is_absolute() or not p.is_file() or not os.access(p,os.X_OK) or digest(p)!=row['sha256']:raise ValueError('TOOL_IDENTITY_MISMATCH: '+name)
+ # The existing worker owns scientific preflight, chemistry, eligibility and computation.
+ return records
+
+def _owned_parent(path):
+ path=Path(path)
+ if path.is_symlink() or '..' in path.parts:raise ValueError('SYMLINK_OR_PARENT_ESCAPE')
+ info=path.stat()
+ if not path.is_dir() or info.st_uid!=os.getuid() or info.st_mode&0o022:raise ValueError('WORKSPACE_PARENT_NOT_OWNER_ONLY')
+
+def _emit(event,**fields):print(json.dumps(dict(event=event,time=time.time(),**fields),ensure_ascii=False,allow_nan=False),flush=True)
+
+def _cancel(signum,frame):raise CliCancelled('signal '+str(signum))
+
+def _artifact_rows(workspace,root):
+ paths=[root/'provenance_manifest.json',root/'run_identity.json',root/'r5_scientific_identity.json']
+ paths += [p for p in workspace.iterdir() if p.is_file() and p.name.startswith(('native.fa','idt'))]
+ return [dict(path=str(p),**file_identity(p)) for p in sorted(set(paths)) if p.is_file()]
+
+def verify_completion(status):
+ if type(status) is not dict or status.get('schema')!=STATUS_SCHEMA or status.get('status') not in ('COMPLETE_VERIFIED','COMPLETE_ZERO') or status.get('worker_exit')!=0:raise ProvenanceError('Not a verified completed CLI attempt')
+ root=Path(status['run_root']);workspace=Path(status['workspace']);attempt=status['attempt_id']
+ if root!=workspace/attempt or root.is_symlink() or workspace.is_symlink():raise ProvenanceError('Attempt root ownership differs')
+ context=_read_object(root/'run_context.json')
+ if digest(root/'run_context.json')!=status['context_sha256'] or context['run_id']!=attempt or context['design_defaults_snapshot']!=status['effective_settings']:raise ProvenanceError('CLI scientific context/settings differs')
+ if package_identity()['sha256']!=status['package_sha256']:raise ProvenanceError('CLI package differs')
+ proof=verify_run(root)
+ if proof.get('run_status')!='completed' or proof.get('scientific_database')!='VERIFIED_R5_STRUCTURE_AWARE_UNCAPPED_V1' or proof.get('run_id')!=attempt:raise ProvenanceError('Scientific completion not qualified')
+ for row in status['artifacts']:
+  p=Path(row['path'])
+  if not p.is_relative_to(workspace) or p.is_symlink() or file_identity(p)!={k:row[k] for k in ('sha256','size_bytes')}:raise ProvenanceError('CLI artifact identity differs')
+ service=NativeExportService.for_run(root);selected=len(service.selected_rows())
+ if selected!=status['selected_count']:raise ProvenanceError('Selected count differs')
+ if status['status']=='COMPLETE_ZERO':
+  if selected or not service.zero_outcome() or (workspace/'native.fa').exists() or list(workspace.glob('idt*')):raise ProvenanceError('Zero/export policy differs')
+ else:
+  if not selected or export_source_identity(workspace/'native.fa')['linkage_status']!='CAPTURED':raise ProvenanceError('Native export not captured')
+  plate=_read_object(workspace/'idt.provenance.json')
+  for row in plate['artifacts']:
+   if file_identity(workspace/row['path'])!={k:row[k] for k in ('sha256','size_bytes')}:raise ProvenanceError('IDT export bytes differ')
+ return proof
+
+def execute(request,workspace,attempt_id,timeout=600):
+ workspace=Path(workspace).absolute();root=workspace/attempt_id;owned=False;proc=None;start=time.monotonic();phase='validation'
+ status=dict(schema=STATUS_SCHEMA,status='BLOCKED',attempt_id=attempt_id,workspace=str(workspace),run_root=str(root),worker_exit=None,selected_count=None,phase=phase,request_sha256=request_digest(request))
+ try:
+  if sys.platform!='linux':raise ValueError('LINUX_OWNERSHIP_REQUIRED')
+  if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}',attempt_id):raise ValueError('INVALID_ATTEMPT_ID')
+  if type(timeout) not in (int,float) or not math.isfinite(timeout) or timeout<=0:raise ValueError('INVALID_TIMEOUT')
+  records=validate_request(request);_owned_parent(workspace.parent)
+  if workspace.exists() or workspace.is_symlink():raise FileExistsError('ATTEMPT_WORKSPACE_COLLISION')
+  workspace.mkdir(mode=0o700);owned=True;phase='preparation';status['package_sha256']=package_identity()['sha256']
+  atomic_json(workspace/'request.json',request,immutable=True)
+  asset=workspace/'asset.sqlite3';shutil.copyfile(request['asset_db_source'],asset);asset.chmod(0o600)
+  history=workspace/'history.sqlite3';initialize_history_db(history)
+  prep=dict(request['preparation']);prep.update(targets=records,asset_db_path=str(asset),history_db_path=str(history));prepared=prepare_run(PreparationRequest(**prep),root,run_id=attempt_id);register_prepared_run(prepared,annotation_rows=prepared.request.target_annotations)
+  env=dict(os.environ,PYTHONNOUSERSITE='1',PYTHONDONTWRITEBYTECODE='1',PYTHONPATH=str(Path(__file__).resolve().parent.parent),SPLIT_PROBE_WORKER_OWNER_PID=str(os.getpid()))
+  env['PATH']=os.pathsep.join(dict.fromkeys(str(Path(x['path']).parent) for x in request['tools'].values()))+os.pathsep+env.get('PATH','')
+  for name in ('HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_DATA_HOME','TMPDIR'):
+   p=workspace/name.lower();p.mkdir(mode=0o700);env[name]=str(p)
+  command=[sys.executable,'-B','-m','split_probe_designer.jobs.design_run_stub','--run-id',attempt_id,'--output-dir',str(root)];phase='worker';status.update(phase=phase,command=command,status='RUNNING')
+  atomic_json(workspace/'attempt_status.json',status);_emit('phase',phase=phase,attempt_id=attempt_id)
+  prepared.validate_ownership();logpath=workspace/'worker_stdout.log';offset=0;worker_start=time.monotonic()
+  with logpath.open('x') as log:
+   proc=subprocess.Popen(command,env=env,cwd=workspace,stdout=log,stderr=subprocess.STDOUT,start_new_session=True);info=_stat(proc.pid);pin_start=info['start'] if info else None
+   status.update(worker_pid=proc.pid,worker_start=pin_start);atomic_json(workspace/'attempt_status.json',status)
+   while proc.poll() is None:
+    with logpath.open() as current:
+     current.seek(offset)
+     for line in current:_emit('worker_stdout',attempt_id=attempt_id,observed=line.rstrip('\n'))
+     offset=current.tell()
+    if time.monotonic()-worker_start>=timeout:
+     status['cleanup']=terminate_tree(proc.pid,include_session=True,expected_start=pin_start);status.setdefault('cleanup_events',[]).append(status['cleanup']);proc.wait(timeout=3);status['status']='DEFERRED_TIMEOUT';status['missing']=True;break
+    time.sleep(.1)
+   status['worker_exit']=proc.wait(timeout=3)
+   status['cleanup']=terminate_tree(proc.pid,include_session=True,expected_start=pin_start)
+  if status['status']=='DEFERRED_TIMEOUT':return status
+  if status['worker_exit']!=0:status['status']='FAILED_TECHNICAL';return status
+  phase='verification';status['phase']=phase;proof=verify_run(root)
+  if proof.get('run_status')!='completed' or proof.get('scientific_database')!='VERIFIED_R5_STRUCTURE_AWARE_UNCAPPED_V1':raise ProvenanceError('Worker success not scientifically qualified')
+  service=NativeExportService.for_run(root);service.recover();rows=service.selected_rows();status['selected_count']=len(rows)
+  if not rows:
+   if not service.zero_outcome():raise ProvenanceError('Empty selection without qualified zero')
+   status['status']='COMPLETE_ZERO'
+  else:
+   phase='export';status['phase']=phase;service.publish_native(workspace/'native.fa',rows)
+   from split_probe_designer.export.idt_plate.cli import main as idt_main
+   from contextlib import redirect_stdout,redirect_stderr
+   from io import StringIO
+   output=StringIO()
+   with redirect_stdout(output),redirect_stderr(output):code=idt_main([str(workspace/'native.fa'),'--format','csv','--output',str(workspace/'idt')])
+   _emit('idt_output',attempt_id=attempt_id,observed=output.getvalue())
+   if code!=0:raise ProvenanceError('IDT conversion failed')
+   status['status']='COMPLETE_VERIFIED'
+  status.update(effective_settings=prepared.context['design_defaults_snapshot'],context_sha256=digest(root/'run_context.json'),artifacts=_artifact_rows(workspace,root),proof=verify_run(root));verify_completion(status);return status
+ except CliCancelled as ex:
+  status.update(status='CANCELLED',error=str(ex));return status
+ except (OSError,ValueError,KeyError,TypeError,sqlite3.Error,RuntimeError) as ex:
+  status.update(status=('INCOMPLETE_EXPORT' if phase=='export' else 'BLOCKED' if phase in ('validation','preparation','verification') else 'FAILED_TECHNICAL'),error=str(ex),error_type=type(ex).__name__);return status
+ finally:
+  # Block repeat TERM while pinning/reaping the exact child session.
+  old=signal.pthread_sigmask(signal.SIG_BLOCK,{signal.SIGTERM,signal.SIGINT}) if sys.platform=='linux' else None
+  try:
+   if proc is not None and proc.poll() is None:
+    status['cleanup']=terminate_tree(proc.pid,include_session=True,expected_start=status.get('worker_start'));proc.wait(timeout=3)
+   status.update(phase=phase,elapsed_seconds=time.monotonic()-start)
+   if owned:
+    atomic_json(workspace/'attempt_status.json',status)
+    if status['status'] in ('COMPLETE_VERIFIED','COMPLETE_ZERO'):atomic_json(workspace/'complete_status.json',status,immutable=True)
+  finally:
+   if old is not None:signal.pthread_sigmask(signal.SIG_SETMASK,old)
+
+def main(argv=None):
+ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--identity',action='store_true');p.add_argument('--verify-status');p.add_argument('--request');p.add_argument('--workspace');p.add_argument('--attempt-id');p.add_argument('--timeout',type=float,default=600);p.add_argument('--debug',action='store_true');args=p.parse_args(argv)
+ if args.identity:_emit('identity',identity=package_identity());return 0
+ if args.verify_status:
+  try:status=_read_object(args.verify_status);verify_completion(status);_emit('verified_receipt',status=status['status'],attempt_id=status['attempt_id']);return 0
+  except (OSError,ValueError,KeyError,TypeError,RuntimeError) as ex:_emit('refused_receipt',error=str(ex));return 13
+ if not all((args.request,args.workspace,args.attempt_id)):p.error('--request, --workspace and --attempt-id required')
+ previous={s:signal.signal(s,_cancel) for s in (signal.SIGTERM,signal.SIGINT)}
+ try:
+  try:request=_read_object(args.request);status=execute(request,args.workspace,args.attempt_id,args.timeout)
+  except (OSError,ValueError,KeyError,TypeError,RuntimeError) as ex:
+   if args.debug:traceback.print_exc()
+   status=dict(schema=STATUS_SCHEMA,status='BLOCKED',attempt_id=args.attempt_id,error=str(ex))
+  _emit('final',status=status);return EXIT_CODES[status['status']]
+ finally:
+  for sig,handler in previous.items():signal.signal(sig,handler)
+if __name__=='__main__':raise SystemExit(main())
