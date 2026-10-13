@@ -42,6 +42,7 @@ python scripts/split_probe_fasta_to_idt_plate.py \\
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -100,7 +101,7 @@ def _resolve_input_files(args: argparse.Namespace) -> list[Path]:
     return [Path(path) for path in args.fasta_files]
 
 
-def build_target_groups(fasta_paths: list[Path]) -> list[TargetGroup]:
+def build_target_groups(fasta_paths: list[Path], *, source_identities: list[dict] | None = None) -> list[TargetGroup]:
     """Parse + pair + group every input file, independently.
 
     Pairing and grouping are scoped per source FASTA file (never merged
@@ -113,9 +114,19 @@ def build_target_groups(fasta_paths: list[Path]) -> list[TargetGroup]:
     for path in fasta_paths:
         if not path.is_file():
             raise IdtPlateContractError(f"Input FASTA not found: {path}")
-        text = path.read_text(encoding="utf-8")
+        raw_data = path.read_bytes()
+        text = raw_data.decode("utf-8")
         source_fasta = str(path)
-        oligos = parse_split_probe_fasta(text, source_fasta=source_fasta)
+        # Decode only a checksum-bound explicit new native header contract;
+        # historical plain headers retain their exact existing interpretation.
+        identity = export_source_identity(path)
+        if hashlib.sha256(raw_data).hexdigest() != identity["sha256"]:
+            raise ProvenanceError("Source FASTA changed between snapshot and provenance validation")
+        if source_identities is not None:
+            source_identities.append(identity)
+        sidecar = path.with_suffix(path.suffix + ".provenance.json")
+        contract = json.loads(sidecar.read_text()).get("header_contract") if identity["linkage_status"] == "CAPTURED" else None
+        oligos = parse_split_probe_fasta(text, source_fasta=source_fasta, header_contract=contract)
         pairs = pair_oligos(oligos, source_fasta=source_fasta)
         all_groups.extend(group_by_target(pairs, source_fasta=source_fasta))
     return all_groups
@@ -219,8 +230,9 @@ def main(argv: list[str] | None = None) -> int:
 def _export(args: argparse.Namespace) -> int:
     fasta_paths = _resolve_input_files(args)
 
+    source_identities = []
     try:
-        target_groups = build_target_groups(fasta_paths)
+        target_groups = build_target_groups(fasta_paths, source_identities=source_identities)
         if not target_groups or not any(group.pairs for group in target_groups):
             raise IdtPlateContractError("No probe pairs found across the given input(s)")
         assignments = assign_wells(target_groups)
@@ -229,7 +241,8 @@ def _export(args: argparse.Namespace) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
-    source_identities = [export_source_identity(path) for path in fasta_paths]
+    if [export_source_identity(path) for path in fasta_paths] != source_identities:
+        raise ProvenanceError("Source FASTA/provenance changed during plate planning")
     if args.dry_run:
         print_dry_run_summary(target_groups, assignments)
         return 0
@@ -253,6 +266,8 @@ def _export(args: argparse.Namespace) -> int:
 
     manifest_path = manifest_output_path(output_stem)
     write_manifest_csv(assignments, manifest_path)
+    if [export_source_identity(path) for path in fasta_paths] != source_identities:
+        raise ProvenanceError("Source FASTA/provenance changed during IDT output")
     record_export(output_stem.parent / f"{output_stem.name}.provenance.json", {
         "schema": "F6_IDT_EXPORT_V1", "format": args.format,
         "sources": source_identities,

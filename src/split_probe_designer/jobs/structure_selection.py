@@ -604,5 +604,7 @@ def verify_native_exports(root, conn, run_id, final_ids):
                 key=side+('_augmented_seq' if ev['settings'].get('include_adapter',True) else '_probe_seq')
                 if not header.startswith('>') or not header.endswith('|'+arm) or seq.upper()!=parent[key].upper():
                     raise StructureSelectionError('Exported full-oligo sequence/arm mismatch')
-                if ev['settings'].get('include_candidate_id') and 'candidate='+cid not in header.split('|'):
+                from .annotation_integrity import HEADER_CONTRACT, escape
+                encoded_id = escape(cid) if ev.get('header_contract') == HEADER_CONTRACT else cid
+                if ev['settings'].get('include_candidate_id') and 'candidate='+encoded_id not in header.split('|'):
                     raise StructureSelectionError('Exported candidate header mismatch')

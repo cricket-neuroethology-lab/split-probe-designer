@@ -1,4 +1,5 @@
 from __future__ import annotations
+import logging
 from PyQt5.QtSvg import QSvgGenerator
 from PyQt5.QtCore import QSize
 from PyQt5.QtGui import QPainter, QBrush, QColor
@@ -2349,6 +2350,11 @@ class ResultsTab(QWidget):
 
 
     def _open_export_dialog(self) -> None:
+        try:
+            self._recover_fasta_export_publications()
+        except (OSError, ValueError, sqlite3.Error, RuntimeError) as exc:
+            QMessageBox.critical(self, "Export", f"Export recovery failed: {exc}")
+            return
         sample_record: dict[str, Any] = {}
 
         selected_ranges = self._table.selectedRanges()
@@ -2402,11 +2408,10 @@ class ResultsTab(QWidget):
 
         rows = self._resolve_export_rows(settings)
         if not rows:
-            QMessageBox.information(
-                self,
-                "Export",
-                "No rows matched the selected export scope.",
-            )
+            zero = self._verified_zero_no_export()
+            message = ("VERIFIED_ZERO_NO_EXPORT: completed zero-pair run; no native FASTA or IDT order is exported."
+                       if zero else "No rows matched the selected export scope.")
+            QMessageBox.information(self, "Export", message)
             return
 
         out_path, _ = QFileDialog.getSaveFileName(
@@ -2429,7 +2434,10 @@ class ResultsTab(QWidget):
 
         out_file = Path(out_path)
         try:
-            out_file.write_text(fasta_text, encoding="utf-8")
+            from split_probe_designer.jobs.structure_selection import enabled
+            if not enabled(self._run_context):
+                with out_file.open("x", encoding="utf-8") as stream:
+                    stream.write(fasta_text)
             self._write_fasta_export_provenance(out_file, rows, settings, fasta_text)
         except (OSError, ProvenanceError, sqlite3.Error, RuntimeError) as exc:
             QMessageBox.critical(self, "Export", f"Export provenance failed: {exc}")
@@ -2440,13 +2448,71 @@ class ResultsTab(QWidget):
             f"FASTA exported: {out_file}",
         )
 
-    def _write_fasta_export_provenance(
+    def _verified_zero_no_export(self) -> dict[str, Any] | None:
+        """A completed scientific zero is not an empty successful export."""
+        if not self._history_db_path or not self._run_id:
+            return None
+        try:
+            output = get_run_output_dir(self._history_db_path, run_id=self._run_id)
+            if not output:
+                return None
+            root = Path(output)
+            proof = verify_run(root)
+            if (proof.get("status") != "VERIFIED"
+                    or proof.get("run_id") != self._run_id
+                    or proof.get("run_status") != "completed"
+                    or proof.get("retained_search_evidence") != "VERIFIED"
+                    or proof.get("scientific_database") != "VERIFIED_R5_STRUCTURE_AWARE_UNCAPPED_V1"
+                    or proof.get("annotation_integrity_scope") != "FIX2_CAPTURED_TARGET_MAPPING_AND_RECOMPUTED_ANNOTATIONS"):
+                return None
+            with closing(sqlite3.connect((root / "run_db.sqlite3").as_uri()
+                                         + "?mode=ro&immutable=1", uri=True)) as conn:
+                if conn.execute("SELECT count(*) FROM display_candidate_subset").fetchone()[0] != 0:
+                    return None
+            return {"status": "VERIFIED_ZERO_NO_EXPORT", "export_success": False,
+                    "run_id": self._run_id, "selected_count": 0}
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            logging.getLogger(__name__).warning("Zero outcome could not be qualified: %s", exc)
+            return None
+
+    def _write_fasta_export_provenance(self, out_file, rows, settings, fasta_text):
+        from split_probe_designer.jobs.structure_selection import enabled
+        output = get_run_output_dir(self._history_db_path, run_id=self._run_id) if self._history_db_path and self._run_id else ""
+        stored_r5 = False
+        actual_context = {}
+        if output:
+            context_file = Path(output) / "run_context.json"
+            if context_file.is_file():
+                actual_context = json.loads(context_file.read_text())
+            db_file = Path(output) / "run_db.sqlite3"
+            if db_file.is_file():
+                with closing(sqlite3.connect(db_file.as_uri() + "?mode=ro&immutable=1", uri=True)) as conn:
+                    stored_r5 = bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name LIKE 'r5_%'").fetchone())
+        if output and (stored_r5 or enabled(actual_context) or enabled(self._run_context)):
+            from split_probe_designer.export._publication import _publish
+            return _publish(Path(output), Path(out_file), [r["candidate_id"] for r in rows],
+                            settings, fasta_text, self._register_fasta_export_provenance)
+        # Historical legacy semantics remain weaker and are not promoted to R5.
+        return self._register_fasta_export_provenance(out_file, rows, settings, fasta_text)
+
+    def _recover_fasta_export_publications(self):
+        from split_probe_designer.export._publication import _recover
+        output = get_run_output_dir(self._history_db_path, run_id=self._run_id)
+        return _recover(Path(output), self._register_fasta_export_provenance) if output else []
+
+    def _register_fasta_export_provenance(
         self,
         out_file: Path,
         rows: list[dict[str, Any]],
         settings: dict[str, Any],
         fasta_text: str,
     ) -> Path:
+        from split_probe_designer.export._publication import _verification_for_registration, _publication_fields
+        output_binding = get_run_output_dir(self._history_db_path, run_id=self._run_id) if self._history_db_path and self._run_id else ""
+        if output_binding and _publication_fields(Path(output_binding)):
+            authoritative_context = json.loads((Path(output_binding) / "run_context.json").read_text())
+            if authoritative_context != self._run_context or authoritative_context.get("run_id") != self._run_id:
+                raise ProvenanceError("Export registration context differs from the owned scientific run")
         identity = file_identity(out_file)
         export_sha256 = identity["sha256"]
         if export_sha256 != hashlib.sha256(fasta_text.encode("utf-8")).hexdigest():
@@ -2476,6 +2542,9 @@ class ResultsTab(QWidget):
             },
         }
         from split_probe_designer.jobs.structure_selection import enabled
+        output = get_run_output_dir(self._history_db_path, run_id=self._run_id) if self._history_db_path and self._run_id else ""
+        if output:
+            payload.update(_publication_fields(Path(output)))
         if enabled(self._run_context):
             payload["source_candidate_ids_in_export_order"] = candidate_ids
             from split_probe_designer.jobs.annotation_integrity import HEADER_CONTRACT, native_bytes
@@ -2484,10 +2553,12 @@ class ResultsTab(QWidget):
             if not output_dir:raise ProvenanceError('Missing qualified R5 export root')
             with closing(sqlite3.connect((Path(output_dir)/'run_db.sqlite3').as_uri()+'?mode=ro',uri=True)) as conn:
                 conn.row_factory=sqlite3.Row
-                verify_run(Path(output_dir))
+                _verification_for_registration(Path(output_dir))
                 native_bytes(Path(output_dir),conn,out_file.read_bytes(),candidate_ids,settings,HEADER_CONTRACT)
         if enabled(self._run_context):
             self._record_fasta_export_trace(out_file, export_sha256, unique_candidate_ids, payload)
+            from split_probe_designer.export._publication import _fault
+            _fault("during_sidecar_publication")
             record_export(sidecar_path, payload)
         else:
             record_export(sidecar_path, payload)
@@ -2501,6 +2572,7 @@ class ResultsTab(QWidget):
         candidate_ids: list[str],
         payload: dict[str, Any],
     ) -> None:
+        from split_probe_designer.export._publication import _verification_for_registration
         if not self._history_db_path or not self._run_id:
             return
         output_dir = get_run_output_dir(self._history_db_path, run_id=self._run_id)
@@ -2515,7 +2587,7 @@ class ResultsTab(QWidget):
             ).fetchone()
             if not table_exists:
                 return
-            verification = verify_run(Path(output_dir))
+            verification = _verification_for_registration(Path(output_dir))
             has_manifest = verification["status"] == "VERIFIED"
             from split_probe_designer.jobs.annotation_integrity import native_bytes
             from split_probe_designer.jobs.structure_selection import enabled
@@ -2527,6 +2599,8 @@ class ResultsTab(QWidget):
             archive_existed=archive_path.exists()
             conn.execute('SAVEPOINT r5_export_archive')
             try:
+                from split_probe_designer.export._publication import _fault
+                _fault("during_db_registration")
                 if enabled(self._run_context):
                     archive_native_export(Path(output_dir), conn, out_file, payload)
                 conn.execute(
@@ -2552,7 +2626,8 @@ class ResultsTab(QWidget):
                         str(out_file),
                         export_sha256,
                         json.dumps(candidate_ids, sort_keys=True),
-                        str(payload.get("schema_version") or "F6_EXPORT_PROVENANCE_V1"),
+                        str(payload.get("schema_version") or "F6_EXPORT_PROVENANCE_V1") +
+                        ("/R5PUB:" + payload["publication_id"] if payload.get("publication_id") else ""),
                         json.dumps(payload.get("adaptor_identity") or {}, sort_keys=True),
                         "",
                     ),
@@ -2580,6 +2655,8 @@ class ResultsTab(QWidget):
                 raise RuntimeError("Export provenance checkpoint is busy")
         if has_manifest:
             begin_finalization(Path(output_dir))
+            from split_probe_designer.export._publication import _fault
+            _fault("during_manifest_publication")
             finalize_run(Path(output_dir), run_id=self._run_id, status=verification["run_status"])
 
 

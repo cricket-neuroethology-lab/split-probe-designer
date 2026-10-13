@@ -968,7 +968,7 @@ class RunSetupTab(QWidget):
         if not history_store_path:
             raise RuntimeError("history_store_path is missing from runtime_context.")
         root = Path(history_store_path).expanduser().resolve() / "runs"
-        root.mkdir(parents=True, exist_ok=True)
+        root.mkdir(parents=True, mode=0o700, exist_ok=True)
         return root
 
     def _write_design_run_files(
@@ -979,105 +979,107 @@ class RunSetupTab(QWidget):
         selector_state: dict[str, object],
         targets: list[TargetRecord] | None = None,
     ) -> None:
-        output_dir.mkdir(parents=True, exist_ok=False)
+        from split_probe_designer.io._owned_directory import _RunDirectory, _validate_targets
         effective_targets = targets if targets is not None else self._targets
+        _validate_targets(effective_targets)
+        expected = getattr(self, "_preparation_parent_identity", None)
+        with _RunDirectory(output_dir, run_id, expected) as owned:
+            effective_targets = targets if targets is not None else self._targets
 
-        design_defaults = self._design_run_defaults_snapshot()
-        adaptor_pair_id = self._selected_adaptor_pair_id()
-        adaptor_pair = dict(self._selected_adaptor_pair_details() or {})
-        adaptor_records = list(self._selected_adaptor_records() or [])
-        adaptor_ids = self._selected_adaptor_ids()
-        selected_sequence_assets = list(self._selected_sequence_asset_records() or [])
-        runtime_context = self._runtime_context()
-        asset_db_path = str(getattr(runtime_context, "asset_db_path", "") or "") if runtime_context else ""
-        history_db_path = str(getattr(runtime_context, "history_db_path", "") or "") if runtime_context else ""
+            design_defaults = self._design_run_defaults_snapshot()
+            adaptor_pair_id = self._selected_adaptor_pair_id()
+            adaptor_pair = dict(self._selected_adaptor_pair_details() or {})
+            adaptor_records = list(self._selected_adaptor_records() or [])
+            adaptor_ids = self._selected_adaptor_ids()
+            selected_sequence_assets = list(self._selected_sequence_asset_records() or [])
+            runtime_context = self._runtime_context()
+            asset_db_path = str(getattr(runtime_context, "asset_db_path", "") or "") if runtime_context else ""
+            history_db_path = str(getattr(runtime_context, "history_db_path", "") or "") if runtime_context else ""
 
-        # [P312] Snapshot annotations (including exclude_design flags) into
-        # run_context.json at run-creation time so the design-run subprocess
-        # sees a fixed view, independent of later edits in the annotation
-        # editor. This preserves the run's reproducibility contract, the
-        # same way adaptor_records/design_defaults_snapshot are frozen here.
-        target_annotations: list[dict[str, object]] = []
-        if asset_db_path:
-            target_annotations = list_target_annotations(
-                asset_db_path,
-                target_ids=[str(record.target_id) for record in effective_targets],
-            )
-
-        run_context = {
-            "run_id": run_id,
-            "display_name": self._resource_snapshot_display_name("Design run", selector_state),
-            "genome_resource_id": str(selector_state.get("selected_genome_id", "") or ""),
-            "genome_fasta_path": str(selector_state.get("genome_fasta_path", "") or ""),
-            "genome_fasta_sha256": str(selector_state.get("genome_fasta_sha256", "") or ""),
-            "screening_reference_intent": "genomic_nucleotide",
-            "screening_reference_type_verification": "UNAVAILABLE",
-            "resolved_bowtie2_index_id": str(selector_state.get("resolved_bowtie2_index_id", "") or ""),
-            "resolved_blast_db_id": str(selector_state.get("resolved_blast_db_id", "") or ""),
-            "resolved_bowtie2_index_prefix": str(selector_state.get("resolved_bowtie2_index_prefix", "") or ""),
-            "resolved_blast_db_prefix": str(selector_state.get("resolved_blast_db_prefix", "") or ""),
-            "adapter_library_id": str(selector_state.get("selected_adapter_library_id", "") or ""),
-            "score_profile_id": str(selector_state.get("selected_score_profile_id", "") or ""),
-            "primer3_profile_id": str(selector_state.get("selected_primer3_profile_id", "") or ""),
-            "annotation_mode": str(selector_state.get("selected_annotation_mode", "") or ""),
-            "sweep_preset": str(selector_state.get("selected_sweep_preset", "") or ""),
-            "full_probe_qc_engine": str((self._design_run_defaults_snapshot().get("full_probe_qc_engine", "none") or "none")),
-            "asset_db_path": str(asset_db_path or ""),
-            "history_db_path": str(history_db_path or ""),
-            "source_ready": bool(selector_state.get("source_ready")),
-            "bowtie2_ready": bool(selector_state.get("bowtie2_ready")),
-            "blast_ready": bool(selector_state.get("blast_ready")),
-            "target_count": len(effective_targets),
-            "settings_origin": "app_level_defaults_snapshot",
-            "selected_adaptor_pair_id": adaptor_pair_id,
-            "selected_adaptor_pair_name": (
-                str(adaptor_pair.get("pair_name", "") or adaptor_pair_id).strip()
-                if adaptor_pair_id and adaptor_pair
-                else ""
-            ),
-            "selected_adaptor_pair": adaptor_pair,
-            "adaptor_5p_id": str(adaptor_ids.get("5p", "") or ""),
-            "adaptor_3p_id": str(adaptor_ids.get("3p", "") or ""),
-            "adaptor_records": adaptor_records,
-            "selected_sequence_assets": selected_sequence_assets,
-            "target_annotations": target_annotations,
-            "design_defaults_snapshot": design_defaults,
-            "created_at_utc": datetime.now(timezone.utc).isoformat(),
-            "status": "prepared",
-        }
-        (output_dir / "run_context.json").write_text(
-            json.dumps(run_context, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-
-        lines = [
-            "target_id\ttarget_name\tlength\tstatus\tcanonical_count\tambiguous_count\tinvalid_count\tsequence"
-        ]
-        for record in effective_targets:
-            lines.append(
-                "\t".join(
-                    [
-                        str(record.target_id),
-                        str(record.target_name),
-                        str(record.length),
-                        str(record.status),
-                        str(record.canonical_count),
-                        str(record.ambiguous_count),
-                        str(record.invalid_count),
-                        str(record.sequence),
-                    ]
+            # [P312] Snapshot annotations (including exclude_design flags) into
+            # run_context.json at run-creation time so the design-run subprocess
+            # sees a fixed view, independent of later edits in the annotation
+            # editor. This preserves the run's reproducibility contract, the
+            # same way adaptor_records/design_defaults_snapshot are frozen here.
+            target_annotations: list[dict[str, object]] = []
+            if asset_db_path:
+                target_annotations = list_target_annotations(
+                    asset_db_path,
+                    target_ids=[str(record.target_id) for record in effective_targets],
                 )
-            )
-        (output_dir / "targets.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-        fasta_lines: list[str] = []
-        for record in effective_targets:
-            fasta_lines.append(f">{record.target_id} {record.target_name}".rstrip())
-            fasta_lines.append(str(record.sequence))
-        (output_dir / "targets.fasta").write_text("\n".join(fasta_lines) + "\n", encoding="utf-8")
+            run_context = {
+                "run_id": run_id,
+                "display_name": self._resource_snapshot_display_name("Design run", selector_state),
+                "genome_resource_id": str(selector_state.get("selected_genome_id", "") or ""),
+                "genome_fasta_path": str(selector_state.get("genome_fasta_path", "") or ""),
+                "genome_fasta_sha256": str(selector_state.get("genome_fasta_sha256", "") or ""),
+                "screening_reference_intent": "genomic_nucleotide",
+                "screening_reference_type_verification": "UNAVAILABLE",
+                "resolved_bowtie2_index_id": str(selector_state.get("resolved_bowtie2_index_id", "") or ""),
+                "resolved_blast_db_id": str(selector_state.get("resolved_blast_db_id", "") or ""),
+                "resolved_bowtie2_index_prefix": str(selector_state.get("resolved_bowtie2_index_prefix", "") or ""),
+                "resolved_blast_db_prefix": str(selector_state.get("resolved_blast_db_prefix", "") or ""),
+                "adapter_library_id": str(selector_state.get("selected_adapter_library_id", "") or ""),
+                "score_profile_id": str(selector_state.get("selected_score_profile_id", "") or ""),
+                "primer3_profile_id": str(selector_state.get("selected_primer3_profile_id", "") or ""),
+                "annotation_mode": str(selector_state.get("selected_annotation_mode", "") or ""),
+                "sweep_preset": str(selector_state.get("selected_sweep_preset", "") or ""),
+                "full_probe_qc_engine": str((self._design_run_defaults_snapshot().get("full_probe_qc_engine", "none") or "none")),
+                "asset_db_path": str(asset_db_path or ""),
+                "history_db_path": str(history_db_path or ""),
+                "source_ready": bool(selector_state.get("source_ready")),
+                "bowtie2_ready": bool(selector_state.get("bowtie2_ready")),
+                "blast_ready": bool(selector_state.get("blast_ready")),
+                "target_count": len(effective_targets),
+                "settings_origin": "app_level_defaults_snapshot",
+                "selected_adaptor_pair_id": adaptor_pair_id,
+                "selected_adaptor_pair_name": (
+                    str(adaptor_pair.get("pair_name", "") or adaptor_pair_id).strip()
+                    if adaptor_pair_id and adaptor_pair
+                    else ""
+                ),
+                "selected_adaptor_pair": adaptor_pair,
+                "adaptor_5p_id": str(adaptor_ids.get("5p", "") or ""),
+                "adaptor_3p_id": str(adaptor_ids.get("3p", "") or ""),
+                "adaptor_records": adaptor_records,
+                "selected_sequence_assets": selected_sequence_assets,
+                "target_annotations": target_annotations,
+                "design_defaults_snapshot": design_defaults,
+                "created_at_utc": datetime.now(timezone.utc).isoformat(),
+                "status": "prepared",
+            }
+            owned.write("run_context.json", json.dumps(run_context, indent=2, ensure_ascii=False) + "\n")
 
-        preview_text = self._collect_preview_text()
-        (output_dir / "setup_preview.txt").write_text(preview_text + "\n", encoding="utf-8")
+            lines = [
+                "target_id\ttarget_name\tlength\tstatus\tcanonical_count\tambiguous_count\tinvalid_count\tsequence"
+            ]
+            for record in effective_targets:
+                lines.append(
+                    "\t".join(
+                        [
+                            str(record.target_id),
+                            str(record.target_name),
+                            str(record.length),
+                            str(record.status),
+                            str(record.canonical_count),
+                            str(record.ambiguous_count),
+                            str(record.invalid_count),
+                            str(record.sequence),
+                        ]
+                    )
+                )
+            owned.write("targets.tsv", "\n".join(lines) + "\n")
+
+            fasta_lines: list[str] = []
+            for record in effective_targets:
+                fasta_lines.append(f">{record.target_id} {record.target_name}".rstrip())
+                fasta_lines.append(str(record.sequence))
+            owned.write("targets.fasta", "\n".join(fasta_lines) + "\n")
+
+            preview_text = self._collect_preview_text()
+            owned.write("setup_preview.txt", preview_text + "\n")
+            self._prepared_directory_binding = owned.finish()
 
     def _design_run_stub_script_path(self) -> Path:
         return Path(__file__).resolve().parents[2] / "jobs" / "design_run_stub.py"
@@ -1317,18 +1319,17 @@ class RunSetupTab(QWidget):
         process = QProcess(self)
         env = QProcessEnvironment.systemEnvironment()
         env.insert("SPLIT_PROBE_WORKER_OWNER_PID", str(os.getpid()))
-        existing_pythonpath = env.value("PYTHONPATH", "")
-        pythonpath_entries = [str(src_root)]
-        if existing_pythonpath:
-            pythonpath_entries.append(existing_pythonpath)
-        env.insert("PYTHONPATH", os.pathsep.join(pythonpath_entries))
+        # Select this package's parent for both checkout and installed wheels.
+        # Inherited PYTHONPATH can otherwise shadow the qualified package.
+        env.insert("PYTHONPATH", str(worker_script_path.parents[2]))
         process.setProcessEnvironment(env)
         process.setWorkingDirectory(str(repo_root))
 
         process.setProgram(sys.executable)
         process.setArguments(
             [
-                str(worker_script_path),
+                "-m",
+                "split_probe_designer.jobs.design_run_stub",
                 "--run-id",
                 str(run_id),
                 "--output-dir",
@@ -1733,7 +1734,10 @@ class RunSetupTab(QWidget):
             return
 
         run_id = self._make_design_run_id()
-        output_dir = self._run_output_root() / run_id
+        run_root = self._run_output_root()
+        parent_stat = run_root.lstat()
+        self._preparation_parent_identity = (parent_stat.st_dev, parent_stat.st_ino)
+        output_dir = run_root / run_id
         target_ids_for_run = [
             str(getattr(record, "target_id", "") or "").strip()
             for record in targets_for_run
@@ -1751,6 +1755,8 @@ class RunSetupTab(QWidget):
                 selector_state=selector_state,
                 targets=targets_for_run,
             )
+            from split_probe_designer.io._owned_directory import _validate_binding
+            _validate_binding(output_dir, self._prepared_directory_binding)
             create_design_run_skeleton(
                 history_db_path,
                 run_id=run_id,
@@ -1765,7 +1771,10 @@ class RunSetupTab(QWidget):
                 annotation_rows=annotation_rows,
             )
         except Exception as exc:  # noqa: BLE001
-            shutil.rmtree(output_dir, ignore_errors=True)
+            # Preserve preparation evidence. mkdir(exist_ok=False) can fail on
+            # a pre-existing or concurrently allocated directory; this caller
+            # must never delete a path whose ownership it cannot prove.
+            # A failed preparation always needs a fresh run identity.
             QMessageBox.critical(
                 self,
                 "Run Design Failed",
@@ -1777,6 +1786,8 @@ class RunSetupTab(QWidget):
         self._last_design_output_dir = str(output_dir)
 
         try:
+            from split_probe_designer.io._owned_directory import _validate_binding
+            _validate_binding(output_dir, self._prepared_directory_binding)
             self._start_design_run_worker(
                 run_id=run_id,
                 output_dir=output_dir,

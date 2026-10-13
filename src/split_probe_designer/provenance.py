@@ -133,7 +133,7 @@ def record_export(sidecar: Path, payload: dict) -> None:
     atomic_json(sidecar, {**payload, "revision": str(revision.relative_to(sidecar.parent))})
 
 
-def export_source_identity(path: Path) -> dict:
+def _export_source_identity_core(path: Path) -> dict:
     """Propagate recorded run linkage only when it matches the actual FASTA bytes."""
     result = {"path": str(path), **file_identity(path), "linkage_status": "LEGACY_NOT_RECORDED"}
     sidecar = path.with_suffix(path.suffix + ".provenance.json")
@@ -162,6 +162,15 @@ def export_source_identity(path: Path) -> dict:
                   source_candidate_ids=payload.get("source_candidate_ids", []),
                   sidecar={"path": str(sidecar), **file_identity(sidecar)})
     return result
+
+
+def export_source_identity(path: Path) -> dict:
+    from split_probe_designer.export._publication import _check_external
+    try:
+        _check_external(path)
+    except (OSError, KeyError, TypeError, ValueError, sqlite3.Error) as exc:
+        raise ProvenanceError(f"Export publication verification failed: {exc}") from exc
+    return _export_source_identity_core(path)
 
 
 def _check_gzip(path: Path) -> None:
@@ -454,11 +463,12 @@ def finalize_run(root: Path, *, run_id: str, status: str) -> Path:
     atomic_json(revision, payload, immutable=True)
     atomic_json(contained_path(root, MANIFEST), {"schema": SCHEMA, "revision": str(revision.relative_to(root)), **file_identity(revision)})
     contained_path(root, ".provenance/finalization_pending.json").unlink()
-    verify_run(root)
+    from split_probe_designer.export._publication import _verification_for_registration
+    _verification_for_registration(root)
     return revision
 
 
-def verify_run(root: Path) -> dict:
+def _verify_run_science(root: Path) -> dict:
     root = root.resolve()
     if contained_path(root, ".provenance/finalization_pending.json").exists():
         raise ProvenanceError("Run finalization is incomplete; explicit recovery required")
@@ -545,3 +555,13 @@ def verify_run(root: Path) -> dict:
             "retained_search_evidence": retained_search_status,
             "scientific_database": scientific_status,
             "verification_scope": "manifest-listed bytes; not authenticity"}
+
+
+def verify_run(root: Path) -> dict:
+    from split_probe_designer.export._publication import _check_run
+    try:
+        publication = _check_run(root)
+    except (OSError, KeyError, TypeError, ValueError, sqlite3.Error) as exc:
+        raise ProvenanceError(f"Export publication verification failed: {exc}") from exc
+    proof = _verify_run_science(root)
+    return proof if publication == "HISTORICAL_NOT_RECORDED" else {**proof, "export_publication": publication}
