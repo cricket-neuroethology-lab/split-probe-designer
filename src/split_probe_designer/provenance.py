@@ -128,9 +128,10 @@ def file_identity(path: Path) -> dict:
 def record_export(sidecar: Path, payload: dict) -> None:
     """Retain prior export identities without changing exported file formats."""
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
-    revision = contained_path(sidecar.parent, f".provenance-exports/{sidecar.name}-{digest}.json")
+    revision_reference = Path(".provenance-exports") / f"{sidecar.name}-{digest}.json"
+    revision = contained_path(sidecar.parent, str(revision_reference))
     atomic_json(revision, payload, immutable=True)
-    atomic_json(sidecar, {**payload, "revision": str(revision.relative_to(sidecar.parent))})
+    atomic_json(sidecar, {**payload, "revision": str(revision_reference)})
 
 
 def export_source_identity(path: Path) -> dict:
