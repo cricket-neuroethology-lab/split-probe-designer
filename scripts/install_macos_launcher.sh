@@ -24,6 +24,7 @@
 #   bash scripts/install_macos_launcher.sh [--yes] [--non-interactive]
 #                                           [--env-name NAME]
 #                                           [--install-dir DIR]
+#                                           [--isolation-root DIR]
 
 set -u
 
@@ -31,6 +32,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 ENSURE_SCRIPT="${SCRIPT_DIR}/ensure_runtime_environment.sh"
 SHELL_LAUNCHER_SOURCE="${SCRIPT_DIR}/launch_split_probe_designer.sh"
+ISOLATION_HELPER_SOURCE="${SCRIPT_DIR}/resolve_launch_isolation.py"
 NATIVE_LAUNCHER_SOURCE="${REPO_ROOT}/launcher/macos/native_launcher.c"
 ICON_SOURCE_PNG="${REPO_ROOT}/assets/app_icon/split_probe_designer_icon.png"
 
@@ -50,11 +52,13 @@ ENV_NAME="split-probe-designer"
 INSTALL_DIR="${HOME}/Applications"
 ASSUME_YES=0
 NON_INTERACTIVE=0
+ISOLATION_ROOT=""
 
 usage() {
   cat <<'EOF'
 Usage: install_macos_launcher.sh [--yes] [--non-interactive]
                                   [--env-name NAME] [--install-dir DIR]
+                                  [--isolation-root DIR]
 
 Builds a macOS .app bundle for split-probe-designer at
 ~/Applications/Split Probe Designer.app (by default), after confirming
@@ -68,6 +72,9 @@ chosen --install-dir (default: ~/Applications). Only supports arm64
   --non-interactive    Passed through to ensure_runtime_environment.sh.
   --env-name NAME      Conda environment name (default: split-probe-designer).
   --install-dir DIR    Install parent directory (default: ~/Applications).
+  --isolation-root DIR Build a test-only bundle whose writable state is
+                       confined to an existing absolute directory outside
+                       the login home. Omit for a normal user installation.
 EOF
 }
 
@@ -87,6 +94,10 @@ while [ $# -gt 0 ]; do
       ;;
     --install-dir)
       INSTALL_DIR="${2:?--install-dir requires a value}"
+      shift 2
+      ;;
+    --isolation-root)
+      ISOLATION_ROOT="${2:?--isolation-root requires a value}"
       shift 2
       ;;
     -h|--help)
@@ -142,6 +153,21 @@ echo "Toolchain: PASS (${CLANG_BIN})"
 if [ ! -f "${NATIVE_LAUNCHER_SOURCE}" ]; then
   echo "FAIL: native launcher source not found: ${NATIVE_LAUNCHER_SOURCE}" >&2
   exit 1
+fi
+
+if [ ! -f "${ISOLATION_HELPER_SOURCE}" ]; then
+  echo "FAIL: isolation helper not found: ${ISOLATION_HELPER_SOURCE}" >&2
+  exit 1
+fi
+
+if [ -n "${ISOLATION_ROOT}" ]; then
+  ISOLATION_ROOT="$(python3 "${ISOLATION_HELPER_SOURCE}" --root "${ISOLATION_ROOT}" --real-home "${HOME}" 2>&1)"
+  ISOLATION_EXIT_CODE=$?
+  if [ "${ISOLATION_EXIT_CODE}" -ne 0 ]; then
+    echo "Isolation root: FAIL (${ISOLATION_ROOT})" >&2
+    exit 1
+  fi
+  echo "Isolation root: PASS (${ISOLATION_ROOT})"
 fi
 
 if [ ! -x "${ENSURE_SCRIPT}" ] && [ ! -f "${ENSURE_SCRIPT}" ]; then
@@ -331,6 +357,12 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 # (possibly containing spaces) directly into the launcher script.
 printf '%s' "${REPO_ROOT}" > "${RESOURCES_DIR}/repo_root.txt"
 
+cp "${ISOLATION_HELPER_SOURCE}" "${RESOURCES_DIR}/resolve_launch_isolation.py"
+chmod +x "${RESOURCES_DIR}/resolve_launch_isolation.py"
+if [ -n "${ISOLATION_ROOT}" ]; then
+  printf '%s\n' "${ISOLATION_ROOT}" > "${RESOURCES_DIR}/isolation_root.txt"
+fi
+
 # [P323R-8] The full shell launcher (conda discovery / environment audit /
 # conda run / logging) is copied into the bundle; the native executable
 # below only execs this bundled copy, never a live path back into the
@@ -433,6 +465,20 @@ fi
 if [ ! -x "${RESOURCES_DIR}/${SHELL_LAUNCHER_NAME}" ]; then
   SMOKE_OK=0
   SMOKE_REASON="bundled shell launcher is not executable"
+fi
+if [ ! -x "${RESOURCES_DIR}/resolve_launch_isolation.py" ]; then
+  SMOKE_OK=0
+  SMOKE_REASON="bundled isolation helper is not executable"
+fi
+if [ -n "${ISOLATION_ROOT}" ]; then
+  VALIDATED_ISOLATION_ROOT="$(python3 "${RESOURCES_DIR}/resolve_launch_isolation.py" --config "${RESOURCES_DIR}/isolation_root.txt" --real-home "${HOME}" 2>/dev/null)"
+  if [ "${VALIDATED_ISOLATION_ROOT}" != "${ISOLATION_ROOT}" ]; then
+    SMOKE_OK=0
+    SMOKE_REASON="isolation_root.txt failed validation"
+  fi
+elif [ -e "${RESOURCES_DIR}/isolation_root.txt" ]; then
+  SMOKE_OK=0
+  SMOKE_REASON="normal bundle unexpectedly contains isolation_root.txt"
 fi
 if [ ! -s "${RESOURCES_DIR}/${ICNS_NAME}" ]; then
   SMOKE_OK=0

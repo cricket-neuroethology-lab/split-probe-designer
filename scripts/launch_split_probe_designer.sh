@@ -58,11 +58,83 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# [P323C] Logging -- ~/Library/Logs/SplitProbeDesigner/launcher.log.
+# Locate a bootstrap interpreter before changing HOME. LaunchServices does
+# not preserve a caller-provided HOME, so a test bundle must establish its
+# own isolation contract before the first log or application-data write.
+find_bootstrap_python() {
+  if command -v python3 >/dev/null 2>&1; then
+    command -v python3
+    return 0
+  fi
+  local candidate
+  for candidate in \
+    "${REAL_LOGIN_HOME}/anaconda3/bin/python3" \
+    "${REAL_LOGIN_HOME}/miniconda3/bin/python3" \
+    "${REAL_LOGIN_HOME}/mambaforge/bin/python3" \
+    "${REAL_LOGIN_HOME}/miniforge3/bin/python3" \
+    "/opt/anaconda3/bin/python3" \
+    "/opt/conda/bin/python3" \
+    "/usr/bin/python3"
+  do
+    if [ -x "${candidate}" ]; then
+      echo "${candidate}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+REAL_LOGIN_HOME="${HOME}"
+BOOTSTRAP_PYTHON="$(find_bootstrap_python)"
+if [ -z "${BOOTSTRAP_PYTHON}" ]; then
+  echo "ERROR: No python3 interpreter found to validate launch isolation." >&2
+  exit 1
+fi
+
+ISOLATION_CONFIG="${SCRIPT_DIR}/../Resources/isolation_root.txt"
+ISOLATION_HELPER="${SCRIPT_DIR}/resolve_launch_isolation.py"
+if [ -f "${ISOLATION_CONFIG}" ]; then
+  if [ ! -f "${ISOLATION_HELPER}" ]; then
+    echo "ERROR: Isolation is configured but its validator is missing." >&2
+    exit 1
+  fi
+  VALIDATED_ISOLATION_ROOT="$("${BOOTSTRAP_PYTHON}" "${ISOLATION_HELPER}" --config "${ISOLATION_CONFIG}" --real-home "${REAL_LOGIN_HOME}" 2>&1)"
+  ISOLATION_EXIT_CODE=$?
+  if [ "${ISOLATION_EXIT_CODE}" -ne 0 ]; then
+    echo "ERROR: Invalid launch isolation configuration: ${VALIDATED_ISOLATION_ROOT}" >&2
+    exit 1
+  fi
+  if { [ -n "${SPLIT_PROBE_DESIGNER_ISOLATION:-}" ] && [ "${SPLIT_PROBE_DESIGNER_ISOLATION}" != "1" ]; } || \
+     { [ -n "${SPLIT_PROBE_DESIGNER_DATA_ROOT:-}" ] && [ "${SPLIT_PROBE_DESIGNER_DATA_ROOT}" != "${VALIDATED_ISOLATION_ROOT}" ]; }; then
+    echo "ERROR: Launch isolation configuration conflicts with inherited environment." >&2
+    exit 1
+  fi
+  export SPLIT_PROBE_DESIGNER_ISOLATION=1
+  export SPLIT_PROBE_DESIGNER_DATA_ROOT="${VALIDATED_ISOLATION_ROOT}"
+  export SPLIT_PROBE_DESIGNER_REAL_HOME="${REAL_LOGIN_HOME}"
+  export HOME="${VALIDATED_ISOLATION_ROOT}/home"
+  export XDG_CONFIG_HOME="${VALIDATED_ISOLATION_ROOT}/config"
+  export XDG_CACHE_HOME="${VALIDATED_ISOLATION_ROOT}/cache"
+  export XDG_DATA_HOME="${VALIDATED_ISOLATION_ROOT}/data"
+  export XDG_STATE_HOME="${VALIDATED_ISOLATION_ROOT}/state"
+  export TMPDIR="${VALIDATED_ISOLATION_ROOT}/tmp"
+  if ! mkdir -p "${HOME}" "${XDG_CONFIG_HOME}" "${XDG_CACHE_HOME}" "${XDG_DATA_HOME}" "${XDG_STATE_HOME}" "${TMPDIR}" "${VALIDATED_ISOLATION_ROOT}/logs"; then
+    echo "ERROR: Could not initialize launch isolation directories." >&2
+    exit 1
+  fi
+  LOG_DIR="${VALIDATED_ISOLATION_ROOT}/logs"
+elif [ -n "${SPLIT_PROBE_DESIGNER_ISOLATION:-}" ] || [ -n "${SPLIT_PROBE_DESIGNER_DATA_ROOT:-}" ]; then
+  echo "ERROR: Inherited isolation variables are not authorized by this application bundle." >&2
+  exit 1
+else
+  LOG_DIR="${HOME}/Library/Logs/SplitProbeDesigner"
+fi
+
+# [P323C] Logging -- the isolated root for acceptance bundles, otherwise
+# ~/Library/Logs/SplitProbeDesigner/launcher.log.
 # Source of truth for failure diagnosis (see P323D); silent failure is
 # not permitted, so every log() call also echoes to stderr regardless of
 # whether the log *file* write itself succeeds.
-LOG_DIR="${HOME}/Library/Logs/SplitProbeDesigner"
 LOG_FILE="${LOG_DIR}/launcher.log"
 LOG_DIR_READY=0
 if mkdir -p "${LOG_DIR}" 2>/dev/null; then
@@ -123,6 +195,11 @@ log "launcher version: ${LAUNCHER_VERSION}"
 log "OS/uname: $(uname -a 2>&1)"
 log "repo root: ${REPO_ROOT}"
 log "environment name: ${ENV_NAME}"
+log "real login home: ${REAL_LOGIN_HOME}"
+log "effective HOME: ${HOME}"
+log "XDG config/cache/data/state: ${XDG_CONFIG_HOME:-<unset>} | ${XDG_CACHE_HOME:-<unset>} | ${XDG_DATA_HOME:-<unset>} | ${XDG_STATE_HOME:-<unset>}"
+log "TMPDIR: ${TMPDIR:-<unset>}"
+log "isolation root: ${SPLIT_PROBE_DESIGNER_DATA_ROOT:-<normal user mode>}"
 
 # [P323F] Repo-moved contract: an explicit, actionable error rather than a
 # confusing downstream failure.
@@ -135,40 +212,6 @@ if [ ! -f "${AUDIT_SCRIPT}" ]; then
   fail "Runtime environment audit script not found (expected at: ${AUDIT_SCRIPT}). Repository may be incomplete; re-run the installer."
 fi
 
-# [P323B-4] Locate *a* Python interpreter capable of running the (pure
-# stdlib) audit script. This is not conda-environment logic -- it is the
-# minimal bootstrap needed to invoke scripts/audit_runtime_environment.py
-# at all, since a Finder-launched process's PATH cannot be assumed to
-# include python3. Mirrors the same "known fixed locations" philosophy as
-# tool_resolver.find_conda_candidates(), independently, because that is
-# Python code and cannot itself be invoked before a bootstrap interpreter
-# is found.
-find_bootstrap_python() {
-  if command -v python3 >/dev/null 2>&1; then
-    command -v python3
-    return 0
-  fi
-  local candidate
-  for candidate in \
-    "${HOME}/anaconda3/bin/python3" \
-    "${HOME}/miniconda3/bin/python3" \
-    "${HOME}/mambaforge/bin/python3" \
-    "${HOME}/miniforge3/bin/python3" \
-    "/opt/conda/bin/python3" \
-    "/usr/bin/python3"
-  do
-    if [ -x "${candidate}" ]; then
-      echo "${candidate}"
-      return 0
-    fi
-  done
-  return 1
-}
-
-BOOTSTRAP_PYTHON="$(find_bootstrap_python)"
-if [ -z "${BOOTSTRAP_PYTHON}" ]; then
-  fail "No python3 interpreter found (checked PATH and known Anaconda/Miniconda locations) to run the environment audit."
-fi
 log "bootstrap python: ${BOOTSTRAP_PYTHON}"
 
 # [P322 reuse] Read-only audit -- never creates/repairs here. Consumed by

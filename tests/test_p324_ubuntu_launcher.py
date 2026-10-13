@@ -173,10 +173,11 @@ class StaticSafetyTests(unittest.TestCase):
         for forbidden in ("bash -lc", "conda activate", ".bashrc", "source ~/"):
             self.assertNotIn(forbidden, code)
 
-    def test_macos_launcher_files_untouched_by_this_ticket(self) -> None:
-        # [P324Q-23] The macOS launcher/installer/uninstaller must remain
-        # exactly what P323R left them as -- this ticket adds Linux
-        # siblings, it does not modify the macOS files.
+    def test_linux_markers_do_not_leak_into_macos_launcher_files(self) -> None:
+        # [P324Q-23/RC3-P3-FIX1] Linux desktop integration must remain out
+        # of the macOS files. XDG roots are now intentionally set by the
+        # macOS launcher's explicit isolation branch, so verify that narrow
+        # contract instead of treating every XDG reference as Linux-only.
         macos_install = MACOS_INSTALL_SCRIPT.read_text(encoding="utf-8")
         macos_launcher = MACOS_LAUNCHER_SCRIPT.read_text(encoding="utf-8")
         macos_uninstall = MACOS_UNINSTALL_SCRIPT.read_text(encoding="utf-8")
@@ -184,11 +185,22 @@ class StaticSafetyTests(unittest.TestCase):
         self.assertIn("CFBundleExecutable", macos_install)
         self.assertIn("Contents/MacOS", macos_launcher.replace('"', ""))
         self.assertIn("org.cricketneuroethology.split-probe-designer", macos_uninstall)
-        # ...and none of the new Linux/XDG concepts should have leaked in.
-        for linux_marker in ("XDG_DATA_HOME", "XDG_STATE_HOME", ".desktop", "zenity", "notify-send"):
+        # ...and no Linux desktop concepts should have leaked in.
+        for linux_marker in (".desktop", "zenity", "notify-send"):
             self.assertNotIn(linux_marker, macos_install)
             self.assertNotIn(linux_marker, macos_launcher)
             self.assertNotIn(linux_marker, macos_uninstall)
+
+        isolation_branch = macos_launcher.index('if [ -f "${ISOLATION_CONFIG}" ]')
+        normal_mode_branch = macos_launcher.index(
+            'elif [ -n "${SPLIT_PROBE_DESIGNER_ISOLATION:-}" ]',
+            isolation_branch,
+        )
+        isolated_body = macos_launcher[isolation_branch:normal_mode_branch]
+        for xdg_marker in ("XDG_DATA_HOME", "XDG_STATE_HOME"):
+            self.assertNotIn(xdg_marker, macos_install)
+            self.assertIn(xdg_marker, isolated_body)
+            self.assertNotIn(xdg_marker, macos_uninstall)
 
 
 class CondaExeDiscoveryTests(unittest.TestCase):
