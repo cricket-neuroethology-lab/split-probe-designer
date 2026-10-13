@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import time
 import uuid
 
 
@@ -78,7 +79,7 @@ class _RunDirectory:
                 raise RuntimeError('Preparation parent substituted before allocation')
             self.parent_identity = _identity(info)
             lock = '.prepare-' + hashlib.sha256(self.path.name.encode()).hexdigest() + '.lock'
-            self.lock_fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=self.parent_fd)
+            self.lock_fd = self._open_lock(lock)
             try:
                 fcntl.flock(self.lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
@@ -97,6 +98,18 @@ class _RunDirectory:
         except BaseException:
             self._close()
             raise
+
+    def _open_lock(self, lock):
+        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
+        for attempt in range(3):
+            try:
+                return os.open(lock, flags, 0o600, dir_fd=self.parent_fd)
+            except FileNotFoundError as exc:
+                self._check_parent()
+                if attempt == 2:
+                    raise FileExistsError('Concurrent same-ID preparation lock could not be opened') from exc
+                time.sleep(0.01)
+        raise FileExistsError('Concurrent same-ID preparation lock could not be opened')
 
     def _check_parent(self):
         if self.path.parent.is_symlink() or _identity(self.path.parent.lstat()) != self.parent_identity:

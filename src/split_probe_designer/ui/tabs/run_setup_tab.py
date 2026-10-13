@@ -2244,6 +2244,26 @@ class RunSetupTab(QWidget):
                 terminate_tree(int(process.processId()))
                 if not process.waitForFinished(2000):
                     raise RuntimeError("Owned worker did not exit after process-tree cleanup")
+            elif sys.platform == "darwin" and int(process.processId()) > 0:
+                from split_probe_designer.process_ownership import (
+                    mac_process_identity_is_live,
+                    terminate_worker_descendants_macos,
+                )
+                worker_pid = int(process.processId())
+                cleanup = terminate_worker_descendants_macos(worker_pid)
+                worker_identity = next(
+                    item for item in cleanup["identities"] if item["pid"] == worker_pid
+                )
+                process.terminate()
+                if not process.waitForFinished(3000):
+                    process.kill()
+                    if not process.waitForFinished(2000):
+                        if mac_process_identity_is_live(worker_pid, worker_identity["start"]):
+                            raise RuntimeError("Owned worker did not exit after Darwin cleanup")
+                        # Qt can retain a stale Running state after an externally
+                        # verified child exit; close its channels before disposal.
+                        process.setProcessState(QProcess.NotRunning)
+                        process.close()
             elif process.state() != QProcess.NotRunning:
                 process.terminate()
                 if not process.waitForFinished(3000):

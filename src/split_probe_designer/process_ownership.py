@@ -1,7 +1,8 @@
-"""Bounded Linux cleanup of a pinned, owned process tree.
+"""Bounded cleanup of an owned process tree on Linux and macOS.
 
-pidfds prevent signalling recycled PIDs. Freeze before descendant discovery,
-then graceful TERM/CONT and bounded KILL. No global process-name matching.
+Linux uses pidfds; macOS uses launch-time identities plus observed ancestry.
+Both freeze before final discovery, then use graceful TERM/CONT and bounded
+KILL. No global process-name matching is used.
 """
 from __future__ import annotations
 import os
@@ -9,6 +10,7 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 def _pidfd_open(pid):
@@ -46,7 +48,7 @@ def _snapshot():
     return {int(p.name):v for p in Path('/proc').iterdir() if p.name.isdigit()
             for v in [_stat(int(p.name))] if v}
 
-def terminate_tree(pid, *, grace_seconds=1.0, include_session=False, expected_start=None):
+def _terminate_tree_linux(pid, *, grace_seconds=1.0, include_session=False, expected_start=None):
     """Caller must own pid (QProcess/Popen); pin before signalling anything.
 
     include_session is used only for Popen(start_new_session=True) leaders,
@@ -116,8 +118,242 @@ def terminate_tree(pid, *, grace_seconds=1.0, include_session=False, expected_st
             except ProcessLookupError:pass
             os.close(fd)
 
+def _mac_snapshot():
+    """Return a Darwin process snapshot with stable launch-time identities."""
+    result=subprocess.run(
+        ['/bin/ps','-axo','pid=,ppid=,pgid=,lstart=,state='],
+        check=True,capture_output=True,text=True,
+    )
+    snapshot={}
+    for line in result.stdout.splitlines():
+        fields=line.split()
+        if len(fields)<9:continue
+        try:
+            pid=int(fields[0]);ppid=int(fields[1]);group=int(fields[2])
+            session=os.getsid(pid)
+        except (OSError,ValueError,ProcessLookupError):
+            continue
+        snapshot[pid]=dict(
+            pid=pid,ppid=ppid,group=group,session=session,
+            start=' '.join(fields[3:8]),state=fields[8],
+        )
+    return snapshot
+
+def _mac_stat(pid):
+    return _mac_snapshot().get(pid)
+
+def _mac_identity_matches(pid, identity, snapshot=None):
+    current=(snapshot or _mac_snapshot()).get(pid)
+    return bool(current and current['start']==identity['start'])
+
+class _MacDescendantTracker:
+    """Track owned descendants while their ancestry is still observable."""
+    def __init__(self,pid,*,include_session):
+        self.pid=pid
+        self.include_session=include_session
+        self.identities={}
+        self._stop=threading.Event()
+        self._thread=threading.Thread(target=self._run,daemon=True)
+
+    def _scan(self):
+        snapshot=_mac_snapshot()
+        root=snapshot.get(self.pid)
+        if root:self.identities.setdefault(self.pid,root)
+        owned={pid for pid,identity in self.identities.items()
+               if _mac_identity_matches(pid,identity,snapshot)}
+        root_session=(root or self.identities.get(self.pid) or {}).get('session')
+        changed=True
+        while changed:
+            changed=False
+            for pid,info in snapshot.items():
+                if pid==os.getpid():continue
+                if info['ppid'] in owned or (
+                    self.include_session and root_session is not None and
+                    info['session']==root_session
+                ):
+                    if pid not in owned:
+                        owned.add(pid);changed=True
+        for pid in owned:
+            self.identities.setdefault(pid,snapshot[pid])
+
+    def _run(self):
+        while not self._stop.wait(.02):
+            try:self._scan()
+            except (OSError,subprocess.SubprocessError):pass
+
+    def start(self):
+        self._scan();self._thread.start()
+
+    def stop(self):
+        self._stop.set();self._thread.join(timeout=1.0)
+        self._scan()
+
+def _terminate_tree_macos(pid, *, grace_seconds=1.0, include_session=False,
+                           expected_start=None, known_identities=None,
+                           preserve_root=False):
+    """Bounded Darwin cleanup scoped to observed ancestry/private session."""
+    if type(pid) is not int or pid<=1 or pid==os.getpid():
+        return dict(status='ALREADY_EXITED',survivors=[],owned=[])
+    snapshot=_mac_snapshot();root=snapshot.get(pid)
+    if root and expected_start is not None and root['start']!=expected_start:
+        return dict(status='IDENTITY_CHANGED_NO_SIGNAL',survivors=[],owned=[])
+    identities=dict(known_identities or {})
+    if root:identities.setdefault(pid,root)
+    if not identities:
+        return dict(status='ALREADY_EXITED',survivors=[],owned=[])
+    root_session=(root or identities.get(pid) or {}).get('session')
+    frozen=set()
+    try:
+        deadline=time.monotonic()+2.0
+        while True:
+            snapshot=_mac_snapshot()
+            owned={candidate for candidate,identity in identities.items()
+                   if _mac_identity_matches(candidate,identity,snapshot)}
+            changed=True
+            while changed:
+                changed=False
+                for candidate,info in snapshot.items():
+                    if candidate==os.getpid():continue
+                    if info['ppid'] in owned or (
+                        include_session and root_session is not None and
+                        info['session']==root_session
+                    ):
+                        if candidate not in owned:
+                            identities[candidate]=info
+                            owned.add(candidate);changed=True
+            before=set(frozen)
+            for candidate in sorted(owned):
+                if candidate in frozen:continue
+                if not _mac_identity_matches(candidate,identities[candidate],snapshot):continue
+                try:os.kill(candidate,signal.SIGSTOP);frozen.add(candidate)
+                except ProcessLookupError:pass
+            if frozen==before:break
+            if time.monotonic()>deadline:
+                raise RuntimeError('Owned Darwin process tree did not stabilize while frozen')
+        targets=frozen-{pid} if preserve_root else set(frozen)
+        def send_all(candidates,sig):
+            current=_mac_snapshot()
+            for candidate in candidates:
+                if _mac_identity_matches(candidate,identities[candidate],current):
+                    try:os.kill(candidate,sig)
+                    except ProcessLookupError:pass
+        def alive_set(candidates):
+            current=_mac_snapshot()
+            return {
+                candidate for candidate in candidates
+                if candidate in current
+                and current[candidate]['start']==identities[candidate]['start']
+                and current[candidate]['state'][:1] not in ('Z','X')
+            }
+        send_all(targets,signal.SIGTERM)
+        send_all(targets,signal.SIGCONT)
+        deadline=time.monotonic()+grace_seconds
+        alive=alive_set(targets)
+        while alive and time.monotonic()<deadline:
+            time.sleep(.02)
+            alive=alive_set(targets)
+        send_all(alive,signal.SIGKILL)
+        deadline=time.monotonic()+1.0
+        alive=alive_set(targets)
+        while alive and time.monotonic()<deadline:
+            time.sleep(.02)
+            alive=alive_set(targets)
+        survivors=sorted(alive)
+        if survivors:raise RuntimeError('Live owned Darwin descendants after cleanup: '+repr(survivors))
+        return dict(status='CLEANED',survivors=[],owned=sorted(frozen),
+                    identities=[identities[candidate] for candidate in sorted(frozen)])
+    finally:
+        current=_mac_snapshot()
+        for candidate in frozen:
+            try:
+                if _mac_identity_matches(candidate,identities[candidate],current):
+                    os.kill(candidate,signal.SIGCONT)
+            except ProcessLookupError:pass
+
+def terminate_tree(pid, *, grace_seconds=1.0, include_session=False, expected_start=None):
+    if sys.platform=='linux':
+        return _terminate_tree_linux(
+            pid,grace_seconds=grace_seconds,include_session=include_session,
+            expected_start=expected_start,
+        )
+    if sys.platform=='darwin':
+        return _terminate_tree_macos(
+            pid,grace_seconds=grace_seconds,include_session=include_session,
+            expected_start=expected_start,
+        )
+    raise RuntimeError('Owned process-tree cleanup unavailable on '+sys.platform)
+
+def terminate_worker_descendants_macos(pid, *, grace_seconds=1.0):
+    """Freeze a Darwin worker and clean its descendants before QProcess stops it."""
+    if sys.platform!='darwin':
+        raise RuntimeError('Darwin worker cleanup requested on '+sys.platform)
+    return _terminate_tree_macos(
+        pid,grace_seconds=grace_seconds,preserve_root=True,
+    )
+
+def mac_process_identity_is_live(pid, expected_start):
+    """Check a Darwin PID without accepting a recycled or zombie identity."""
+    if sys.platform!='darwin':
+        raise RuntimeError('Darwin process identity requested on '+sys.platform)
+    current=_mac_stat(pid)
+    return bool(current and current['start']==expected_start
+                and current['state'][:1] not in ('Z','X'))
+
+def _run_owned_macos(*popenargs,input=None,capture_output=False,timeout=None,
+                     check=False,**kwargs):
+    if input is not None:
+        if kwargs.get('stdin') is not None:raise ValueError('stdin and input arguments may not both be used')
+        kwargs['stdin']=subprocess.PIPE
+    if capture_output:
+        if kwargs.get('stdout') is not None or kwargs.get('stderr') is not None:
+            raise ValueError('stdout and stderr arguments may not be used with capture_output')
+        kwargs['stdout']=subprocess.PIPE;kwargs['stderr']=subprocess.PIPE
+    if kwargs.get('start_new_session') is False:
+        raise ValueError('Owned tool execution requires a private session')
+    kwargs['start_new_session']=True
+    if len(popenargs)!=1 or isinstance(popenargs[0],(str,bytes)) or kwargs.get('shell'):
+        raise ValueError('Owned execution requires an explicit argument vector')
+    command=list(popenargs[0])
+    process=subprocess.Popen(command,**kwargs)
+    tracker=_MacDescendantTracker(process.pid,include_session=True)
+    try:
+        tracker.start()
+    except BaseException:
+        process.kill()
+        process.wait(timeout=2)
+        raise
+    try:
+        try:
+            stdout,stderr=process.communicate(input,timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            tracker.stop()
+            _terminate_tree_macos(process.pid,include_session=True,
+                                  known_identities=tracker.identities)
+            stdout,stderr=process.communicate(timeout=2)
+            exc.output=stdout;exc.stderr=stderr;exc.cmd=command
+            raise
+        except BaseException:
+            tracker.stop()
+            _terminate_tree_macos(process.pid,include_session=True,
+                                  known_identities=tracker.identities)
+            process.wait(timeout=2)
+            raise
+        if check and process.returncode:
+            raise subprocess.CalledProcessError(process.returncode,command,output=stdout,stderr=stderr)
+        return subprocess.CompletedProcess(command,process.returncode,stdout,stderr)
+    finally:
+        if tracker._thread.is_alive():tracker.stop()
+        _terminate_tree_macos(process.pid,include_session=True,
+                              known_identities=tracker.identities)
+        if process.poll() is None:process.wait(timeout=2)
+
 def run_owned(*popenargs, input=None, capture_output=False, timeout=None, check=False, **kwargs):
     """subprocess.run-compatible result/exception with owned-session cleanup."""
+    if sys.platform=='darwin':
+        return _run_owned_macos(
+            *popenargs,input=input,capture_output=capture_output,timeout=timeout,
+            check=check,**kwargs,
+        )
     if sys.platform!='linux':
         return subprocess.run(*popenargs,input=input,capture_output=capture_output,
                               timeout=timeout,check=check,**kwargs)
@@ -192,6 +428,16 @@ def run_owned(*popenargs, input=None, capture_output=False, timeout=None, check=
 
 def install_worker_signal_handlers():
     """CLI worker: route TERM/INT through normal failure evidence and finally."""
+    if sys.platform=='darwin':
+        owner=int(os.environ.get('SPLIT_PROBE_WORKER_OWNER_PID',os.getppid()))
+        if owner<=1:raise WorkerCancelled('Worker has no live owning parent')
+        def cancelled(signum,frame):
+            raise WorkerCancelled('Worker cancelled by signal '+str(signum))
+        signal.signal(signal.SIGTERM,cancelled)
+        signal.signal(signal.SIGINT,cancelled)
+        if os.getppid()!=owner:
+            raise WorkerCancelled('Worker owner exited before initialization')
+        return
     if sys.platform!='linux':return
     import ctypes
     owner=int(os.environ.get('SPLIT_PROBE_WORKER_OWNER_PID',os.getppid()))

@@ -19,10 +19,16 @@ class SharedPreparationTests(unittest.TestCase):
     self.assertEqual(answers.count('OK'),1 if names[0]==names[1] else 2)
  def test_registration_ownership_and_history(self):
   with tempfile.TemporaryDirectory() as d:
-   parent=Path(d);req=self.request(parent);initialize_history_db(req.history_db_path);prepared=prepare_run(req,parent/'A',run_id='A');register_prepared_run(prepared);self.assertEqual(get_run_output_dir(req.history_db_path,run_id='A'),str(parent/'A'))
+   parent=Path(d);req=self.request(parent);initialize_history_db(req.history_db_path);prepared=prepare_run(req,parent/'A',run_id='A');register_prepared_run(prepared);self.assertTrue(Path(get_run_output_dir(req.history_db_path,run_id='A')).samefile(parent/'A'))
    (parent/'A').rename(parent/'ORIGINAL');(parent/'A').mkdir()
    with self.assertRaises(RuntimeError):register_prepared_run(prepared)
    self.assertTrue((parent/'ORIGINAL/targets.tsv').exists())
+ def test_missing_parent_fails_before_allocation(self):
+  with tempfile.TemporaryDirectory() as d:
+   parent=Path(d);req=self.request(parent)
+   missing_parent=parent/'missing'
+   with self.assertRaises(FileNotFoundError):prepare_run(req,missing_parent/'A',run_id='A')
+   self.assertFalse(missing_parent.exists())
  def test_invalid_query_no_allocation(self):
   with tempfile.TemporaryDirectory() as d:
    parent=Path(d);req=PreparationRequest((make_target_record('bad space','name','ACGT'),),{},{},'','')
