@@ -142,6 +142,16 @@ def _mac_snapshot():
 def _mac_stat(pid):
     return _mac_snapshot().get(pid)
 
+def process_start_identity(pid):
+    """Return the platform-specific launch identity used for owned cleanup."""
+    if sys.platform=='linux':
+        info=_stat(pid)
+        return info['start'] if info else None
+    if sys.platform=='darwin':
+        info=_mac_stat(pid)
+        return info['start'] if info else None
+    raise RuntimeError('Owned process identity unavailable on '+sys.platform)
+
 def _mac_identity_matches(pid, identity, snapshot=None):
     current=(snapshot or _mac_snapshot()).get(pid)
     return bool(current and current['start']==identity['start'])

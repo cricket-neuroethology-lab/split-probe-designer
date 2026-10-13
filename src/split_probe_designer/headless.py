@@ -1,4 +1,4 @@
-"""Supported Linux noninteractive workflow. No GUI imports or scientific reimplementation."""
+"""Supported owned noninteractive workflow. No GUI imports or scientific reimplementation."""
 from __future__ import annotations
 import argparse,ctypes,hashlib,json,math,os,re,shutil,signal,sqlite3,subprocess,sys,time,traceback
 from pathlib import Path
@@ -8,7 +8,7 @@ from split_probe_designer.io.fasta_io import make_target_record
 from split_probe_designer.io._owned_directory import _validate_targets
 from split_probe_designer.db.history_db import initialize_history_db
 from split_probe_designer.provenance import ProvenanceError,atomic_json,verify_run,export_source_identity,file_identity
-from split_probe_designer.process_ownership import terminate_tree,_stat
+from split_probe_designer.process_ownership import process_start_identity,terminate_tree
 
 SCHEMA='SPD_HEADLESS_REQUEST_V1'
 STATUS_SCHEMA='SPD_HEADLESS_STATUS_V1'
@@ -106,7 +106,7 @@ def execute(request,workspace,attempt_id,timeout=600):
  workspace=Path(workspace).absolute();root=workspace/attempt_id;owned=False;proc=None;start=time.monotonic();phase='validation'
  status=dict(schema=STATUS_SCHEMA,status='BLOCKED',attempt_id=attempt_id,workspace=str(workspace),run_root=str(root),worker_exit=None,selected_count=None,phase=phase,request_sha256=request_digest(request))
  try:
-  if sys.platform!='linux':raise ValueError('LINUX_OWNERSHIP_REQUIRED')
+  if sys.platform not in ('linux','darwin'):raise ValueError('OWNED_EXECUTION_UNAVAILABLE')
   if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}',attempt_id):raise ValueError('INVALID_ATTEMPT_ID')
   if type(timeout) not in (int,float) or not math.isfinite(timeout) or timeout<=0:raise ValueError('INVALID_TIMEOUT')
   records=validate_request(request);_owned_parent(workspace.parent)
@@ -124,7 +124,7 @@ def execute(request,workspace,attempt_id,timeout=600):
   atomic_json(workspace/'attempt_status.json',status);_emit('phase',phase=phase,attempt_id=attempt_id)
   prepared.validate_ownership();logpath=workspace/'worker_stdout.log';offset=0;worker_start=time.monotonic()
   with logpath.open('x') as log:
-   proc=subprocess.Popen(command,env=env,cwd=workspace,stdout=log,stderr=subprocess.STDOUT,start_new_session=True);info=_stat(proc.pid);pin_start=info['start'] if info else None
+   proc=subprocess.Popen(command,env=env,cwd=workspace,stdout=log,stderr=subprocess.STDOUT,start_new_session=True);pin_start=process_start_identity(proc.pid)
    status.update(worker_pid=proc.pid,worker_start=pin_start);atomic_json(workspace/'attempt_status.json',status)
    while proc.poll() is None:
     with logpath.open() as current:
@@ -161,7 +161,7 @@ def execute(request,workspace,attempt_id,timeout=600):
   status.update(status=('INCOMPLETE_EXPORT' if phase=='export' else 'BLOCKED' if phase in ('validation','preparation','verification') else 'FAILED_TECHNICAL'),error=str(ex),error_type=type(ex).__name__);return status
  finally:
   # Block repeat TERM while pinning/reaping the exact child session.
-  old=signal.pthread_sigmask(signal.SIG_BLOCK,{signal.SIGTERM,signal.SIGINT}) if sys.platform=='linux' else None
+  old=signal.pthread_sigmask(signal.SIG_BLOCK,{signal.SIGTERM,signal.SIGINT}) if sys.platform in ('linux','darwin') else None
   try:
    if proc is not None and proc.poll() is None:
     status['cleanup']=terminate_tree(proc.pid,include_session=True,expected_start=status.get('worker_start'));proc.wait(timeout=3)
