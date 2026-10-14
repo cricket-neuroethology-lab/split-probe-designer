@@ -3212,6 +3212,45 @@ def _rank_tm_candidates(
     return allowed_keys, rank_map
 
 
+def _tm_first_reject_reason(
+    *,
+    left_tm: object,
+    right_tm: object,
+    tm_min: float | None,
+    tm_max: float | None,
+) -> str | None:
+    """Conservative pre-BLAST Tm predicate for experimental evaluation.
+
+    Only finite Primer3 Tm values outside an explicitly configured inclusive
+    range are prunable. Missing, non-numeric, or non-finite values return None
+    so the caller falls through to the existing full pipeline.
+    """
+    if tm_min is None or tm_max is None:
+        return None
+    try:
+        minimum = float(tm_min)
+        maximum = float(tm_max)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(minimum) or not math.isfinite(maximum) or minimum > maximum:
+        return None
+
+    values: list[tuple[str, float]] = []
+    for label, value in (("left", left_tm), ("right", right_tm)):
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(numeric):
+            return None
+        values.append((label, numeric))
+
+    rejected = [label for label, value in values if value < minimum or value > maximum]
+    if not rejected:
+        return None
+    return "tm_first_" + "_".join(rejected) + "_out_of_range"
+
+
 def _apply_tm_filters_and_preference(
     run_context: dict[str, object],
     candidate_primer3_rows: list[dict[str, object]],
@@ -3854,6 +3893,63 @@ def _write_fasta_records(path: Path, records: list[tuple[str, str]]) -> None:
             fh.write(f">{record_id}\n{seq}\n")
 
 
+def _deduplicate_exact_blast_query_records(
+    records: list[tuple[str, str]],
+) -> tuple[list[tuple[str, str]], dict[str, str], dict[str, object]]:
+    """Return exact-sequence representatives while preserving query identities.
+
+    This is intentionally sequence-exact only. It does not collapse reverse
+    complements, prefixes, or percentage-equivalent queries, because BLAST locus
+    decisions are assessed per query under the configured returned-HSP policy.
+    """
+    unique_records: list[tuple[str, str]] = []
+    representative_by_sequence: dict[str, str] = {}
+    representative_by_query: dict[str, str] = {}
+    duplicate_query_count = 0
+
+    for query_id, sequence in records:
+        query = str(query_id)
+        seq = str(sequence)
+        representative = representative_by_sequence.get(seq)
+        if representative is None:
+            representative_by_sequence[seq] = query
+            representative = query
+            unique_records.append((query, seq))
+        else:
+            duplicate_query_count += 1
+        representative_by_query[query] = representative
+
+    summary = {
+        "policy": "EXACT_SEQUENCE_ONLY_V1",
+        "input_query_count": len(records),
+        "unique_query_count": len(unique_records),
+        "duplicate_query_count": duplicate_query_count,
+        "deduplicated": duplicate_query_count > 0,
+    }
+    return unique_records, representative_by_query, summary
+
+
+def _expand_blast_hits_to_deduplicated_queries(
+    hits: list[dict[str, object]],
+    representative_by_query: dict[str, str],
+) -> list[dict[str, object]]:
+    aliases_by_representative: dict[str, list[str]] = {}
+    for query, representative in representative_by_query.items():
+        aliases_by_representative.setdefault(str(representative), []).append(str(query))
+
+    expanded: list[dict[str, object]] = []
+    for hit in hits:
+        representative = str(hit["target_id"])
+        aliases = aliases_by_representative.get(representative)
+        if aliases is None:
+            raise ValueError(f"Unexpected BLAST representative query: {representative}")
+        for query in aliases:
+            clone = dict(hit)
+            clone["target_id"] = query
+            expanded.append(clone)
+    return expanded
+
+
 # [P0051] begin
 def _is_full_length_exact_half_screen_hit(row: dict[str, object]) -> bool:
     query_id = str(row.get("target_id", "") or "")
@@ -4096,12 +4192,13 @@ def _representative_blast_screen(
         for row in half_screen_rows
         for length, sequence in sorted(row["length_to_seq"].items())
     ]
+    unique_records, representative_by_query, dedup_summary = _deduplicate_exact_blast_query_records(records)
     query_path = output_dir / "blast_short_shortest_screen.fasta"
     raw_path = output_dir / "blast_short_shortest_raw.tsv"
     stderr_path = output_dir / "blast_short_shortest_stderr.log"
-    _write_fasta_records(query_path, records)
+    _write_fasta_records(query_path, unique_records)
     command = []
-    if records:
+    if unique_records:
         completed = _run_blast_short(
             blastn_executable=blastn_executable, blast_db_prefix=blast_db_prefix,
             targets_fasta=query_path, out_path=raw_path, stderr_path=stderr_path,
@@ -4115,7 +4212,8 @@ def _representative_blast_screen(
         _write_text(raw_path, "")
         _write_text(stderr_path, "")
         hits, parse_summary = [], {"total_hits": 0}
-    decisions = assess_blast_loci(hits, {query: len(seq) for query, seq in records}, blast_defaults)
+    expanded_hits = _expand_blast_hits_to_deduplicated_queries(hits, representative_by_query)
+    decisions = assess_blast_loci(expanded_hits, {query: len(seq) for query, seq in records}, blast_defaults)
     evidence = {
         "policy_version": BLAST_LOCUS_POLICY_VERSION,
         "effective_settings": blast_locus_settings(blast_defaults),
@@ -4123,6 +4221,10 @@ def _representative_blast_screen(
         "tool_identity": _tool_version_capture(blastn_executable, ["-version"]),
         "raw_artifact": raw_path.name, "raw_sha256": _file_sha256(raw_path),
         "raw_retention_status": "PERSISTED", "queries": decisions,
+        "query_deduplication": {
+            **dedup_summary,
+            "representative_by_query": representative_by_query,
+        },
         "legacy_max_hsps_ignored": blast_defaults.get("max_hsps", 1),
         "subject_report_limit": BLAST_SUBJECT_REPORT_LIMIT,
         "on_target_assigned": False,
@@ -4145,14 +4247,17 @@ def _representative_blast_screen(
         row["backoff_test_count"] = 0
         row["screening_stage"] = "direct_all_lengths"
         row["screening_status"] = "direct_assessed"
-    combined = _build_half_screen_blast_hit_rows(hits=hits, screen_stage="direct_all_lengths")
+    combined = _build_half_screen_blast_hit_rows(hits=expanded_hits, screen_stage="direct_all_lengths")
     _write_half_screen_blast_hits_tsv(output_dir / "blast_short_hits.tsv", combined)
     _write_half_blast_screen_tsv(output_dir / "half_blast_screen.tsv", half_screen_rows)
     summary = {
         "half_group_count": len(half_screen_rows), "query_count": len(decisions),
+        "unique_blast_query_count": len(unique_records),
+        "duplicate_blast_query_count": int(dedup_summary["duplicate_query_count"]),
         "combined_hit_row_count": len(combined), "f5_policy_version": BLAST_LOCUS_POLICY_VERSION,
         "effective_settings": blast_locus_settings(blast_defaults),
         "on_target_attribution": "NOT_REQUIRED_NOT_ASSIGNED",
+        "query_deduplication": dedup_summary,
         "decision_evidence": "blast_locus_decisions.json",
         "stage_evidence": [{"stage": "direct_all_lengths", "command": command,
                             "raw_artifact": raw_path.name, "parsed_row_count": len(hits),
