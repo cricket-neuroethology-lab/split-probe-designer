@@ -2055,7 +2055,9 @@ def _build_candidate_eval_rows(
     child_rows: list[dict[str, object]],
     tile_screen_rows: list[dict[str, object]],
     half_screen_rows: list[dict[str, object]],
+    tm_first_rejected_candidate_ids: set[str] | None = None,
 ) -> list[dict[str, object]]:
+    tm_first_rejected_candidate_ids = set(tm_first_rejected_candidate_ids or set())
     tile_screen_by_anchor = {
         str(row["anchor_id"]): row
         for row in tile_screen_rows
@@ -2077,13 +2079,23 @@ def _build_candidate_eval_rows(
         screening_eligible = int(int(child["pass_pair"]) == 1)
         tile_hit_count = int(tile_screen["tile_hit_count"]) if tile_screen is not None else -1
         tile_screen_pass = int(tile_screen["tile_pass"]) if tile_screen is not None else 0
+        tm_first_rejected = candidate_id in tm_first_rejected_candidate_ids
 
         if screening_eligible == 1 and tile_screen is not None:
-            screening_complete = int(tile_screen_pass == 0 or (left_screen is not None and right_screen is not None))
+            screening_complete = int(
+                tile_screen_pass == 0
+                or tm_first_rejected
+                or (left_screen is not None and right_screen is not None)
+            )
         else:
             screening_complete = 0
 
-        if left_screen is None:
+        if tm_first_rejected:
+            left_safe_max_len = 0
+            left_shortest_hit_count = -1
+            left_longest_hit_count = -1
+            left_screen_pass = 0
+        elif left_screen is None:
             left_safe_max_len = 0
             left_shortest_hit_count = -1
             left_longest_hit_count = -1
@@ -2099,7 +2111,12 @@ def _build_candidate_eval_rows(
                     raise ValueError(f"Missing left BLAST decision for {candidate_id}")
                 left_screen_pass = int(decision is not None and decision["decision"] == "PASS")
 
-        if right_screen is None:
+        if tm_first_rejected:
+            right_safe_max_len = 0
+            right_shortest_hit_count = -1
+            right_longest_hit_count = -1
+            right_screen_pass = 0
+        elif right_screen is None:
             right_safe_max_len = 0
             right_shortest_hit_count = -1
             right_longest_hit_count = -1
@@ -2445,6 +2462,7 @@ def _run_primer3_boulder_records(
     primer3_executable: str,
     records: list[dict[str, str]],
     chunk_size: int = 250,
+    capture: bool = True,
 ) -> dict[str, dict[str, str]]:
     results: dict[str, dict[str, str]] = {}
     if not records:
@@ -2458,13 +2476,8 @@ def _run_primer3_boulder_records(
                 payload_lines.append(f"{key}={value}")
             payload_lines.append("=")
         payload = "\n".join(payload_lines) + "\n"
-        completed = run_recorded(
-            [primer3_executable],
-            input=payload,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        runner = run_recorded if capture else run_owned
+        completed = runner([primer3_executable], input=payload, capture_output=True, text=True, check=False)
         if completed.returncode != 0:
             raise RuntimeError(
                 f"primer3_core failed with returncode={completed.returncode}: {str(completed.stderr or '').strip()}"
@@ -3237,6 +3250,8 @@ def _tm_first_reject_reason(
 
     values: list[tuple[str, float]] = []
     for label, value in (("left", left_tm), ("right", right_tm)):
+        if not _is_valid_primer3_metric(value):
+            return None
         try:
             numeric = float(value)
         except (TypeError, ValueError):
@@ -3249,6 +3264,311 @@ def _tm_first_reject_reason(
     if not rejected:
         return None
     return "tm_first_" + "_".join(rejected) + "_out_of_range"
+
+
+def _experimental_tm_first_enabled() -> bool:
+    raw = str(os.environ.get("SPLIT_PROBE_EXPERIMENTAL_TM_FIRST", "0") or "").strip().lower()
+    return raw in {"1", "true", "yes", "on", "enabled"}
+
+
+def _primer3_direct_tm_settings(primer3_cfg: dict[str, float | None]) -> dict[str, object]:
+    tm_formula = primer3_cfg.get("tm_formula", PRIMER3_CHEMISTRY["tm_formula"])
+    salt_corrections = primer3_cfg.get("salt_corrections", PRIMER3_CHEMISTRY["salt_corrections"])
+    if int(tm_formula) != 1 or int(salt_corrections) != 1:
+        raise ValueError(
+            "Stage A direct Tm is only qualified for Primer3 tm_formula=1 and salt_corrections=1."
+        )
+    return {
+        "mv_conc": float(primer3_cfg.get("salt_monovalent_mM", PRIMER3_CHEMISTRY["salt_monovalent_mM"])),
+        "dv_conc": float(primer3_cfg.get("salt_divalent_mM", PRIMER3_CHEMISTRY["salt_divalent_mM"])),
+        "dntp_conc": float(primer3_cfg.get("dntp_mM", PRIMER3_CHEMISTRY["dntp_mM"])),
+        "dna_conc": float(primer3_cfg.get("dna_concentration_nM", PRIMER3_CHEMISTRY["dna_concentration_nM"])),
+        "tm_method": "santalucia",
+        "salt_corrections_method": "santalucia",
+    }
+
+
+def _primer3_python_version() -> str:
+    try:
+        return importlib.metadata.version("primer3-py")
+    except importlib.metadata.PackageNotFoundError:
+        return "UNKNOWN"
+
+
+def _calculate_direct_arm_tms(
+    sequences: set[str],
+    primer3_cfg: dict[str, float | None],
+) -> tuple[dict[str, float | None], dict[str, str], dict[str, object]]:
+    settings = _primer3_direct_tm_settings(primer3_cfg)
+    try:
+        import primer3  # type: ignore[import-not-found]
+    except Exception:
+        primer3 = None  # type: ignore[assignment]
+
+    if primer3 is None:
+        python_executable = Path("/opt/anaconda3/envs/split-probe-designer/bin/python")
+        if not python_executable.exists():
+            raise RuntimeError("primer3-py is required for Stage A direct Tm calculation.")
+        payload = json.dumps(
+            {
+                "sequences": sorted(sequences),
+                "settings": settings,
+            },
+            sort_keys=True,
+        )
+        script = """
+import importlib.metadata
+import json
+import math
+import sys
+import primer3
+
+payload = json.loads(sys.stdin.read())
+settings = payload["settings"]
+result = {
+    "primer3_py_version": importlib.metadata.version("primer3-py"),
+    "tms": {},
+    "errors": {},
+}
+for seq in payload["sequences"]:
+    try:
+        value = primer3.calc_tm(seq, **settings)
+        if not math.isfinite(float(value)):
+            result["tms"][seq] = None
+            result["errors"][seq] = "nonfinite direct Tm"
+        else:
+            result["tms"][seq] = float(value)
+    except Exception as exc:
+        result["tms"][seq] = None
+        result["errors"][seq] = f"{type(exc).__name__}: {exc}"
+print(json.dumps(result, sort_keys=True))
+"""
+        completed = run_owned(
+            [str(python_executable), "-c", script],
+            input=payload,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if completed.returncode != 0:
+            raise RuntimeError(
+                "primer3-py direct Tm subprocess failed: "
+                f"{str(completed.stderr or '').strip()}"
+            )
+        decoded = json.loads(completed.stdout)
+        tms = {
+            str(seq): (None if value is None else float(value))
+            for seq, value in dict(decoded.get("tms") or {}).items()
+        }
+        errors = {str(seq): str(error) for seq, error in dict(decoded.get("errors") or {}).items()}
+        metadata = {
+            "primer3_py_version": str(decoded.get("primer3_py_version") or "UNKNOWN"),
+            "settings": settings,
+            "unique_arm_sequence_count": len(sequences),
+            "tm_error_count": len(errors),
+            "direct_tm_runner": str(python_executable),
+        }
+        return tms, errors, metadata
+
+    tms: dict[str, float | None] = {}
+    errors: dict[str, str] = {}
+    for seq in sorted(sequences):
+        try:
+            value = primer3.calc_tm(seq, **settings)
+        except Exception as exc:
+            tms[seq] = None
+            errors[seq] = f"{type(exc).__name__}: {exc}"
+            continue
+        tms[seq] = float(value)
+
+    metadata = {
+        "primer3_py_version": _primer3_python_version(),
+        "settings": settings,
+        "unique_arm_sequence_count": len(sequences),
+        "tm_error_count": len(errors),
+        "direct_tm_runner": sys.executable,
+    }
+    return tms, errors, metadata
+
+
+def _build_preblast_tm_first_rows(
+    *,
+    run_context: dict[str, object],
+    child_rows: list[dict[str, object]],
+    tile_pass_anchor_ids: set[str],
+    emit,
+) -> tuple[list[dict[str, object]], dict[str, object]]:
+    """Stage-A experimental direct target-arm Tm screen.
+
+    This gate uses Primer3's direct sequence Tm API on target-binding arm
+    sequences only. Full Primer3 pair/structure evaluation remains downstream
+    after BLAST. A candidate is rejected only when both arm Tm values are valid
+    finite numbers and at least one is definitely outside the configured
+    inclusive range; any calculation error or invalid value falls through.
+    """
+    enabled = _experimental_tm_first_enabled()
+    primer3_cfg = _primer3_cfg_from_run_context(run_context)
+    tm_min = primer3_cfg.get("tm_min")
+    tm_max = primer3_cfg.get("tm_max")
+    candidate_rows = [
+        row
+        for row in child_rows
+        if int(row.get("pass_pair", 0) or 0) == 1 and str(row.get("anchor_id") or "") in tile_pass_anchor_ids
+    ]
+    summary: dict[str, object] = {
+        "enabled": enabled,
+        "policy": "CONSERVATIVE_PRIMER3_ARM_TM_V1" if enabled else "DISABLED_EXPERIMENTAL_BASELINE",
+        "tm_min": tm_min,
+        "tm_max": tm_max,
+        "candidate_count": len(candidate_rows),
+        "primer3_record_count": 0,
+        "direct_tm_arm_sequence_count": 0,
+        "direct_tm_error_count": 0,
+        "rejected_count": 0,
+        "fallthrough_count": len(candidate_rows),
+        "ambiguous_count": 0,
+        "missing_result_count": 0,
+        "primer3_error_count": 0,
+        "invalid_or_missing_tm_count": 0,
+        "rejected_candidate_ids": [],
+    }
+    if not enabled or not candidate_rows:
+        return [], summary
+
+    arm_sequences = {
+        str(row.get(key) or "")
+        for row in candidate_rows
+        for key in ("left_seq", "right_seq")
+        if str(row.get(key) or "")
+    }
+    arm_tms, arm_errors, direct_tm_metadata = _calculate_direct_arm_tms(arm_sequences, primer3_cfg)
+    summary.update(direct_tm_metadata)
+    summary["direct_tm_arm_sequence_count"] = direct_tm_metadata["unique_arm_sequence_count"]
+    summary["direct_tm_error_count"] = direct_tm_metadata["tm_error_count"]
+    emit(
+        "[design-run][tm-first] "
+        f"direct_tm_arm_sequence_count={summary['direct_tm_arm_sequence_count']} "
+        f"direct_tm_error_count={summary['direct_tm_error_count']}"
+    )
+
+    rows: list[dict[str, object]] = []
+    rejected_ids: list[str] = []
+    ambiguous_count = 0
+    missing_result_count = 0
+    primer3_error_count = 0
+    invalid_or_missing_tm_count = 0
+
+    for child in candidate_rows:
+        candidate_id = str(child["candidate_id"])
+        left_tm: float | None = None
+        right_tm: float | None = None
+        decision = "FALLTHROUGH"
+        reason = "tm_first_not_rejected"
+        primer3_error = ""
+        warning = ""
+        left_seq = str(child.get("left_seq") or "")
+        right_seq = str(child.get("right_seq") or "")
+        left_tm = arm_tms.get(left_seq)
+        right_tm = arm_tms.get(right_seq)
+        left_error = arm_errors.get(left_seq, "")
+        right_error = arm_errors.get(right_seq, "")
+
+        if not left_seq or not right_seq:
+            decision = "FALLTHROUGH_AMBIGUOUS"
+            reason = "missing_arm_sequence"
+            missing_result_count += 1
+            ambiguous_count += 1
+        elif left_error or right_error:
+            decision = "FALLTHROUGH_AMBIGUOUS"
+            reason = "direct_tm_error"
+            primer3_error = "; ".join(part for part in (left_error, right_error) if part)
+            primer3_error_count += 1
+            ambiguous_count += 1
+        elif not (_is_valid_primer3_metric(left_tm) and _is_valid_primer3_metric(right_tm)):
+            decision = "FALLTHROUGH_AMBIGUOUS"
+            reason = "invalid_or_missing_direct_tm"
+            invalid_or_missing_tm_count += 1
+            ambiguous_count += 1
+        else:
+            reject_reason = _tm_first_reject_reason(
+                left_tm=left_tm,
+                right_tm=right_tm,
+                tm_min=tm_min,
+                tm_max=tm_max,
+            )
+            if reject_reason is not None:
+                decision = "REJECT"
+                reason = reject_reason
+                rejected_ids.append(candidate_id)
+
+        rows.append(
+            {
+                "candidate_id": candidate_id,
+                "target_id": str(child["target_id"]),
+                "anchor_id": str(child["anchor_id"]),
+                "left_len_nt": int(child["left_len_nt"]),
+                "right_len_nt": int(child["right_len_nt"]),
+                "left_tm": left_tm,
+                "right_tm": right_tm,
+                "decision": decision,
+                "reason": reason,
+                "primer3_error": primer3_error,
+                "primer3_warning": warning,
+            }
+        )
+
+    summary.update(
+        {
+            "rejected_count": len(rejected_ids),
+            "fallthrough_count": len(candidate_rows) - len(rejected_ids),
+            "ambiguous_count": ambiguous_count,
+            "missing_result_count": missing_result_count,
+            "primer3_error_count": primer3_error_count,
+            "invalid_or_missing_tm_count": invalid_or_missing_tm_count,
+            "rejected_candidate_ids": rejected_ids,
+        }
+    )
+    emit(
+        f"[design-run][tm-first] rejected_count={len(rejected_ids)} "
+        f"fallthrough_count={summary['fallthrough_count']} ambiguous_count={ambiguous_count}"
+    )
+    return rows, summary
+
+
+def _write_preblast_tm_first_tsv(path: Path, rows: list[dict[str, object]]) -> None:
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh, delimiter="\t")
+        writer.writerow(
+            [
+                "candidate_id",
+                "target_id",
+                "anchor_id",
+                "left_len_nt",
+                "right_len_nt",
+                "left_tm",
+                "right_tm",
+                "decision",
+                "reason",
+                "primer3_error",
+                "primer3_warning",
+            ]
+        )
+        for row in rows:
+            writer.writerow(
+                [
+                    row["candidate_id"],
+                    row["target_id"],
+                    row["anchor_id"],
+                    row["left_len_nt"],
+                    row["right_len_nt"],
+                    row["left_tm"],
+                    row["right_tm"],
+                    row["decision"],
+                    row["reason"],
+                    row["primer3_error"],
+                    row["primer3_warning"],
+                ]
+            )
 
 
 def _apply_tm_filters_and_preference(
@@ -5763,6 +6083,8 @@ def main() -> int:
     candidate_eval_tsv_path = output_dir / "candidate_eval.tsv"
     candidate_primer3_tsv_path = output_dir / "candidate_primer3_eval.tsv"
     candidate_primer3_summary_path = output_dir / "candidate_primer3_summary.json"
+    preblast_tm_first_tsv_path = output_dir / "preblast_tm_first.tsv"
+    preblast_tm_first_summary_path = output_dir / "preblast_tm_first_summary.json"
     bowtie2_summary_path = output_dir / "bowtie2_result_summary.json"
     tile_bowtie_summary_path = output_dir / "tile_bowtie_screen_summary.json"
     tile_fasta_path = output_dir / "bowtie2_tile_screen.fasta"
@@ -6124,11 +6446,35 @@ def main() -> int:
             if int(row["tile_pass"]) == 1
         }
 
+        tm_first_started_at = time.perf_counter()
+        write_phase("preblast_tm_first", "Running experimental pre-BLAST Primer3 Tm assessment.")
+        emit("[design-run][timing] preblast_tm_first start")
+        preblast_tm_first_rows, preblast_tm_first_summary = _build_preblast_tm_first_rows(
+            run_context=run_context,
+            child_rows=child_rows,
+            tile_pass_anchor_ids=tile_pass_anchor_ids,
+            emit=emit,
+        )
+        _write_preblast_tm_first_tsv(preblast_tm_first_tsv_path, preblast_tm_first_rows)
+        _write_json(preblast_tm_first_summary_path, preblast_tm_first_summary)
+        tm_first_rejected_candidate_ids = {
+            str(candidate_id)
+            for candidate_id in list(preblast_tm_first_summary.get("rejected_candidate_ids", []))
+        }
+        emit(
+            f"[design-run][timing] preblast_tm_first done "
+            f"rejected_count={preblast_tm_first_summary.get('rejected_count', 0)} "
+            f"elapsed_sec={time.perf_counter() - tm_first_started_at:.3f}"
+        )
+
         blast_screen_started_at = time.perf_counter()
         write_phase("blast_screen", "Running direct BLAST half-probe screening.")
         emit("[design-run][timing] blast_screen start")
+        blast_child_rows = [
+            row for row in child_rows if str(row.get("candidate_id") or "") not in tm_first_rejected_candidate_ids
+        ]
         half_screen_rows = [
-            row for row in _collect_half_screen_groups(child_rows)
+            row for row in _collect_half_screen_groups(blast_child_rows)
             if str(row["anchor_id"]) in tile_pass_anchor_ids
         ]
         half_screen_rows, half_blast_hit_rows, half_blast_screen_summary = _representative_blast_screen(
@@ -6222,6 +6568,7 @@ def main() -> int:
             child_rows=child_rows,
             tile_screen_rows=tile_screen_rows,
             half_screen_rows=half_screen_rows,
+            tm_first_rejected_candidate_ids=tm_first_rejected_candidate_ids,
         )
         _insert_candidate_eval_rows(conn, candidate_eval_rows)
         conn.commit()
@@ -6235,6 +6582,7 @@ def main() -> int:
             "tile_screen_pass_count": sum(int(row["tile_screen_pass"]) for row in candidate_eval_rows),
             "screen_pass_count": sum(int(row["blast_screen_pass"]) for row in candidate_eval_rows),
             "off_target_risk_count": sum(int(row["off_target_risk_flag"]) for row in candidate_eval_rows),
+            "preblast_tm_first_reject_count": len(tm_first_rejected_candidate_ids),
             "top_candidate_id": candidate_eval_rows[0]["candidate_id"] if candidate_eval_rows else "",
         }
         _write_json(candidate_eval_summary_path, candidate_eval_summary)
@@ -6618,6 +6966,7 @@ def main() -> int:
             "half_blast_screen_summary": half_blast_screen_summary,
             "candidate_eval_summary": candidate_eval_summary,
             "candidate_primer3_summary": candidate_primer3_summary,
+            "preblast_tm_first_summary": preblast_tm_first_summary,
             "tm_filter_summary": tm_filter_summary,
             "display_candidate_subset_summary": subset_candidate_summary,
             "full_probe_qc_engine_mode": requested_full_probe_qc_engine,

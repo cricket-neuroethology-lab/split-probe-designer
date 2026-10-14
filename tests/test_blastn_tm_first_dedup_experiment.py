@@ -169,12 +169,154 @@ class TmFirstPredicateTests(unittest.TestCase):
             {"left_tm": None, "right_tm": 62.0, "tm_min": 58.0, "tm_max": 64.0},
             {"left_tm": math.nan, "right_tm": 62.0, "tm_min": 58.0, "tm_max": 64.0},
             {"left_tm": 62.0, "right_tm": math.inf, "tm_min": 58.0, "tm_max": 64.0},
+            {"left_tm": -1.7976931348623157e308, "right_tm": 62.0, "tm_min": 58.0, "tm_max": 64.0},
             {"left_tm": 62.0, "right_tm": 62.0, "tm_min": None, "tm_max": 64.0},
             {"left_tm": 62.0, "right_tm": 62.0, "tm_min": 65.0, "tm_max": 64.0},
         ]
         for case in cases:
             with self.subTest(case=case):
                 self.assertIsNone(worker._tm_first_reject_reason(**case))
+
+    def test_preblast_tm_first_rejects_only_definite_tm_failures(self) -> None:
+        child_rows = [
+            {
+                "candidate_id": "C_PASS",
+                "target_id": "T",
+                "anchor_id": "A1",
+                "left_seq": "ACGT",
+                "right_seq": "TGCA",
+                "left_len_nt": 4,
+                "right_len_nt": 4,
+                "pass_pair": 1,
+            },
+            {
+                "candidate_id": "C_REJECT",
+                "target_id": "T",
+                "anchor_id": "A1",
+                "left_seq": "AAAA",
+                "right_seq": "CCCC",
+                "left_len_nt": 4,
+                "right_len_nt": 4,
+                "pass_pair": 1,
+            },
+            {
+                "candidate_id": "C_AMBIG",
+                "target_id": "T",
+                "anchor_id": "A1",
+                "left_seq": "NNNN",
+                "right_seq": "GGGG",
+                "left_len_nt": 4,
+                "right_len_nt": 4,
+                "pass_pair": 1,
+            },
+        ]
+        run_context = {
+            "design_defaults_snapshot": {
+                "primer3": {
+                    "tm_min": 61.5,
+                    "tm_pref": 64.0,
+                    "tm_max": 66.5,
+                    "salt_monovalent_mM": 50.0,
+                    "salt_divalent_mM": 1.5,
+                    "dntp_mM": 0.6,
+                    "dna_concentration_nM": 50.0,
+                    "tm_formula": 1,
+                    "salt_corrections": 1,
+                }
+            }
+        }
+
+        def fake_direct_tms(sequences, primer3_cfg):
+            self.assertEqual(set(sequences), {"ACGT", "TGCA", "AAAA", "CCCC", "NNNN", "GGGG"})
+            self.assertEqual(primer3_cfg["tm_min"], 61.5)
+            return {
+                "ACGT": 61.5,
+                "TGCA": 66.5,
+                "AAAA": 61.499,
+                "CCCC": 64.0,
+                "NNNN": None,
+                "GGGG": 64.0,
+            }, {}, {
+                "primer3_py_version": "TEST",
+                "settings": {"mv_conc": 50.0},
+                "unique_arm_sequence_count": len(sequences),
+                "tm_error_count": 0,
+            }
+
+        with patch.dict("os.environ", {"SPLIT_PROBE_EXPERIMENTAL_TM_FIRST": "1"}), patch.object(
+            worker,
+            "_calculate_direct_arm_tms",
+            side_effect=fake_direct_tms,
+        ):
+            rows, summary = worker._build_preblast_tm_first_rows(
+                run_context=run_context,
+                child_rows=child_rows,
+                tile_pass_anchor_ids={"A1"},
+                emit=lambda _message: None,
+            )
+
+        self.assertEqual(summary["rejected_count"], 1)
+        self.assertEqual(summary["rejected_candidate_ids"], ["C_REJECT"])
+        decisions = {row["candidate_id"]: row["decision"] for row in rows}
+        self.assertEqual(decisions["C_PASS"], "FALLTHROUGH")
+        self.assertEqual(decisions["C_REJECT"], "REJECT")
+        self.assertEqual(decisions["C_AMBIG"], "FALLTHROUGH_AMBIGUOUS")
+        self.assertEqual(summary["direct_tm_arm_sequence_count"], 6)
+
+    def test_direct_tm_settings_match_primer3_profile(self) -> None:
+        settings = worker._primer3_direct_tm_settings(
+            {
+                "salt_monovalent_mM": 50.0,
+                "salt_divalent_mM": 1.5,
+                "dntp_mM": 0.6,
+                "dna_concentration_nM": 50.0,
+                "tm_formula": 1,
+                "salt_corrections": 1,
+            }
+        )
+
+        self.assertEqual(settings["mv_conc"], 50.0)
+        self.assertEqual(settings["dv_conc"], 1.5)
+        self.assertEqual(settings["dntp_conc"], 0.6)
+        self.assertEqual(settings["dna_conc"], 50.0)
+        self.assertEqual(settings["tm_method"], "santalucia")
+        self.assertEqual(settings["salt_corrections_method"], "santalucia")
+
+    def test_unsupported_direct_tm_chemistry_fails_closed(self) -> None:
+        with self.assertRaisesRegex(ValueError, "tm_formula=1"):
+            worker._primer3_direct_tm_settings({"tm_formula": 0, "salt_corrections": 1})
+
+    def test_candidate_eval_accepts_tm_first_rejected_without_blast_decisions(self) -> None:
+        child_rows = [
+            {
+                "candidate_id": "C_REJECT",
+                "target_id": "T",
+                "anchor_id": "A1",
+                "left_len_nt": 24,
+                "right_len_nt": 24,
+                "pass_cheap": 1,
+                "pass_pair": 1,
+            }
+        ]
+        tile_screen_rows = [
+            {
+                "anchor_id": "A1",
+                "tile_hit_count": 0,
+                "tile_pass": 1,
+            }
+        ]
+
+        rows = worker._build_candidate_eval_rows(
+            child_rows=child_rows,
+            tile_screen_rows=tile_screen_rows,
+            half_screen_rows=[],
+            tm_first_rejected_candidate_ids={"C_REJECT"},
+        )
+
+        self.assertEqual(rows[0]["screening_complete"], 1)
+        self.assertEqual(rows[0]["blast_screen_pass"], 0)
+        self.assertEqual(rows[0]["left_screen_pass"], 0)
+        self.assertEqual(rows[0]["right_screen_pass"], 0)
 
 
 if __name__ == "__main__":
