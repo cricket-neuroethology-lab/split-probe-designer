@@ -1,4 +1,4 @@
-"""Version-aware identity for the source bytes actually imported at runtime."""
+"""Identity and qualification for the source bytes actually imported."""
 from __future__ import annotations
 
 import hashlib
@@ -7,32 +7,26 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
+
+from split_probe_designer.qualified_registry import RegistryError, load_registry, qualified_digest_present
 
 
 PACKAGE_NAME = "split-probe-designer"
-SOURCE_IDENTITY_SCHEMA = "SPD_SOURCE_IDENTITY_V2"
-PACKAGE_DIGEST_SCHEMA = "SPD_PACKAGE_SOURCE_DIGEST_V2"
+PACKAGE_IMPORT_NAME = "split_probe_designer"
+SOURCE_IDENTITY_SCHEMA = "SPD_SOURCE_IDENTITY_V3"
+PACKAGE_DIGEST_SCHEMA = "SPD_PACKAGE_SOURCE_DIGEST_V3"
+LEGACY_GIT_IDENTITY_SCHEMA = "LEGACY_GIT_SOURCE_IDENTITY_V1"
+INSTALLED_PACKAGE = "INSTALLED_PACKAGE"
+GIT_CHECKOUT = "GIT_CHECKOUT"
 
-# These are the two independently qualified pre-FIX4 checkout executions.  The
-# checksum below makes accidental/runtime mutation of this table fail closed.
-QUALIFIED_HISTORICAL_SOURCES = [
-    {
-        "contract_schema": "SPD_EXECUTION_CONTRACT_V2",
-        "digest_schema": "SPD_EXECUTED_SOURCE_DIGEST_V1",
-        "git_commit": "ba82f428ad728be942f0319ece33b7b0a88b4d25",
-        "git_tree": "804f7432521a8f6b8d5cbce618363bdca6a6b717",
-        "sha256": "190ed1cc654d6c03df3353426de4a067c350a7f44f3fd99c6501b6bb0500784a",
-    },
-    {
-        "contract_schema": "SPD_EXECUTION_CONTRACT_V2",
-        "digest_schema": "SPD_EXECUTED_SOURCE_DIGEST_V1",
-        "git_commit": "82fd7525b3d1b4c90b029a8736d6cfab0966067a",
-        "git_tree": "98a50bb1dc1bd83424c3b373832447369da49a41",
-        "sha256": "72c46bf0952eb8a19c131284ccd5c66cb0c772e398726a022ea11eb1c10bc073",
-    },
-]
-QUALIFIED_REGISTRY_SHA256 = "826c6d96353caa4f6a98e6139112ee284bbedf8c4dda31acf758a6c4b23da6c9"
+# Qualification metadata is deliberately outside the source digest. See the
+# freeze sequence in qualified_registry.py; this avoids a digest self-cycle.
+SOURCE_DIGEST_EXCLUDED_FILES = frozenset({
+    "qualified_registry.py",
+    "qualified_source_registry.json",
+})
 
 
 def _json_digest(value: object) -> str:
@@ -49,34 +43,27 @@ def _file_digest(path: Path) -> str:
 
 
 def package_source_digest(package_root: Path | None = None) -> dict[str, object]:
-    """Hash executable/package scientific resources with package-relative names."""
+    """Hash the stable imported-code file set using package-relative names."""
     root = (package_root or Path(__file__).resolve().parent).resolve()
     rows: list[list[str]] = []
     for path in sorted(root.rglob("*")):
+        relative = str(path.relative_to(root))
         if (path.is_file() and not path.is_symlink()
                 and path.suffix in {".py", ".sql", ".json"}
-                and "__pycache__" not in path.parts):
-            rows.append([str(path.relative_to(root)), _file_digest(path)])
+                and "__pycache__" not in path.parts
+                and relative not in SOURCE_DIGEST_EXCLUDED_FILES):
+            rows.append([relative, _file_digest(path)])
     return {
         "schema": PACKAGE_DIGEST_SCHEMA,
         "sha256": _json_digest(rows),
         "file_count": len(rows),
         "files": rows,
+        "excluded_qualification_files": sorted(SOURCE_DIGEST_EXCLUDED_FILES),
         "capture_status": "CAPTURED" if rows else "UNAVAILABLE",
     }
 
 
-def _distribution_metadata() -> dict[str, object]:
-    try:
-        distribution = importlib.metadata.distribution(PACKAGE_NAME)
-    except importlib.metadata.PackageNotFoundError:
-        return {
-            "name": PACKAGE_NAME,
-            "version": "UNINSTALLED_CHECKOUT",
-            "requires_python": "",
-            "requires_dist": [],
-            "capture_status": "CHECKOUT_NOT_INSTALLED",
-        }
+def _metadata_payload(distribution: importlib.metadata.Distribution) -> dict[str, object]:
     metadata = distribution.metadata
     result = {
         "name": str(metadata.get("Name") or ""),
@@ -86,18 +73,48 @@ def _distribution_metadata() -> dict[str, object]:
         "capture_status": "CAPTURED",
     }
     result["sha256"] = _json_digest(result)
-    try:
-        result["distribution_root"] = str(Path(distribution.locate_file("")).resolve())
-    except (OSError, TypeError, ValueError):
-        result["distribution_root"] = ""
+    result["distribution_root"] = str(Path(distribution.locate_file("")).resolve())
     return result
+
+
+def _owning_distribution_metadata(package_root: Path) -> dict[str, object]:
+    owners: list[importlib.metadata.Distribution] = []
+    for distribution in importlib.metadata.distributions():
+        name = str(distribution.metadata.get("Name") or "").lower().replace("_", "-")
+        if name != PACKAGE_NAME:
+            continue
+        try:
+            root = Path(distribution.locate_file("")).resolve()
+            expected = root.joinpath(PACKAGE_IMPORT_NAME).resolve()
+        except (OSError, TypeError, ValueError):
+            continue
+        if expected == package_root:
+            owners.append(distribution)
+    if len(owners) != 1:
+        return {
+            "name": PACKAGE_NAME,
+            "version": "",
+            "requires_python": "",
+            "requires_dist": [],
+            "capture_status": "UNAVAILABLE",
+            "capture_error": f"Expected one owning distribution for imported package; found {len(owners)}",
+        }
+    try:
+        return _metadata_payload(owners[0])
+    except (OSError, TypeError, ValueError) as exc:
+        return {
+            "name": PACKAGE_NAME,
+            "version": "",
+            "requires_python": "",
+            "requires_dist": [],
+            "capture_status": "UNAVAILABLE",
+            "capture_error": str(exc),
+        }
 
 
 def _git(args: list[str], root: Path) -> tuple[str, str]:
     try:
-        completed = subprocess.run(
-            ["git", *args], cwd=root, capture_output=True, text=True, check=False
-        )
+        completed = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         return "", str(exc)
     if completed.returncode:
@@ -107,7 +124,8 @@ def _git(args: list[str], root: Path) -> tuple[str, str]:
 
 def _checkout_identity(package_root: Path) -> dict[str, object]:
     for candidate in package_root.parents:
-        if (candidate / "pyproject.toml").is_file() and (candidate / "src" / "split_probe_designer").resolve() == package_root:
+        expected = candidate / "src" / PACKAGE_IMPORT_NAME
+        if (candidate / "pyproject.toml").is_file() and expected.resolve() == package_root:
             top, error = _git(["rev-parse", "--show-toplevel"], candidate)
             if error or not top or Path(top).resolve() != candidate.resolve():
                 break
@@ -116,14 +134,18 @@ def _checkout_identity(package_root: Path) -> dict[str, object]:
             status, status_error = _git(["status", "--porcelain=v1"], candidate)
             errors = [value for value in (commit_error, tree_error, status_error) if value]
             return {
-                "installation_mode": "GIT_CHECKOUT",
+                "identity_scheme": GIT_CHECKOUT,
+                "installation_mode": GIT_CHECKOUT,
+                "checkout_root": str(candidate.resolve()),
                 "git_commit": commit,
                 "git_tree": tree,
                 "git_dirty_state": "UNKNOWN" if status_error else ("DIRTY" if status else "CLEAN"),
                 "git_capture_errors": errors,
             }
     return {
-        "installation_mode": "INSTALLED_PACKAGE",
+        "identity_scheme": INSTALLED_PACKAGE,
+        "installation_mode": INSTALLED_PACKAGE,
+        "checkout_root": "",
         "git_commit": "",
         "git_tree": "",
         "git_dirty_state": "NOT_APPLICABLE",
@@ -131,51 +153,145 @@ def _checkout_identity(package_root: Path) -> dict[str, object]:
     }
 
 
+def _checkout_project_version(checkout_root: Path) -> str:
+    try:
+        payload = tomllib.loads(checkout_root.joinpath("pyproject.toml").read_text())
+        return str(payload["project"]["version"])
+    except (OSError, KeyError, TypeError, tomllib.TOMLDecodeError):
+        return ""
+
+
 def runtime_source_identity() -> dict[str, object]:
     package_root = Path(__file__).resolve().parent
+    location = _checkout_identity(package_root)
+    if location["identity_scheme"] == GIT_CHECKOUT:
+        metadata: dict[str, object] = {
+            "name": PACKAGE_NAME,
+            "version": "",
+            "capture_status": "NOT_APPLICABLE_GIT_CHECKOUT",
+        }
+        package_version = _checkout_project_version(Path(str(location["checkout_root"])))
+    else:
+        metadata = _owning_distribution_metadata(package_root)
+        package_version = str(metadata.get("version") or "")
+    digest = package_source_digest(package_root)
     result = {
         "schema": SOURCE_IDENTITY_SCHEMA,
         "package_root": str(package_root),
         "python_executable": os.path.abspath(sys.executable),
-        "package_digest": package_source_digest(package_root),
-        "package_metadata": _distribution_metadata(),
-        **_checkout_identity(package_root),
+        "package_version": package_version,
+        "package_digest": digest,
+        "package_metadata": metadata,
+        **location,
     }
-    metadata = result["package_metadata"]
-    distribution_root = str(metadata.get("distribution_root") or "") if isinstance(metadata, dict) else ""
-    if result["installation_mode"] == "INSTALLED_PACKAGE" and distribution_root:
-        try:
-            if not package_root.is_relative_to(Path(distribution_root)):
-                result["source_identity_status"] = "UNAVAILABLE"
-                result["capture_error"] = "Source-tree shadow import does not belong to installed distribution"
-                return result
-        except (OSError, ValueError):
-            result["source_identity_status"] = "UNAVAILABLE"
-            result["capture_error"] = "Installed distribution path could not be validated"
-            return result
-    digest = result["package_digest"]
+    installed_metadata_ok = location["identity_scheme"] != INSTALLED_PACKAGE or metadata.get("capture_status") == "CAPTURED"
     result["source_identity_status"] = (
-        "CAPTURED" if isinstance(digest, dict) and digest.get("capture_status") == "CAPTURED" else "UNAVAILABLE"
+        "CAPTURED" if digest.get("capture_status") == "CAPTURED" and installed_metadata_ok else "UNAVAILABLE"
     )
+    if not installed_metadata_ok:
+        result["capture_error"] = metadata.get("capture_error", "Owning distribution metadata unavailable")
     return result
 
 
-def qualified_historical_match(recorded: dict[str, object], contract_schema: str) -> bool:
-    if _json_digest(QUALIFIED_HISTORICAL_SOURCES) != QUALIFIED_REGISTRY_SHA256:
-        raise ValueError("QUALIFIED_SOURCE_REGISTRY_INTEGRITY_FAILURE")
-    digest = recorded.get("executed_source_digest")
-    if not isinstance(digest, dict):
-        return False
+def _recorded_digest(recorded: dict[str, object]) -> dict[str, object] | None:
+    digest = recorded.get("package_digest") or recorded.get("executed_source_digest")
+    return digest if isinstance(digest, dict) else None
+
+
+def _validate_recorded_digest(digest: dict[str, object]) -> bool:
     files = digest.get("files")
-    if (recorded.get("git_dirty_state") != "CLEAN" or not isinstance(files, list)
-            or _json_digest(files) != digest.get("sha256")
-            or digest.get("file_count") != len(files)):
-        return False
-    key = {
-        "contract_schema": contract_schema,
-        "digest_schema": digest.get("schema"),
-        "git_commit": recorded.get("git_commit"),
-        "git_tree": recorded.get("git_tree"),
-        "sha256": digest.get("sha256"),
+    return (
+        digest.get("capture_status") == "CAPTURED"
+        and isinstance(files, list)
+        and digest.get("file_count") == len(files)
+        and digest.get("sha256") == _json_digest(files)
+    )
+
+
+def verify_qualified_source(recorded: dict[str, object], contract_schema: str, evidence_schema: str) -> dict[str, object]:
+    digest = _recorded_digest(recorded)
+    if digest is None or not digest.get("sha256"):
+        return {"status": "SOURCE_IDENTITY_UNAVAILABLE", "field_claims": {}}
+    if not _validate_recorded_digest(digest):
+        return {"status": "SOURCE_MISMATCH", "reason": "Recorded source digest is internally inconsistent", "field_claims": {}}
+    snapshot = load_registry()
+    source_schema = str(recorded.get("schema") or LEGACY_GIT_IDENTITY_SCHEMA)
+    identity_scheme = str(recorded.get("identity_scheme") or recorded.get("installation_mode") or (
+        GIT_CHECKOUT if recorded.get("git_commit") else INSTALLED_PACKAGE
+    ))
+    package_metadata = recorded.get("package_metadata")
+    package_version = str(recorded.get("package_version") or (
+        package_metadata.get("version") if isinstance(package_metadata, dict) else ""
+    ) or "")
+    digest_candidates = [
+        entry for entry in snapshot.payload["entries"]
+        if entry.get("source_digest_schema") == digest.get("schema")
+        and entry.get("source_digest_sha256") == digest.get("sha256")
+    ]
+    if not digest_candidates:
+        return {
+            "status": "SOURCE_UNKNOWN",
+            "reason": "Source digest is absent from the qualified registry",
+            "registry_sha256": snapshot.sha256,
+            "registry_generation": snapshot.payload["generation"],
+            "field_claims": {},
+        }
+    matches = []
+    for entry in digest_candidates:
+        if (entry.get("execution_contract_schema") != contract_schema
+                or entry.get("evidence_schema") != evidence_schema
+                or entry.get("source_identity_schema") != source_schema
+                or entry.get("identity_scheme") != identity_scheme):
+            continue
+        if entry.get("git_commit") is not None and entry.get("git_commit") != recorded.get("git_commit"):
+            continue
+        if entry.get("git_tree") is not None and entry.get("git_tree") != recorded.get("git_tree"):
+            continue
+        if entry.get("require_dirty_state") is not None and entry.get("require_dirty_state") != recorded.get("git_dirty_state"):
+            continue
+        if entry.get("package_version") and entry.get("package_version") != package_version:
+            continue
+        metadata_sha = package_metadata.get("sha256") if isinstance(package_metadata, dict) else None
+        if entry.get("package_metadata_sha256") is not None and entry.get("package_metadata_sha256") != metadata_sha:
+            continue
+        matches.append(entry)
+    if len(matches) != 1:
+        return {
+            "status": "SOURCE_MISMATCH",
+            "reason": "Recorded source claims do not match the qualified registry entry",
+            "registry_sha256": snapshot.sha256,
+            "registry_generation": snapshot.payload["generation"],
+            "field_claims": {},
+        }
+    entry = matches[0]
+    installed = identity_scheme == INSTALLED_PACKAGE
+    git_qualified = entry.get("git_commit") is not None and entry.get("git_tree") is not None
+    field_claims = {
+        "source_identity_scheme": "VERIFIED",
+        "package_digest": "VERIFIED",
+        "git_commit": "UNAVAILABLE" if installed else ("VERIFIED" if git_qualified else "INFORMATIONAL"),
+        "git_tree": "UNAVAILABLE" if installed else ("VERIFIED" if git_qualified else "INFORMATIONAL"),
+        "git_dirty_state": "UNAVAILABLE" if installed else ("VERIFIED" if entry.get("require_dirty_state") else "INFORMATIONAL"),
+        "python_executable": "INFORMATIONAL" if recorded.get("python_executable") else "UNAVAILABLE",
+        "package_version": "VERIFIED" if entry.get("package_version") else ("INFORMATIONAL" if package_version else "UNAVAILABLE"),
+        "package_metadata": "VERIFIED" if entry.get("package_metadata_sha256") else ("UNAVAILABLE" if not installed else "INFORMATIONAL"),
     }
-    return key in QUALIFIED_HISTORICAL_SOURCES
+    if installed and (recorded.get("git_commit") or recorded.get("git_tree")):
+        return {"status": "SOURCE_MISMATCH", "reason": "Installed package carries fabricated Git claims", "field_claims": field_claims}
+    return {
+        "status": "SOURCE_VERIFIED",
+        "release_id": entry["release_id"],
+        "assurance": entry["assurance"],
+        "verification_contract": entry["verification_contract"],
+        "registry_sha256": snapshot.sha256,
+        "registry_generation": snapshot.payload["generation"],
+        "field_claims": field_claims,
+    }
+
+
+def require_current_source_qualified() -> dict[str, object]:
+    identity = runtime_source_identity()
+    digest = identity["package_digest"]
+    if not qualified_digest_present(str(digest["schema"]), str(digest["sha256"])):
+        raise RegistryError("CURRENT_SOURCE_DIGEST_NOT_QUALIFIED")
+    return identity

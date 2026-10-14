@@ -15,7 +15,8 @@ import sqlite3
 from contextvars import ContextVar
 from split_probe_designer.primer3_diagnostics import verify_database
 from split_probe_designer.process_ownership import run_owned
-from split_probe_designer.source_identity import qualified_historical_match, runtime_source_identity
+from split_probe_designer.qualified_registry import RegistryError
+from split_probe_designer.source_identity import runtime_source_identity, verify_qualified_source
 from split_probe_designer.scientific_contracts import PRIMER3_CHEMISTRY
 
 SCHEMA = "F6_FINAL_BYTES_V1"
@@ -242,13 +243,13 @@ def _current_source_trust_anchor() -> dict[str, object]:
     return runtime_source_identity()
 
 
-def _verify_source_identity_contract(root: Path, payload: dict) -> str:
+def _verify_source_identity_contract(root: Path, payload: dict) -> dict[str, object]:
     recorded = payload.get("source_identity")
     if not isinstance(recorded, dict):
-        return "SOURCE_IDENTITY_UNAVAILABLE"
+        return {"status": "SOURCE_IDENTITY_UNAVAILABLE", "field_claims": {}}
     identity_path = root / "run_identity.json"
     if not identity_path.is_file():
-        return "SOURCE_IDENTITY_UNAVAILABLE"
+        return {"status": "SOURCE_IDENTITY_UNAVAILABLE", "field_claims": {}}
     identity = json.loads(identity_path.read_text())
     for key in ("git_commit", "git_tree", "git_dirty_state", "source_identity_status"):
         if key in recorded and identity.get(key) != recorded.get(key):
@@ -258,33 +259,20 @@ def _verify_source_identity_contract(root: Path, payload: dict) -> str:
     if identity.get("optimization_flags") != payload.get("optimization_contract"):
         raise ProvenanceError("SOURCE_IDENTITY_MISMATCH: run_identity optimization flags differ from execution contract")
 
-    digest = recorded.get("executed_source_digest")
+    digest = recorded.get("package_digest") or recorded.get("executed_source_digest")
     if not isinstance(digest, dict) or digest.get("capture_status") != "CAPTURED" or not digest.get("sha256"):
-        return "SOURCE_IDENTITY_UNAVAILABLE"
-    if qualified_historical_match(recorded, str(payload.get("schema") or "")):
-        return "SOURCE_IDENTITY_VERIFIED_QUALIFIED_REGISTRY"
-
-    anchor = _current_source_trust_anchor()
-    if recorded.get("schema") != "SPD_SOURCE_IDENTITY_V2":
-        raise ProvenanceError("SOURCE_IDENTITY_MISMATCH: UNKNOWN_SOURCE_IDENTITY has no qualified trust anchor")
-    for key in ("schema", "installation_mode", "python_executable", "package_metadata", "package_digest"):
-        if identity.get("source_identity_scheme" if key == "schema" else key) != recorded.get(key):
+        return {"status": "SOURCE_IDENTITY_UNAVAILABLE", "field_claims": {}}
+    for key in (
+        "schema", "identity_scheme", "installation_mode", "python_executable",
+        "package_version", "package_metadata", "package_digest",
+    ):
+        identity_key = "source_identity_scheme" if key == "schema" else key
+        if key in recorded and identity.get(identity_key) != recorded.get(key):
             raise ProvenanceError(f"SOURCE_IDENTITY_MISMATCH: run_identity {key} differs from execution contract")
-    anchor_digest = anchor.get("package_digest")
-    if not isinstance(anchor_digest, dict) or anchor_digest.get("capture_status") != "CAPTURED":
-        return "SOURCE_IDENTITY_UNTRUSTED"
-    if recorded.get("package_digest") != anchor_digest:
-        raise ProvenanceError("SOURCE_IDENTITY_MISMATCH: package digest differs from verifier trust anchor")
-    metadata_keys = {"name", "version", "requires_python", "requires_dist", "capture_status", "sha256"}
-    recorded_metadata = recorded.get("package_metadata")
-    anchor_metadata = anchor.get("package_metadata")
-    if (not isinstance(recorded_metadata, dict) or not isinstance(anchor_metadata, dict)
-            or {key: recorded_metadata.get(key) for key in metadata_keys}
-            != {key: anchor_metadata.get(key) for key in metadata_keys}):
-        raise ProvenanceError("SOURCE_IDENTITY_MISMATCH: package metadata differs from verifier trust anchor")
-    if anchor.get("source_identity_status") != "CAPTURED":
-        return "SOURCE_IDENTITY_UNTRUSTED"
-    return "SOURCE_IDENTITY_VERIFIED_CURRENT_SOURCE"
+    try:
+        return verify_qualified_source(recorded, str(payload.get("schema") or ""), SCHEMA)
+    except RegistryError as exc:
+        raise ProvenanceError(str(exc)) from exc
 
 
 def _check_gzip(path: Path) -> None:
@@ -994,7 +982,7 @@ def _optimized_format_signals(root: Path) -> list[str]:
         identity = json.loads(identity_path.read_text())
         if isinstance(identity.get("optimization_flags"), dict):
             signals.append("run_identity.optimization_flags")
-        if identity.get("source_identity_scheme") == "SPD_SOURCE_IDENTITY_V2":
+        if str(identity.get("source_identity_scheme") or "").startswith("SPD_SOURCE_IDENTITY_V"):
             signals.append("run_identity.source_identity_scheme")
     raw_path = root / "raw_search_evidence.json"
     if raw_path.is_file():
@@ -1036,9 +1024,10 @@ def verify_execution_contract(root: Path, *, run_id: str, artifacts: set[str], r
     payload = json.loads((root / name).read_text())
     if payload.get("schema") != "SPD_EXECUTION_CONTRACT_V2" or payload.get("run_id") != run_id:
         raise ProvenanceError("Invalid execution contract identity")
-    source_status = _verify_source_identity_contract(root, payload)
-    if not source_status.startswith("SOURCE_IDENTITY_VERIFIED"):
-        raise ProvenanceError(source_status)
+    source_verification = _verify_source_identity_contract(root, payload)
+    if source_verification.get("status") != "SOURCE_VERIFIED":
+        reason = source_verification.get("reason")
+        raise ProvenanceError(str(source_verification.get("status")) + (f": {reason}" if reason else ""))
     optimization = payload.get("optimization_contract")
     if not isinstance(optimization, dict):
         raise ProvenanceError("Execution contract lacks optimization contract")
@@ -1171,6 +1160,11 @@ def _verify_run_science(root: Path) -> dict:
             artifacts=names,
             run_status=payload['run_status'],
         )
+        if execution_contract_status == "VERIFIED":
+            contract_payload = json.loads((root / "execution_contract.json").read_text())
+            source_verification = _verify_source_identity_contract(root, contract_payload)
+        else:
+            source_verification = {"status": "SOURCE_IDENTITY_UNAVAILABLE", "field_claims": {}}
         # Completed R5 evidence must never fall through weaker legacy/unknown
         # assurance when ancestry tables, declarations or schema tags disappear.
         if payload['run_status']=='completed':
@@ -1213,8 +1207,11 @@ def _verify_run_science(root: Path) -> dict:
         if isinstance(source_payload, dict):
             executed_digest = source_payload.get("package_digest") or source_payload.get("executed_source_digest")
             executed_identity = {
-                "scheme": source_payload.get("schema") or (
+                "identity_schema": source_payload.get("schema") or (
                     executed_digest.get("schema") if isinstance(executed_digest, dict) else "LEGACY_UNRECORDED"
+                ),
+                "identity_scheme": source_payload.get("identity_scheme") or source_payload.get("installation_mode") or (
+                    "GIT_CHECKOUT" if source_payload.get("git_commit") else "INSTALLED_PACKAGE"
                 ),
                 "sha256": executed_digest.get("sha256") if isinstance(executed_digest, dict) else "",
                 "git_commit": source_payload.get("git_commit") or "",
@@ -1223,7 +1220,8 @@ def _verify_run_science(root: Path) -> dict:
             }
     verifier_digest = verifier_identity.get("package_digest")
     verifier_summary = {
-        "scheme": verifier_identity.get("schema"),
+        "identity_schema": verifier_identity.get("schema"),
+        "identity_scheme": verifier_identity.get("identity_scheme"),
         "sha256": verifier_digest.get("sha256") if isinstance(verifier_digest, dict) else "",
         "installation_mode": verifier_identity.get("installation_mode"),
         "python_executable": verifier_identity.get("python_executable"),
@@ -1234,11 +1232,8 @@ def _verify_run_science(root: Path) -> dict:
             "retained_search_evidence": retained_search_status,
             "scientific_database": scientific_status,
             "execution_contract": execution_contract_status,
-            "source_identity": (
-                "SOURCE_IDENTITY_VERIFIED"
-                if execution_contract_status == "VERIFIED"
-                else "SOURCE_IDENTITY_UNAVAILABLE"
-            ),
+            "source_identity": source_verification.get("status"),
+            "source_identity_assurance": source_verification,
             "executed_source_identity": executed_identity,
             "verifier_source_identity": verifier_summary,
             "verification_scope": "manifest-listed bytes plus local source trust anchor; not cryptographic authenticity"}

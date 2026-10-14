@@ -1573,11 +1573,13 @@ def _write_execution_contract(
         "optimization_contract": _optimization_flags(run_context),
         "source_identity": {
             "schema": identity.get("source_identity_scheme"),
+            "identity_scheme": identity.get("identity_scheme"),
             "installation_mode": identity.get("installation_mode"),
             "git_commit": identity.get("git_commit"),
             "git_tree": identity.get("git_tree"),
             "git_dirty_state": identity.get("git_dirty_state"),
             "python_executable": identity.get("python_executable"),
+            "package_version": identity.get("package_version"),
             "package_metadata": identity.get("package_metadata"),
             "package_digest": identity.get("package_digest"),
             "executed_source_digest": identity.get("executed_source_digest"),

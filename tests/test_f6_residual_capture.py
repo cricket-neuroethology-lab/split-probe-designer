@@ -27,10 +27,18 @@ class ResidualCaptureTests(unittest.TestCase):
 
     def test_non_git_source_uses_package_identity_without_claiming_git(self):
         installed = {
+            'identity_scheme': 'INSTALLED_PACKAGE',
             'installation_mode': 'INSTALLED_PACKAGE', 'git_commit': '', 'git_tree': '',
-            'git_dirty_state': 'NOT_APPLICABLE', 'git_capture_errors': [],
+            'git_dirty_state': 'NOT_APPLICABLE', 'git_capture_errors': [], 'checkout_root': '',
         }
-        with patch('split_probe_designer.source_identity._checkout_identity', return_value=installed):
+        metadata = {
+            'capture_status': 'CAPTURED', 'name': 'split-probe-designer', 'version': '2.0.0',
+            'requires_python': '>=3.10', 'requires_dist': [], 'sha256': 'a' * 64,
+            'distribution_root': '/isolated/site-packages',
+        }
+        with patch('split_probe_designer.source_identity._checkout_identity', return_value=installed), patch(
+            'split_probe_designer.source_identity._owning_distribution_metadata', return_value=metadata
+        ):
             identity = worker._runtime_source_identity()
         self.assertEqual(identity['source_identity_status'], 'CAPTURED')
         self.assertEqual(identity['installation_mode'], 'INSTALLED_PACKAGE')

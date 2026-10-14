@@ -79,7 +79,7 @@ class Fix3IndependentVerificationTests(unittest.TestCase):
         contract["source_identity"]["git_commit"] = "0" * 40
         _save(root / "execution_contract.json", contract)
         _rehash(root)
-        self.assertRejected(root, "SOURCE_IDENTITY_MISMATCH")
+        self.assertRejected(root, "SOURCE_MISMATCH")
 
     def test_candidate_state_reconstructs_from_stage_a_and_blast_decisions(self) -> None:
         root = self.fresh()

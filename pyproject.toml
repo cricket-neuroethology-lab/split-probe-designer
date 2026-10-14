@@ -43,6 +43,9 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
+"split_probe_designer" = [
+  "qualified_source_registry.json",
+]
 "split_probe_designer.db" = [
   "asset_schema.sql",
   "history_schema.sql",
