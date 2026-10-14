@@ -22,10 +22,10 @@ def _identity(st):
 def validate_query_id(value):
     """Declared H1/FIX1 query grammar; display names have a separate contract."""
     if (type(value) is not str or not value or value != value.strip()
-            or not value.isascii() or '@' in value
+            or not value.isascii() or '@' in value or '>' in value
             or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value)
             or len(value.encode('utf-8')) > 128):
-        raise ValueError('Invalid query ID: bounded printable ASCII without whitespace/control/@; Unicode display names remain supported')
+        raise ValueError('Invalid query ID: bounded printable ASCII without whitespace/control/@/>; Unicode display names remain supported')
 
 
 def _validate_targets(targets):

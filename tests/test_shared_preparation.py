@@ -34,3 +34,9 @@ class SharedPreparationTests(unittest.TestCase):
    parent=Path(d);req=PreparationRequest((make_target_record('bad space','name','ACGT'),),{},{},'','')
    with self.assertRaises(ValueError):prepare_run(req,parent/'A',run_id='A')
    self.assertFalse((parent/'A').exists())
+ def test_rejects_fasta_grammar_query_ids_before_allocation(self):
+  for query_id in ('>Q','A>B','A@B','A'*129):
+   with self.subTest(query_id=query_id),tempfile.TemporaryDirectory() as d:
+    parent=Path(d);req=PreparationRequest((make_target_record(query_id,'name','ACGT'),),{},{},'','')
+    with self.assertRaises(ValueError):prepare_run(req,parent/'A',run_id='A')
+    self.assertFalse((parent/'A').exists())
