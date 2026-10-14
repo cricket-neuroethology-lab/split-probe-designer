@@ -296,7 +296,41 @@ def verify_retained_search_evidence(
         if not isinstance(decisions, dict) or set(query_lengths) != set(decisions):
             raise ProvenanceError("Raw evidence decisions/linkage mismatch")
         if entry["tool_name"] == "blastn":
-            observed = assess_blast_loci(blast_hits, query_lengths, entry.get("parameters") or {})
+            dedup = entry.get("query_deduplication")
+            if isinstance(dedup, dict) and dedup.get("deduplicated"):
+                representative_by_query = dedup.get("representative_by_query")
+                if not isinstance(representative_by_query, dict):
+                    raise ProvenanceError("Deduplicated BLAST evidence is missing representative mapping")
+                aliases_by_representative: dict[str, list[str]] = {}
+                for query_id, representative in representative_by_query.items():
+                    if not isinstance(query_id, str) or not isinstance(representative, str):
+                        raise ProvenanceError("Invalid deduplicated BLAST representative mapping")
+                    aliases_by_representative.setdefault(representative, []).append(query_id)
+                expanded_hits = []
+                for hit in blast_hits:
+                    representative = str(hit["target_id"])
+                    aliases = aliases_by_representative.get(representative)
+                    if aliases is None:
+                        raise ProvenanceError("Raw BLAST representative has no query mapping")
+                    for query_id in aliases:
+                        clone = dict(hit)
+                        clone["target_id"] = query_id
+                        expanded_hits.append(clone)
+                derived_name = entry.get("derived_expanded_artifact")
+                derived_identity = entry.get("derived_expanded_identity")
+                if derived_name is not None:
+                    if not isinstance(derived_name, str) or derived_name not in artifacts:
+                        raise ProvenanceError("Derived expanded BLAST artifact is not manifest-bound")
+                    if not isinstance(derived_identity, dict):
+                        raise ProvenanceError("Derived expanded BLAST artifact identity is missing")
+                    if file_identity(contained_path(root, derived_name)) != {
+                        "sha256": derived_identity.get("sha256"),
+                        "size_bytes": derived_identity.get("size_bytes"),
+                    }:
+                        raise ProvenanceError("Derived expanded BLAST artifact identity mismatch")
+                observed = assess_blast_loci(expanded_hits, query_lengths, entry.get("parameters") or {})
+            else:
+                observed = assess_blast_loci(blast_hits, query_lengths, entry.get("parameters") or {})
             if observed != decisions:
                 raise ProvenanceError("Retained BLAST evidence does not replay saved F5 decisions")
         else:

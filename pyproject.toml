@@ -28,7 +28,8 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Bio-Informatics"
 ]
 dependencies = [
-  "PyQt5>=5.15"
+  "PyQt5>=5.15",
+  "primer3-py>=2.3,<3"
 ]
 
 [project.scripts]

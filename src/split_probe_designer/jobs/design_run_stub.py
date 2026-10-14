@@ -161,6 +161,73 @@ def _runtime_source_identity() -> dict[str, object]:
     }
 
 
+def _executed_source_digest() -> dict[str, object]:
+    """Hash the Python source bytes that this worker can execute from checkout."""
+    root = _repo_root()
+    try:
+        tracked, error = _git_capture(["ls-files", "src", "pyproject.toml", "requirements.txt"])
+        if error:
+            raise RuntimeError(error)
+        rows: list[list[str]] = []
+        for name in tracked.splitlines():
+            path = root / name
+            if path.is_file() and not path.is_symlink():
+                rows.append([name, _file_sha256(path)])
+        digest = _sha256_text(_json_text(rows))
+        return {
+            "schema": "SPD_EXECUTED_SOURCE_DIGEST_V1",
+            "sha256": digest,
+            "file_count": len(rows),
+            "files": rows,
+            "capture_status": "CAPTURED",
+        }
+    except Exception as exc:
+        return {
+            "schema": "SPD_EXECUTED_SOURCE_DIGEST_V1",
+            "sha256": "",
+            "file_count": 0,
+            "files": [],
+            "capture_status": "UNAVAILABLE",
+            "capture_error": str(exc),
+        }
+
+
+def _bool_from_config(value: object, *, default: bool) -> bool:
+    if value is None or value == "":
+        return default
+    raw = str(value).strip().lower()
+    if raw in {"1", "true", "yes", "on", "enabled"}:
+        return True
+    if raw in {"0", "false", "no", "off", "disabled"}:
+        return False
+    raise ValueError(f"Invalid boolean optimization flag: {value!r}")
+
+
+def _optimization_flags(run_context: dict[str, object] | None = None) -> dict[str, object]:
+    context = dict(run_context or {})
+    snapshot = dict(context.get("design_defaults_snapshot") or {})
+    configured = dict(snapshot.get("experimental_optimization") or context.get("experimental_optimization") or {})
+    tm_first = _bool_from_config(configured.get("tm_first_preblast"), default=False)
+    dedup = _bool_from_config(configured.get("blast_query_dedup"), default=False)
+    env_tm = os.environ.get("SPLIT_PROBE_EXPERIMENTAL_TM_FIRST")
+    env_dedup = os.environ.get("SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP")
+    if env_tm is not None:
+        tm_first = _bool_from_config(env_tm, default=tm_first)
+    if env_dedup is not None:
+        dedup = _bool_from_config(env_dedup, default=dedup)
+    return {
+        "schema": "SPD_EXPERIMENTAL_OPTIMIZATION_FLAGS_V1",
+        "tm_first_preblast": tm_first,
+        "blast_query_dedup": dedup,
+        "defaults": {"tm_first_preblast": False, "blast_query_dedup": False},
+        "sources": {
+            "run_context": bool(configured),
+            "env_tm_first": env_tm is not None,
+            "env_blast_dedup": env_dedup is not None,
+        },
+    }
+
+
 def _read_package_version() -> str:
     if tomllib is None:
         return "UNAVAILABLE"
@@ -454,6 +521,7 @@ def _cleanup_success_intermediates(output_dir: Path) -> dict[str, list[str]]:
             "bowtie2_stderr.log",
             "blast_short_shortest_screen.fasta",
             "blast_short_shortest_raw.tsv",
+            "blast_short_shortest_expanded.tsv",
             "blast_short_shortest_stderr.log",
             "blast_short_longest_screen.fasta",
             "blast_short_longest_raw.tsv",
@@ -533,6 +601,7 @@ def _cleanup_success_intermediates(output_dir: Path) -> dict[str, list[str]]:
         "worker_phase.json",
         "worker_stdout.log",
         "result_stub.json",
+        "blast_short_shortest_expanded.tsv",
     ]:
         if (output_dir / name).exists():
             kept.append(name)
@@ -1439,9 +1508,13 @@ def _record_run_identity_provenance(
     run_context: dict[str, object],
 ) -> None:
     source_identity = _runtime_source_identity()
+    source_digest = _executed_source_digest()
+    optimization_flags = _optimization_flags(run_context)
     notes = {
         "run_context_keys": sorted(str(key) for key in run_context.keys()),
         "source_identity_errors": source_identity.get("capture_errors", []),
+        "executed_source_digest": source_digest,
+        "optimization_flags": optimization_flags,
         "installed_metadata_matches_source": _installed_package_version() == _read_package_version(),
         "screening_reference_intent": "genomic_nucleotide",
         "locus_on_target_approx_policy": "AUTHOR_APPROVED_RETURNED_HSP_COUNT_ONLY",
@@ -1809,6 +1882,20 @@ def _retain_raw_search_evidence(
             "decisions": phase_decisions,
             "interpretation": "conditional_on_returned_alignments",
         }
+        if tool_name == "blastn" and isinstance(decision_payload.get("query_deduplication"), dict):
+            entry["query_deduplication"] = decision_payload["query_deduplication"]
+            derived_name = str(decision_payload.get("derived_expanded_artifact") or "")
+            if derived_name:
+                derived_path = output_dir / derived_name
+                if not derived_path.is_file():
+                    raise ValueError(f"Derived expanded BLAST artifact missing: {derived_name}")
+                entry["derived_expanded_artifact"] = derived_name
+                entry["derived_expanded_identity"] = _safe_file_identity(derived_path)
+                _record_file_manifest(
+                    conn, run_id=run_id, output_dir=output_dir,
+                    artifact_role=f"derived_expanded:{derived_name}", path=derived_path,
+                    storage_class="derived_search_evidence", retention_policy="required",
+                )
         entries.append(entry)
         _record_file_manifest(
             conn, run_id=run_id, output_dir=output_dir,
@@ -2141,7 +2228,14 @@ def _build_candidate_eval_rows(
 
         min_mismatch_count = None
 
-        if screening_complete == 1:
+        blast_screen_status = "NOT_SCREENED_TM_INELIGIBLE" if tm_first_rejected else (
+            "SCREENED" if screening_complete == 1 else "NOT_SCREENED"
+        )
+
+        if tm_first_rejected:
+            aggregate_hit_count = max(tile_hit_count, 0)
+            off_target_risk_flag = 0
+        elif screening_complete == 1:
             aggregate_hit_count = max(tile_hit_count, 0) + (0 if blast_screen_pass == 1 else 1)
             off_target_risk_flag = 1 if (tile_screen_pass == 0 or blast_screen_pass == 0) else 0
         else:
@@ -2171,6 +2265,7 @@ def _build_candidate_eval_rows(
                 "left_screen_pass": left_screen_pass,
                 "right_screen_pass": right_screen_pass,
                 "blast_screen_pass": blast_screen_pass,
+                "blast_screen_status": blast_screen_status,
                 "aggregate_hit_count": aggregate_hit_count,
                 "min_mismatch_count": min_mismatch_count,
                 "off_target_risk_flag": off_target_risk_flag,
@@ -2221,7 +2316,10 @@ def _insert_candidate_eval_rows(
             raise ValueError('Inconsistent candidate BLAST decision')
         aggregate = row['bowtie_hit_count']
         risk = 0
-        if row['screening_complete']:
+        if row.get('blast_screen_status') == "NOT_SCREENED_TM_INELIGIBLE":
+            aggregate = row['bowtie_hit_count']
+            risk = 0
+        elif row['screening_complete']:
             aggregate += int(row['blast_screen_pass'] == 0)
             risk = int(row['tile_screen_pass'] == 0 or row['blast_screen_pass'] == 0)
         if (row['bowtie_full_length_hit_count'] != row['bowtie_hit_count']
@@ -2316,6 +2414,7 @@ def _write_candidate_eval_tsv(path: Path, eval_rows: list[dict[str, object]]) ->
                 "left_screen_pass",
                 "right_screen_pass",
                 "blast_screen_pass",
+                "blast_screen_status",
                 "aggregate_hit_count",
                 "min_mismatch_count",
                 "off_target_risk_flag",
@@ -2344,6 +2443,7 @@ def _write_candidate_eval_tsv(path: Path, eval_rows: list[dict[str, object]]) ->
                     row["left_screen_pass"],
                     row["right_screen_pass"],
                     row["blast_screen_pass"],
+                    row.get("blast_screen_status", "SCREENED" if row.get("screening_complete") else "NOT_SCREENED"),
                     row["aggregate_hit_count"],
                     row["min_mismatch_count"],
                     row["off_target_risk_flag"],
@@ -3266,9 +3366,8 @@ def _tm_first_reject_reason(
     return "tm_first_" + "_".join(rejected) + "_out_of_range"
 
 
-def _experimental_tm_first_enabled() -> bool:
-    raw = str(os.environ.get("SPLIT_PROBE_EXPERIMENTAL_TM_FIRST", "0") or "").strip().lower()
-    return raw in {"1", "true", "yes", "on", "enabled"}
+def _experimental_tm_first_enabled(run_context: dict[str, object] | None = None) -> bool:
+    return bool(_optimization_flags(run_context)["tm_first_preblast"])
 
 
 def _primer3_direct_tm_settings(primer3_cfg: dict[str, float | None]) -> dict[str, object]:
@@ -3302,73 +3401,12 @@ def _calculate_direct_arm_tms(
     settings = _primer3_direct_tm_settings(primer3_cfg)
     try:
         import primer3  # type: ignore[import-not-found]
-    except Exception:
-        primer3 = None  # type: ignore[assignment]
-
-    if primer3 is None:
-        python_executable = Path("/opt/anaconda3/envs/split-probe-designer/bin/python")
-        if not python_executable.exists():
-            raise RuntimeError("primer3-py is required for Stage A direct Tm calculation.")
-        payload = json.dumps(
-            {
-                "sequences": sorted(sequences),
-                "settings": settings,
-            },
-            sort_keys=True,
-        )
-        script = """
-import importlib.metadata
-import json
-import math
-import sys
-import primer3
-
-payload = json.loads(sys.stdin.read())
-settings = payload["settings"]
-result = {
-    "primer3_py_version": importlib.metadata.version("primer3-py"),
-    "tms": {},
-    "errors": {},
-}
-for seq in payload["sequences"]:
-    try:
-        value = primer3.calc_tm(seq, **settings)
-        if not math.isfinite(float(value)):
-            result["tms"][seq] = None
-            result["errors"][seq] = "nonfinite direct Tm"
-        else:
-            result["tms"][seq] = float(value)
     except Exception as exc:
-        result["tms"][seq] = None
-        result["errors"][seq] = f"{type(exc).__name__}: {exc}"
-print(json.dumps(result, sort_keys=True))
-"""
-        completed = run_owned(
-            [str(python_executable), "-c", script],
-            input=payload,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if completed.returncode != 0:
-            raise RuntimeError(
-                "primer3-py direct Tm subprocess failed: "
-                f"{str(completed.stderr or '').strip()}"
-            )
-        decoded = json.loads(completed.stdout)
-        tms = {
-            str(seq): (None if value is None else float(value))
-            for seq, value in dict(decoded.get("tms") or {}).items()
-        }
-        errors = {str(seq): str(error) for seq, error in dict(decoded.get("errors") or {}).items()}
-        metadata = {
-            "primer3_py_version": str(decoded.get("primer3_py_version") or "UNKNOWN"),
-            "settings": settings,
-            "unique_arm_sequence_count": len(sequences),
-            "tm_error_count": len(errors),
-            "direct_tm_runner": str(python_executable),
-        }
-        return tms, errors, metadata
+        raise RuntimeError(
+            "primer3-py is required in the active Split Probe Designer Python environment "
+            "for experimental Stage A direct Tm calculation. Install the declared "
+            "primer3-py>=2.3,<3 dependency or disable tm_first_preblast."
+        ) from exc
 
     tms: dict[str, float | None] = {}
     errors: dict[str, str] = {}
@@ -3406,7 +3444,7 @@ def _build_preblast_tm_first_rows(
     finite numbers and at least one is definitely outside the configured
     inclusive range; any calculation error or invalid value falls through.
     """
-    enabled = _experimental_tm_first_enabled()
+    enabled = _experimental_tm_first_enabled(run_context)
     primer3_cfg = _primer3_cfg_from_run_context(run_context)
     tm_min = primer3_cfg.get("tm_min")
     tm_max = primer3_cfg.get("tm_max")
@@ -4249,9 +4287,8 @@ def _deduplicate_exact_blast_query_records(
     return unique_records, representative_by_query, summary
 
 
-def _experimental_blast_dedup_enabled() -> bool:
-    raw = str(os.environ.get("SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP", "1") or "").strip().lower()
-    return raw not in {"0", "false", "no", "off", "disabled"}
+def _experimental_blast_dedup_enabled(run_context: dict[str, object] | None = None) -> bool:
+    return bool(_optimization_flags(run_context)["blast_query_dedup"])
 
 
 def _expand_blast_hits_to_deduplicated_queries(
@@ -4533,6 +4570,7 @@ def _representative_blast_screen(
     blast_defaults: dict[str, object],
     output_dir: Path,
     half_screen_rows: list[dict[str, object]],
+    run_context: dict[str, object] | None = None,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]], dict[str, object]]:
     # Every nested arm length is assessed directly; percentage gates are not monotone.
     records = [
@@ -4541,7 +4579,7 @@ def _representative_blast_screen(
         for length, sequence in sorted(row["length_to_seq"].items())
     ]
     unique_records, representative_by_query, dedup_summary = _deduplicate_exact_blast_query_records(records)
-    if not _experimental_blast_dedup_enabled():
+    if not _experimental_blast_dedup_enabled(run_context):
         unique_records = list(records)
         representative_by_query = {query: query for query, _sequence in records}
         dedup_summary = {
@@ -4553,10 +4591,11 @@ def _representative_blast_screen(
         }
     query_path = output_dir / "blast_short_shortest_screen.fasta"
     raw_path = output_dir / "blast_short_shortest_raw.tsv"
+    expanded_path = output_dir / "blast_short_shortest_expanded.tsv"
     stderr_path = output_dir / "blast_short_shortest_stderr.log"
     _write_fasta_records(query_path, unique_records)
     command = []
-    representative_raw_artifact = ""
+    derived_expanded_artifact = ""
     representative_parse_summary: dict[str, object] | None = None
     if unique_records:
         completed = _run_blast_short(
@@ -4570,21 +4609,22 @@ def _representative_blast_screen(
         hits, parse_summary = _parse_blast_hits_tsv(raw_path)
     else:
         _write_text(raw_path, "")
+        _write_text(expanded_path, "")
         _write_text(stderr_path, "")
         hits, parse_summary = [], {"total_hits": 0}
     expanded_hits = _expand_blast_hits_to_deduplicated_queries(hits, representative_by_query)
     if dedup_summary["deduplicated"]:
-        representative_raw_path = output_dir / "blast_short_shortest_raw.representative.tsv"
-        raw_path.replace(representative_raw_path)
-        representative_raw_artifact = representative_raw_path.name
         representative_parse_summary = parse_summary
-        _write_blast_hits_raw_tsv(raw_path, expanded_hits)
+        derived_expanded_artifact = expanded_path.name
+        _write_blast_hits_raw_tsv(expanded_path, expanded_hits)
         parse_summary = {
             **parse_summary,
             "total_hits": len(expanded_hits),
             "representative_total_hits": len(hits),
             "parser_policy": parse_summary.get("parser_policy", "strict_13_field_outfmt6_v1"),
         }
+    elif not expanded_path.exists():
+        _write_blast_hits_raw_tsv(expanded_path, expanded_hits)
     decisions = assess_blast_loci(expanded_hits, {query: len(seq) for query, seq in records}, blast_defaults)
     evidence = {
         "policy_version": BLAST_LOCUS_POLICY_VERSION,
@@ -4597,7 +4637,8 @@ def _representative_blast_screen(
             **dedup_summary,
             "representative_by_query": representative_by_query,
         },
-        "representative_raw_artifact": representative_raw_artifact,
+        "derived_expanded_artifact": derived_expanded_artifact,
+        "derived_expanded_sha256": _file_sha256(expanded_path) if derived_expanded_artifact else "",
         "legacy_max_hsps_ignored": blast_defaults.get("max_hsps", 1),
         "subject_report_limit": BLAST_SUBJECT_REPORT_LIMIT,
         "on_target_assigned": False,
@@ -4633,16 +4674,15 @@ def _representative_blast_screen(
         "query_deduplication": dedup_summary,
         "decision_evidence": "blast_locus_decisions.json",
         "stage_evidence": [{"stage": "direct_all_lengths", "command": command,
-                            "raw_artifact": raw_path.name, "parsed_row_count": len(expanded_hits),
+                            "raw_artifact": raw_path.name, "parsed_row_count": len(hits),
                             "parsed_replay_row_count": len(expanded_hits),
-                            "representative_raw_artifact": representative_raw_artifact,
+                            "derived_expanded_artifact": derived_expanded_artifact,
+                            "derived_expanded_sha256": _file_sha256(expanded_path) if derived_expanded_artifact else "",
                             "representative_parse_summary": representative_parse_summary,
                             "parse_summary": parse_summary}],
-        "artifacts": [query_path.name, raw_path.name, stderr_path.name, "blast_short_hits.tsv",
+        "artifacts": [query_path.name, raw_path.name, stderr_path.name, expanded_path.name, "blast_short_hits.tsv",
                       "half_blast_screen.tsv", "blast_locus_decisions.json"],
     }
-    if representative_raw_artifact:
-        summary["artifacts"].append(representative_raw_artifact)
     return half_screen_rows, combined, summary
 
 
@@ -6144,6 +6184,8 @@ def main() -> int:
             "f5_raw_evidence_contract": F5_RAW_EVIDENCE_CONTRACT,
             "app_version": _read_package_version(), "package_version": _installed_package_version(),
             "python_version": sys.version, "platform": platform.platform(),
+            "executed_source_digest": _executed_source_digest(),
+            "optimization_flags": _optimization_flags(),
             "f5_policy_status": "AUTHOR_APPROVED_RETURNED_HSP_COUNT_ONLY", "search_evidence_status": "NOT_COLLECTED",
             "tools": {name: {"resolved_path": shutil.which(name), "capture_status": "NOT_RUN_PREFLIGHT"}
                       for name in ("bowtie2", "blastn", "primer3_core")},
@@ -6154,6 +6196,7 @@ def main() -> int:
         run_context = _load_run_context(output_dir)
         identity_path = output_dir / "run_identity.json"
         identity = json.loads(identity_path.read_text())
+        identity["optimization_flags"] = _optimization_flags(run_context)
         identity["reference_snapshot"] = _capture_reference_snapshot(run_context, output_dir)
         atomic_json(identity_path, identity)
         _validate_run_context_preflight(run_context)
@@ -6483,6 +6526,7 @@ def main() -> int:
             blast_defaults=blast_defaults,
             output_dir=output_dir,
             half_screen_rows=half_screen_rows,
+            run_context=run_context,
         )
         _insert_half_blast_screen_rows(conn, half_screen_rows)
         for stage_info in list(half_blast_screen_summary.get("stage_evidence", [])):
@@ -6546,6 +6590,7 @@ def main() -> int:
                 "split_probe_candidate_summary.json",
                 "blast_short_shortest_screen.fasta",
                 "blast_short_shortest_raw.tsv",
+                "blast_short_shortest_expanded.tsv",
                 "blast_short_shortest_stderr.log",
                 "blast_short_longest_screen.fasta",
                 "blast_short_longest_raw.tsv",
@@ -6583,6 +6628,9 @@ def main() -> int:
             "screen_pass_count": sum(int(row["blast_screen_pass"]) for row in candidate_eval_rows),
             "off_target_risk_count": sum(int(row["off_target_risk_flag"]) for row in candidate_eval_rows),
             "preblast_tm_first_reject_count": len(tm_first_rejected_candidate_ids),
+            "not_screened_tm_ineligible_count": sum(
+                1 for row in candidate_eval_rows if row.get("blast_screen_status") == "NOT_SCREENED_TM_INELIGIBLE"
+            ),
             "top_candidate_id": candidate_eval_rows[0]["candidate_id"] if candidate_eval_rows else "",
         }
         _write_json(candidate_eval_summary_path, candidate_eval_summary)

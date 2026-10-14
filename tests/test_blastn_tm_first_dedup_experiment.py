@@ -67,18 +67,19 @@ class ExactBlastDeduplicationTests(unittest.TestCase):
             },
         ]
 
+        original_raw = "A__L__LEN4\tchr1\t10\t13\tplus\t4\t100.000\t0\t0\t1\t4\t1e-9\t40.0\n"
+
         def fake_run_blast_short(*, targets_fasta: Path, out_path: Path, stderr_path: Path, **_kwargs):
             self.assertEqual(targets_fasta.read_text(encoding="utf-8").count(">"), 1)
-            out_path.write_text(
-                "A__L__LEN4\tchr1\t10\t13\tplus\t4\t100.0\t0\t0\t1\t4\t1e-9\t40.0\n",
-                encoding="utf-8",
-            )
+            out_path.write_text(original_raw, encoding="utf-8")
             stderr_path.write_text("", encoding="utf-8")
             return SimpleNamespace(returncode=0, spd_command=["blastn", "-query", str(targets_fasta)])
 
         with tempfile.TemporaryDirectory(prefix="spd_blast_dedup_") as tmp_dir:
             output_dir = Path(tmp_dir)
-            with patch.object(worker, "_run_blast_short", side_effect=fake_run_blast_short), patch.object(
+            with patch.dict("os.environ", {"SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP": "1"}), patch.object(
+                worker, "_run_blast_short", side_effect=fake_run_blast_short
+            ), patch.object(
                 worker,
                 "_tool_version_capture",
                 return_value={"capture_status": "TEST"},
@@ -90,10 +91,8 @@ class ExactBlastDeduplicationTests(unittest.TestCase):
                     output_dir=output_dir,
                     half_screen_rows=half_screen_rows,
                 )
-            replay_raw_rows = (output_dir / "blast_short_shortest_raw.tsv").read_text(encoding="utf-8").count("\n")
-            representative_raw_rows = (
-                output_dir / "blast_short_shortest_raw.representative.tsv"
-            ).read_text(encoding="utf-8").count("\n")
+            raw_text = (output_dir / "blast_short_shortest_raw.tsv").read_text(encoding="utf-8")
+            expanded_raw_rows = (output_dir / "blast_short_shortest_expanded.tsv").read_text(encoding="utf-8").count("\n")
 
         self.assertEqual(summary["query_count"], 2)
         self.assertEqual(summary["unique_blast_query_count"], 1)
@@ -101,8 +100,8 @@ class ExactBlastDeduplicationTests(unittest.TestCase):
         self.assertEqual(len(hit_rows), 2)
         self.assertEqual({row["query_id"] for row in hit_rows}, {"A__L__LEN4", "B__L__LEN4"})
         self.assertTrue(all(row["safe_max_len_nt"] == 4 for row in rows))
-        self.assertEqual(replay_raw_rows, 2)
-        self.assertEqual(representative_raw_rows, 1)
+        self.assertEqual(raw_text, original_raw)
+        self.assertEqual(expanded_raw_rows, 2)
 
     def test_environment_switch_disables_dedup_for_baseline_mode(self) -> None:
         half_screen_rows = [
@@ -134,7 +133,7 @@ class ExactBlastDeduplicationTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="spd_blast_no_dedup_") as tmp_dir:
             output_dir = Path(tmp_dir)
-            with patch.dict("os.environ", {"SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP": "0"}), patch.object(
+            with patch.dict("os.environ", {}, clear=True), patch.object(
                 worker,
                 "_run_blast_short",
                 side_effect=fake_run_blast_short,
@@ -150,6 +149,12 @@ class ExactBlastDeduplicationTests(unittest.TestCase):
         self.assertEqual(summary["query_deduplication"]["policy"], "DISABLED_EXPERIMENTAL_BASELINE")
         self.assertEqual(summary["query_count"], 2)
         self.assertEqual(summary["unique_blast_query_count"], 2)
+
+    def test_environment_switch_explicitly_enables_dedup(self) -> None:
+        with patch.dict("os.environ", {"SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP": "1"}):
+            self.assertTrue(worker._experimental_blast_dedup_enabled())
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertFalse(worker._experimental_blast_dedup_enabled())
 
 
 class TmFirstPredicateTests(unittest.TestCase):
@@ -315,6 +320,9 @@ class TmFirstPredicateTests(unittest.TestCase):
 
         self.assertEqual(rows[0]["screening_complete"], 1)
         self.assertEqual(rows[0]["blast_screen_pass"], 0)
+        self.assertEqual(rows[0]["blast_screen_status"], "NOT_SCREENED_TM_INELIGIBLE")
+        self.assertEqual(rows[0]["off_target_risk_flag"], 0)
+        self.assertEqual(rows[0]["aggregate_hit_count"], 0)
         self.assertEqual(rows[0]["left_screen_pass"], 0)
         self.assertEqual(rows[0]["right_screen_pass"], 0)
 

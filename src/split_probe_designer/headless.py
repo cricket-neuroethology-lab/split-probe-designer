@@ -37,6 +37,22 @@ def _read_object(path):
 
 def request_digest(request):return hashlib.sha256(json.dumps(request,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode()).hexdigest()
 
+def _bool_flag(value,default=False):
+ if value in (None,''):return default
+ raw=str(value).strip().lower()
+ if raw in ('1','true','yes','on','enabled'):return True
+ if raw in ('0','false','no','off','disabled'):return False
+ raise ValueError('INVALID_OPTIMIZATION_FLAG')
+
+def optimization_flags(request):
+ raw=request.get('experimental_optimization',request.get('optimization_flags',{}))
+ if raw is None:raw={}
+ if type(raw) is not dict:raise ValueError('INVALID_OPTIMIZATION_FLAGS')
+ return dict(schema='SPD_EXPERIMENTAL_OPTIMIZATION_FLAGS_V1',
+             tm_first_preblast=_bool_flag(raw.get('tm_first_preblast'),False),
+             blast_query_dedup=_bool_flag(raw.get('blast_query_dedup'),False),
+             defaults=dict(tm_first_preblast=False,blast_query_dedup=False))
+
 def validate_request(value):
  if value.get('schema')!=SCHEMA:raise ValueError('INVALID_REQUEST_SCHEMA')
  if value.get('package_sha256')!=package_identity()['sha256']:raise ValueError('PACKAGE_RESOURCE_IDENTITY_MISMATCH')
@@ -61,6 +77,7 @@ def validate_request(value):
  for name,row in tools.items():
   p=Path(row['path'])
   if not p.is_absolute() or not p.is_file() or not os.access(p,os.X_OK) or digest(p)!=row['sha256']:raise ValueError('TOOL_IDENTITY_MISMATCH: '+name)
+ optimization_flags(value)
  # The existing worker owns scientific preflight, chemistry, eligibility and computation.
  return records
 
@@ -116,11 +133,14 @@ def execute(request,workspace,attempt_id,timeout=600):
   asset=workspace/'asset.sqlite3';shutil.copyfile(request['asset_db_source'],asset);asset.chmod(0o600)
   history=workspace/'history.sqlite3';initialize_history_db(history)
   prep=dict(request['preparation']);prep.update(targets=records,asset_db_path=str(asset),history_db_path=str(history));prepared=prepare_run(PreparationRequest(**prep),root,run_id=attempt_id);register_prepared_run(prepared,annotation_rows=prepared.request.target_annotations)
+  flags=optimization_flags(request)
   env=dict(os.environ,PYTHONNOUSERSITE='1',PYTHONDONTWRITEBYTECODE='1',PYTHONPATH=str(Path(__file__).resolve().parent.parent),SPLIT_PROBE_WORKER_OWNER_PID=str(os.getpid()))
+  env['SPLIT_PROBE_EXPERIMENTAL_TM_FIRST']='1' if flags['tm_first_preblast'] else '0'
+  env['SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP']='1' if flags['blast_query_dedup'] else '0'
   env['PATH']=os.pathsep.join(dict.fromkeys(str(Path(x['path']).parent) for x in request['tools'].values()))+os.pathsep+env.get('PATH','')
   for name in ('HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_DATA_HOME','TMPDIR'):
    p=workspace/name.lower();p.mkdir(mode=0o700);env[name]=str(p)
-  command=[sys.executable,'-B','-m','split_probe_designer.jobs.design_run_stub','--run-id',attempt_id,'--output-dir',str(root)];phase='worker';status.update(phase=phase,command=command,status='RUNNING')
+  command=[sys.executable,'-B','-m','split_probe_designer.jobs.design_run_stub','--run-id',attempt_id,'--output-dir',str(root)];phase='worker';status.update(phase=phase,command=command,status='RUNNING',optimization_flags=flags)
   atomic_json(workspace/'attempt_status.json',status);_emit('phase',phase=phase,attempt_id=attempt_id)
   prepared.validate_ownership();logpath=workspace/'worker_stdout.log';offset=0;worker_start=time.monotonic()
   with logpath.open('x') as log:
