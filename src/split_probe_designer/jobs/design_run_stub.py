@@ -206,24 +206,34 @@ def _bool_from_config(value: object, *, default: bool) -> bool:
 def _optimization_flags(run_context: dict[str, object] | None = None) -> dict[str, object]:
     context = dict(run_context or {})
     snapshot = dict(context.get("design_defaults_snapshot") or {})
-    configured = dict(snapshot.get("experimental_optimization") or context.get("experimental_optimization") or {})
-    tm_first = _bool_from_config(configured.get("tm_first_preblast"), default=False)
-    dedup = _bool_from_config(configured.get("blast_query_dedup"), default=False)
-    env_tm = os.environ.get("SPLIT_PROBE_EXPERIMENTAL_TM_FIRST")
-    env_dedup = os.environ.get("SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP")
-    if env_tm is not None:
-        tm_first = _bool_from_config(env_tm, default=tm_first)
-    if env_dedup is not None:
-        dedup = _bool_from_config(env_dedup, default=dedup)
+    mode = str(
+        context.get("_spd_development_optimization_contract")
+        or snapshot.get("_spd_development_optimization_contract")
+        or "PRODUCT_ALWAYS_ON_V1"
+    )
+    if os.environ.get("SPLIT_PROBE_EXPERIMENTAL_TM_FIRST") is not None or os.environ.get(
+        "SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP"
+    ) is not None:
+        raise ValueError("Environment-variable optimization overrides are not supported")
+    if mode == "DEVELOPMENT_BASELINE_ONLY":
+        tm_first = False
+        dedup = False
+    elif mode == "PRODUCT_ALWAYS_ON_V1":
+        tm_first = True
+        dedup = True
+    else:
+        raise ValueError(f"Invalid optimization contract mode: {mode!r}")
     return {
-        "schema": "SPD_EXPERIMENTAL_OPTIMIZATION_FLAGS_V1",
+        "schema": "SPD_OPTIMIZATION_CONTRACT_V2",
+        "contract": mode,
+        "product_default": "ALWAYS_ON",
         "tm_first_preblast": tm_first,
         "blast_query_dedup": dedup,
-        "defaults": {"tm_first_preblast": False, "blast_query_dedup": False},
+        "defaults": {"tm_first_preblast": True, "blast_query_dedup": True},
         "sources": {
-            "run_context": bool(configured),
-            "env_tm_first": env_tm is not None,
-            "env_blast_dedup": env_dedup is not None,
+            "run_context": mode != "PRODUCT_ALWAYS_ON_V1",
+            "env_tm_first": False,
+            "env_blast_dedup": False,
         },
     }
 
@@ -557,7 +567,6 @@ def _cleanup_success_intermediates(output_dir: Path) -> dict[str, list[str]]:
         "targets.fasta",
         "setup_preview.txt",
         "split_probe_anchor_groups.tsv",
-        "split_probe_children.tsv",
         "split_probe_candidates.fasta",
         "split_probe_candidate_summary.json",
         "bowtie2_tile_screen.fasta",
@@ -567,7 +576,6 @@ def _cleanup_success_intermediates(output_dir: Path) -> dict[str, list[str]]:
         "tile_bowtie_screen_summary.json",
         "bowtie2_result_summary.json",
         "bowtie2_stderr.log",
-        "blast_short_shortest_screen.fasta",
         "blast_short_shortest_raw.tsv",
         "blast_short_shortest_stderr.log",
         "blast_short_longest_screen.fasta",
@@ -581,7 +589,6 @@ def _cleanup_success_intermediates(output_dir: Path) -> dict[str, list[str]]:
         "half_blast_screen_summary.json",
         "blast_short_result_summary.json",
         "candidate_eval.tsv",
-        "candidate_eval_summary.json",
         "candidate_primer3_eval.tsv",
         "candidate_primer3_summary.json",
     ]
@@ -601,7 +608,13 @@ def _cleanup_success_intermediates(output_dir: Path) -> dict[str, list[str]]:
         "worker_phase.json",
         "worker_stdout.log",
         "result_stub.json",
+        "execution_contract.json",
+        "split_probe_children.tsv",
+        "preblast_tm_first.tsv",
+        "preblast_tm_first_summary.json",
+        "blast_short_shortest_screen.fasta",
         "blast_short_shortest_expanded.tsv",
+        "candidate_eval_summary.json",
     ]:
         if (output_dir / name).exists():
             kept.append(name)
@@ -798,6 +811,10 @@ def _initialize_run_db(db_path: Path) -> sqlite3.Connection:
             left_screen_pass INTEGER NOT NULL,
             right_screen_pass INTEGER NOT NULL,
             blast_screen_pass INTEGER NOT NULL,
+            stage_a_tm_eligible INTEGER NOT NULL DEFAULT 1,
+            blast_required INTEGER NOT NULL DEFAULT 1,
+            blast_executed INTEGER NOT NULL DEFAULT 1,
+            screening_state TEXT NOT NULL DEFAULT 'UNKNOWN_LEGACY',
             aggregate_hit_count INTEGER NOT NULL,
             min_mismatch_count INTEGER,
             off_target_risk_flag INTEGER NOT NULL
@@ -982,7 +999,23 @@ def _initialize_run_db(db_path: Path) -> sqlite3.Connection:
             ON search_hit_raw(tool);
         """
     )
+    _ensure_columns(conn, "candidate_eval", {
+        "stage_a_tm_eligible": "INTEGER NOT NULL DEFAULT 1",
+        "blast_required": "INTEGER NOT NULL DEFAULT 1",
+        "blast_executed": "INTEGER NOT NULL DEFAULT 1",
+        "screening_state": "TEXT NOT NULL DEFAULT 'UNKNOWN_LEGACY'",
+    })
+    _ensure_columns(conn, "candidate_primer3_eval", {
+        "screening_state": "TEXT NOT NULL DEFAULT 'UNKNOWN_LEGACY'",
+    })
     return conn
+
+
+def _ensure_columns(conn: sqlite3.Connection, table: str, columns: dict[str, str]) -> None:
+    existing = {str(row[1]) for row in conn.execute(f"PRAGMA table_info({table})")}
+    for name, ddl in columns.items():
+        if name not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
 
 
 def _seed_text(row: dict[str, object], key: str, *, allow_empty: bool = False) -> str:
@@ -1558,6 +1591,60 @@ def _record_run_identity_provenance(
     )
 
 
+def _write_execution_contract(
+    output_dir: Path,
+    *,
+    run_id: str,
+    run_context: dict[str, object],
+    candidate_eval_rows: list[dict[str, object]],
+) -> Path:
+    stage_state_counts: dict[str, int] = {}
+    for row in candidate_eval_rows:
+        state = str(row.get("screening_state") or row.get("blast_screen_status") or "UNKNOWN_LEGACY")
+        stage_state_counts[state] = stage_state_counts.get(state, 0) + 1
+    identity = json.loads((output_dir / "run_identity.json").read_text())
+    payload = {
+        "schema": "SPD_EXECUTION_CONTRACT_V2",
+        "run_id": run_id,
+        "trust_boundary": (
+            "Verifies consistency among manifest-bound execution artifacts; "
+            "does not authenticate an attacker who can rewrite all artifacts and trust anchors."
+        ),
+        "request_identity": _safe_file_identity(output_dir / "run_context.json"),
+        "optimization_contract": _optimization_flags(run_context),
+        "source_identity": {
+            "git_commit": identity.get("git_commit"),
+            "git_tree": identity.get("git_tree"),
+            "git_dirty_state": identity.get("git_dirty_state"),
+            "executed_source_digest": identity.get("executed_source_digest"),
+        },
+        "stage_a_input": _safe_file_identity(output_dir / "split_probe_children.tsv"),
+        "stage_a_output": {
+            "tsv": _safe_file_identity(output_dir / "preblast_tm_first.tsv"),
+            "summary": _safe_file_identity(output_dir / "preblast_tm_first_summary.json"),
+        },
+        "blast_query_ownership": {
+            "query_fasta": _safe_file_identity(output_dir / "blast_short_shortest_screen.fasta"),
+            "decisions": _safe_file_identity(output_dir / "blast_locus_decisions.json"),
+            "raw_search_evidence": _safe_file_identity(output_dir / "raw_search_evidence.json"),
+        },
+        "candidate_screening_state": {
+            "table": "candidate_eval",
+            "allowed_states": [
+                "NOT_SCREENED_TM_INELIGIBLE",
+                "SCREENED_PASS",
+                "SCREENED_REJECT",
+                "NOT_SCREENED_OTHER",
+                "UNKNOWN_LEGACY",
+            ],
+            "counts": stage_state_counts,
+        },
+    }
+    path = output_dir / "execution_contract.json"
+    atomic_json(path, payload)
+    return path
+
+
 def _record_tool_identity_provenance(
     conn: sqlite3.Connection,
     *,
@@ -2078,9 +2165,12 @@ def _record_candidate_trace_provenance(
         subset = subset_by_candidate.get(candidate_id, {})
         filter_decision = "accepted_for_display" if subset else "not_selected_for_display"
         reasons = []
+        screening_state = str(row.get("screening_state") or row.get("blast_screen_status") or "UNKNOWN_LEGACY")
         if int(row.get("tile_screen_pass", 0) or 0) == 0:
             reasons.append("tile_screen_reject")
-        if int(row.get("blast_screen_pass", 0) or 0) == 0:
+        if screening_state == "NOT_SCREENED_TM_INELIGIBLE":
+            reasons.append("tm_first_ineligible_not_blast_screened")
+        elif int(row.get("blast_screen_pass", 0) or 0) == 0:
             reasons.append("blast_screen_reject")
         rows.append(
             (
@@ -2097,6 +2187,10 @@ def _record_candidate_trace_provenance(
                     "left_shortest_hit_count": row.get("left_shortest_hit_count"),
                     "right_shortest_hit_count": row.get("right_shortest_hit_count"),
                     "blast_screen_pass": row.get("blast_screen_pass"),
+                    "screening_state": screening_state,
+                    "stage_a_tm_eligible": row.get("stage_a_tm_eligible"),
+                    "blast_required": row.get("blast_required"),
+                    "blast_executed": row.get("blast_executed"),
                     "policy": F5_EXACT_COMPAT_POLICY_VERSION,
                     "on_target_attribution": "ON_TARGET_UNRESOLVED",
                     "on_target_required": False,
@@ -2229,8 +2323,13 @@ def _build_candidate_eval_rows(
         min_mismatch_count = None
 
         blast_screen_status = "NOT_SCREENED_TM_INELIGIBLE" if tm_first_rejected else (
-            "SCREENED" if screening_complete == 1 else "NOT_SCREENED"
+            "SCREENED_PASS" if blast_screen_pass == 1 else (
+                "SCREENED_REJECT" if screening_complete == 1 else "NOT_SCREENED_OTHER"
+            )
         )
+        stage_a_tm_eligible = 0 if tm_first_rejected else 1
+        blast_required = 0 if tm_first_rejected else int(screening_eligible == 1 and tile_screen_pass == 1)
+        blast_executed = 0 if tm_first_rejected else int(screening_complete == 1)
 
         if tm_first_rejected:
             aggregate_hit_count = max(tile_hit_count, 0)
@@ -2266,6 +2365,10 @@ def _build_candidate_eval_rows(
                 "right_screen_pass": right_screen_pass,
                 "blast_screen_pass": blast_screen_pass,
                 "blast_screen_status": blast_screen_status,
+                "screening_state": blast_screen_status,
+                "stage_a_tm_eligible": stage_a_tm_eligible,
+                "blast_required": blast_required,
+                "blast_executed": blast_executed,
                 "aggregate_hit_count": aggregate_hit_count,
                 "min_mismatch_count": min_mismatch_count,
                 "off_target_risk_flag": off_target_risk_flag,
@@ -2292,14 +2395,33 @@ def _insert_candidate_eval_rows(
     *,
     standalone: bool = False,
 ) -> None:
-    for row in eval_rows:
+    normalized_rows = [dict(row) for row in eval_rows]
+    for row in normalized_rows:
+        if "screening_state" not in row:
+            if row.get("blast_screen_status") == "NOT_SCREENED_TM_INELIGIBLE":
+                row["screening_state"] = "NOT_SCREENED_TM_INELIGIBLE"
+            elif row.get("screening_complete") == 1:
+                row["screening_state"] = "SCREENED_PASS" if row.get("blast_screen_pass") == 1 else "SCREENED_REJECT"
+            elif row.get("screening_complete") == 0:
+                row["screening_state"] = "NOT_SCREENED_OTHER"
+            else:
+                row["screening_state"] = "UNKNOWN_LEGACY"
+        row.setdefault("blast_screen_status", row["screening_state"])
+        row.setdefault("stage_a_tm_eligible", 0 if row["screening_state"] == "NOT_SCREENED_TM_INELIGIBLE" else 1)
+        row.setdefault(
+            "blast_required",
+            0 if row["screening_state"] == "NOT_SCREENED_TM_INELIGIBLE"
+            else int(row.get("screening_eligible") == 1 and row.get("tile_screen_pass") == 1),
+        )
+        row.setdefault("blast_executed", 0 if row["screening_state"] == "NOT_SCREENED_TM_INELIGIBLE" else int(row.get("screening_complete") == 1))
         _writer_text(row, 'candidate_id', 'target_id', 'anchor_id')
         _writer_identity(conn, row, candidate=True, standalone=standalone)
         for key in ('left_len_nt', 'right_len_nt'):
             _writer_int(row, key, minimum=1)
         for key in ('pass_cheap', 'pass_pair', 'screening_eligible', 'screening_complete',
                     'tile_screen_pass', 'left_screen_pass', 'right_screen_pass',
-                    'blast_screen_pass', 'off_target_risk_flag'):
+                    'blast_screen_pass', 'stage_a_tm_eligible', 'blast_required',
+                    'blast_executed', 'off_target_risk_flag'):
             _writer_int(row, key, maximum=1)
         for key in ('bowtie_hit_count', 'bowtie_full_length_hit_count',
                     'left_safe_max_len_nt', 'right_safe_max_len_nt', 'aggregate_hit_count'):
@@ -2316,6 +2438,9 @@ def _insert_candidate_eval_rows(
             raise ValueError('Inconsistent candidate BLAST decision')
         aggregate = row['bowtie_hit_count']
         risk = 0
+        state = str(row.get("screening_state") or row.get("blast_screen_status") or "UNKNOWN_LEGACY")
+        if state not in {"NOT_SCREENED_TM_INELIGIBLE", "SCREENED_PASS", "SCREENED_REJECT", "NOT_SCREENED_OTHER", "UNKNOWN_LEGACY"}:
+            raise ValueError(f"Invalid candidate screening state: {state}")
         if row.get('blast_screen_status') == "NOT_SCREENED_TM_INELIGIBLE":
             aggregate = row['bowtie_hit_count']
             risk = 0
@@ -2350,11 +2475,15 @@ def _insert_candidate_eval_rows(
             left_screen_pass,
             right_screen_pass,
             blast_screen_pass,
+            stage_a_tm_eligible,
+            blast_required,
+            blast_executed,
+            screening_state,
             aggregate_hit_count,
             min_mismatch_count,
             off_target_risk_flag
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
             (
@@ -2379,11 +2508,15 @@ def _insert_candidate_eval_rows(
                 row["left_screen_pass"],
                 row["right_screen_pass"],
                 row["blast_screen_pass"],
+                row["stage_a_tm_eligible"],
+                row["blast_required"],
+                row["blast_executed"],
+                row.get("screening_state", row.get("blast_screen_status", "UNKNOWN_LEGACY")),
                 row["aggregate_hit_count"],
                 row["min_mismatch_count"],
                 row["off_target_risk_flag"],
             )
-            for row in eval_rows
+            for row in normalized_rows
         ],
     )
 
@@ -2415,6 +2548,10 @@ def _write_candidate_eval_tsv(path: Path, eval_rows: list[dict[str, object]]) ->
                 "right_screen_pass",
                 "blast_screen_pass",
                 "blast_screen_status",
+                "stage_a_tm_eligible",
+                "blast_required",
+                "blast_executed",
+                "screening_state",
                 "aggregate_hit_count",
                 "min_mismatch_count",
                 "off_target_risk_flag",
@@ -2443,7 +2580,11 @@ def _write_candidate_eval_tsv(path: Path, eval_rows: list[dict[str, object]]) ->
                     row["left_screen_pass"],
                     row["right_screen_pass"],
                     row["blast_screen_pass"],
-                    row.get("blast_screen_status", "SCREENED" if row.get("screening_complete") else "NOT_SCREENED"),
+                    row.get("blast_screen_status", "UNKNOWN_LEGACY"),
+                    row.get("stage_a_tm_eligible", ""),
+                    row.get("blast_required", ""),
+                    row.get("blast_executed", ""),
+                    row.get("screening_state", row.get("blast_screen_status", "UNKNOWN_LEGACY")),
                     row["aggregate_hit_count"],
                     row["min_mismatch_count"],
                     row["off_target_risk_flag"],
@@ -2674,6 +2815,7 @@ def _build_candidate_primer3_rows(
             "anchor_id": str(eval_row["anchor_id"]),
             "pair_scope": "within_candidate_only",
             "screen_pass": screen_pass,
+            "screening_state": str(eval_row.get("screening_state") or eval_row.get("blast_screen_status") or "UNKNOWN_LEGACY"),
             "eval_status": "skipped_screen_fail",
             "eval_message": "Skipped Primer3 because candidate failed blast_screen_pass.",
             "primer3_profile_id": primer3_profile_id,
@@ -2945,9 +3087,9 @@ def _insert_candidate_primer3_rows(conn: sqlite3.Connection, rows: list[dict[str
 
 
 def _insert_candidate_primer3_values(conn, rows):
-    conn.executemany(
-        """
-        INSERT INTO candidate_primer3_eval (
+    columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(candidate_primer3_eval)")}
+    has_screening_state = "screening_state" in columns
+    column_sql = """
             candidate_id,
             target_id,
             anchor_id,
@@ -2975,11 +3117,22 @@ def _insert_candidate_primer3_values(conn, rows):
             primer3_penalty,
             primer3_metrics_valid,
             primer3_tm_valid
+    """
+    placeholders = "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?"
+    if has_screening_state:
+        column_sql += ",\n            screening_state"
+        placeholders += ", ?"
+    conn.executemany(
+        f"""
+        INSERT INTO candidate_primer3_eval (
+            {column_sql}
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ({placeholders})
         """,
         [
-            (
+            tuple(
+                list(
+                    (
                 row["candidate_id"], row["target_id"], row["anchor_id"], row["pair_scope"], row["screen_pass"],
                 row["eval_status"], row["eval_message"], row["primer3_profile_id"], row["adaptor_5p_asset_id"], row["adaptor_3p_asset_id"],
                 row["left_probe_seq"], row["right_probe_seq"], row["left_augmented_seq"], row["right_augmented_seq"],
@@ -2988,6 +3141,9 @@ def _insert_candidate_primer3_values(conn, rows):
                 row["primer3_penalty"],
                 row.get("primer3_metrics_valid"),
                 row.get("primer3_tm_valid"),
+                    )
+                )
+                + ([row.get("screening_state", "UNKNOWN_LEGACY")] if has_screening_state else [])
             )
             for row in rows
         ],
@@ -4283,6 +4439,7 @@ def _deduplicate_exact_blast_query_records(
         "unique_query_count": len(unique_records),
         "duplicate_query_count": duplicate_query_count,
         "deduplicated": duplicate_query_count > 0,
+        "sequence_by_query": {str(query): str(sequence) for query, sequence in records},
     }
     return unique_records, representative_by_query, summary
 
@@ -4588,6 +4745,7 @@ def _representative_blast_screen(
             "unique_query_count": len(records),
             "duplicate_query_count": 0,
             "deduplicated": False,
+            "sequence_by_query": {str(query): str(sequence) for query, sequence in records},
         }
     query_path = output_dir / "blast_short_shortest_screen.fasta"
     raw_path = output_dir / "blast_short_shortest_raw.tsv"
@@ -6171,6 +6329,7 @@ def main() -> int:
 
     conn: sqlite3.Connection | None = None
     run_context: dict = {}
+    candidate_eval_rows: list[dict[str, object]] = []
     removed_artifacts: set[str] = set()
     begin_finalization(output_dir)
     capture_token = TOOL_CAPTURE_ROOT.set(output_dir)
@@ -7162,6 +7321,18 @@ def main() -> int:
                         artifact_role="blast_locus_decisions", path=output_dir / "blast_locus_decisions.json",
                     )
                 _reconcile_retained_evidence(conn, output_dir, removed_artifacts)
+                if current_phase == "completed" and run_context and candidate_eval_rows:
+                    execution_contract_path = _write_execution_contract(
+                        output_dir,
+                        run_id=run_id,
+                        run_context=run_context,
+                        candidate_eval_rows=candidate_eval_rows,
+                    )
+                    _record_file_manifest(
+                        conn, run_id=run_id, output_dir=output_dir,
+                        artifact_role="execution_contract", path=execution_contract_path,
+                        storage_class="verification_contract", retention_policy="required",
+                    )
                 _checkpoint_run_db(conn)
             finally:
                 conn.close()

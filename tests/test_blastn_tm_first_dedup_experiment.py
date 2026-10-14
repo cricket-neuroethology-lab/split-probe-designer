@@ -77,7 +77,7 @@ class ExactBlastDeduplicationTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="spd_blast_dedup_") as tmp_dir:
             output_dir = Path(tmp_dir)
-            with patch.dict("os.environ", {"SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP": "1"}), patch.object(
+            with patch.object(
                 worker, "_run_blast_short", side_effect=fake_run_blast_short
             ), patch.object(
                 worker,
@@ -103,7 +103,7 @@ class ExactBlastDeduplicationTests(unittest.TestCase):
         self.assertEqual(raw_text, original_raw)
         self.assertEqual(expanded_raw_rows, 2)
 
-    def test_environment_switch_disables_dedup_for_baseline_mode(self) -> None:
+    def test_development_contract_disables_dedup_for_isolated_baseline_mode(self) -> None:
         half_screen_rows = [
             {
                 "half_group_id": "A__L",
@@ -133,7 +133,7 @@ class ExactBlastDeduplicationTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="spd_blast_no_dedup_") as tmp_dir:
             output_dir = Path(tmp_dir)
-            with patch.dict("os.environ", {}, clear=True), patch.object(
+            with patch.object(
                 worker,
                 "_run_blast_short",
                 side_effect=fake_run_blast_short,
@@ -144,17 +144,23 @@ class ExactBlastDeduplicationTests(unittest.TestCase):
                     blast_defaults={"perc_identity": 100, "qcov_hsp_perc": 100, "max_qualifying_loci": 1},
                     output_dir=output_dir,
                     half_screen_rows=half_screen_rows,
+                    run_context={"_spd_development_optimization_contract": "DEVELOPMENT_BASELINE_ONLY"},
                 )
 
         self.assertEqual(summary["query_deduplication"]["policy"], "DISABLED_EXPERIMENTAL_BASELINE")
         self.assertEqual(summary["query_count"], 2)
         self.assertEqual(summary["unique_blast_query_count"], 2)
 
-    def test_environment_switch_explicitly_enables_dedup(self) -> None:
-        with patch.dict("os.environ", {"SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP": "1"}):
-            self.assertTrue(worker._experimental_blast_dedup_enabled())
-        with patch.dict("os.environ", {}, clear=True):
-            self.assertFalse(worker._experimental_blast_dedup_enabled())
+    def test_product_contract_enables_dedup_and_rejects_environment_override(self) -> None:
+        self.assertTrue(worker._experimental_blast_dedup_enabled())
+        self.assertFalse(
+            worker._experimental_blast_dedup_enabled(
+                {"_spd_development_optimization_contract": "DEVELOPMENT_BASELINE_ONLY"}
+            )
+        )
+        with patch.dict("os.environ", {"SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP": "0"}):
+            with self.assertRaisesRegex(ValueError, "Environment-variable optimization overrides"):
+                worker._experimental_blast_dedup_enabled()
 
 
 class TmFirstPredicateTests(unittest.TestCase):
@@ -248,7 +254,7 @@ class TmFirstPredicateTests(unittest.TestCase):
                 "tm_error_count": 0,
             }
 
-        with patch.dict("os.environ", {"SPLIT_PROBE_EXPERIMENTAL_TM_FIRST": "1"}), patch.object(
+        with patch.object(
             worker,
             "_calculate_direct_arm_tms",
             side_effect=fake_direct_tms,

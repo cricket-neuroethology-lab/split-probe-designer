@@ -219,6 +219,33 @@ def verify_retained_search_evidence(
         raise ProvenanceError("Invalid raw search evidence sidecar")
 
     from split_probe_designer.jobs.blast_loci import assess as assess_blast_loci
+
+    def _parse_blast_row(fields: list[str], line_number: int) -> dict[str, object]:
+        if len(fields) != 13:
+            raise ProvenanceError(f"Malformed retained BLAST row {line_number}")
+        try:
+            return {
+                "target_id": fields[0], "reference_name": fields[1],
+                "start_1based": int(fields[2]), "end_1based": int(fields[3]),
+                "strand": fields[4], "alignment_length": int(fields[5]),
+                "percent_identity": float(fields[6]), "mismatch_count": int(fields[7]),
+                "gapopen_count": int(fields[8]), "query_start_1based": int(fields[9]),
+                "query_end_1based": int(fields[10]), "evalue": fields[11],
+                "bitscore": float(fields[12]),
+            }
+        except ValueError as exc:
+            raise ProvenanceError(f"Malformed retained BLAST value {line_number}") from exc
+
+    def _read_blast_tsv(path: Path) -> list[dict[str, object]]:
+        rows = []
+        with path.open("r", encoding="utf-8", newline="") as stream:
+            for line_number, text in enumerate(stream, start=1):
+                text = text.rstrip("\n")
+                if not text:
+                    continue
+                rows.append(_parse_blast_row(text.split("\t"), line_number))
+        return rows
+
     for entry in payload["entries"]:
         if not isinstance(entry, dict):
             raise ProvenanceError("Invalid raw search evidence entry")
@@ -259,20 +286,7 @@ def verify_retained_search_evidence(
                         hit_query_ids.add(fields[0])
                         bowtie_counts[fields[0]] = bowtie_counts.get(fields[0], 0) + 1
                     elif entry.get("tool_name") == "blastn":
-                        if len(fields) != 13:
-                            raise ProvenanceError(f"Malformed retained BLAST row {line_number}")
-                        try:
-                            hit = {
-                                "target_id": fields[0], "reference_name": fields[1],
-                                "start_1based": int(fields[2]), "end_1based": int(fields[3]),
-                                "strand": fields[4], "alignment_length": int(fields[5]),
-                                "percent_identity": float(fields[6]), "mismatch_count": int(fields[7]),
-                                "gapopen_count": int(fields[8]), "query_start_1based": int(fields[9]),
-                                "query_end_1based": int(fields[10]), "evalue": fields[11],
-                                "bitscore": float(fields[12]),
-                            }
-                        except ValueError as exc:
-                            raise ProvenanceError(f"Malformed retained BLAST value {line_number}") from exc
+                        hit = _parse_blast_row(fields, line_number)
                         record_count += 1
                         hit_query_ids.add(fields[0])
                         blast_hits.append(hit)
@@ -301,11 +315,26 @@ def verify_retained_search_evidence(
                 representative_by_query = dedup.get("representative_by_query")
                 if not isinstance(representative_by_query, dict):
                     raise ProvenanceError("Deduplicated BLAST evidence is missing representative mapping")
+                sequence_by_query = dedup.get("sequence_by_query")
+                if not isinstance(sequence_by_query, dict):
+                    raise ProvenanceError("Deduplicated BLAST evidence is missing query sequences")
                 aliases_by_representative: dict[str, list[str]] = {}
                 for query_id, representative in representative_by_query.items():
                     if not isinstance(query_id, str) or not isinstance(representative, str):
                         raise ProvenanceError("Invalid deduplicated BLAST representative mapping")
+                    if query_id not in query_lengths:
+                        raise ProvenanceError("Deduplicated BLAST mapping references an unknown query")
+                    if representative not in query_lengths:
+                        raise ProvenanceError("Deduplicated BLAST representative is not an original query")
+                    query_seq = sequence_by_query.get(query_id)
+                    representative_seq = sequence_by_query.get(representative)
+                    if not isinstance(query_seq, str) or not isinstance(representative_seq, str):
+                        raise ProvenanceError("Deduplicated BLAST mapping lacks query sequence identity")
+                    if query_seq != representative_seq:
+                        raise ProvenanceError("Deduplicated BLAST alias sequence mismatch")
                     aliases_by_representative.setdefault(representative, []).append(query_id)
+                if set(representative_by_query) != set(query_lengths):
+                    raise ProvenanceError("Deduplicated BLAST mapping does not cover every query")
                 expanded_hits = []
                 for hit in blast_hits:
                     representative = str(hit["target_id"])
@@ -328,6 +357,8 @@ def verify_retained_search_evidence(
                         "size_bytes": derived_identity.get("size_bytes"),
                     }:
                         raise ProvenanceError("Derived expanded BLAST artifact identity mismatch")
+                    if _read_blast_tsv(contained_path(root, derived_name)) != expanded_hits:
+                        raise ProvenanceError("Derived expanded BLAST artifact does not reconstruct from raw mapping")
                 observed = assess_blast_loci(expanded_hits, query_lengths, entry.get("parameters") or {})
             else:
                 observed = assess_blast_loci(blast_hits, query_lengths, entry.get("parameters") or {})
@@ -394,6 +425,36 @@ def verify_scientific_database(
             raise ProvenanceError("Scientific database run identity mismatch")
         if identities[0]["provenance_schema_version"] != "F6_PROVENANCE_V1":
             return "LEGACY_PARENT_UNKNOWN"
+        if "candidate_eval" in tables:
+            state_columns = {row[1] for row in conn.execute("PRAGMA table_info(candidate_eval)")}
+            required_state_columns = {
+                "stage_a_tm_eligible", "blast_required", "blast_executed", "screening_state",
+            }
+            if required_state_columns <= state_columns:
+                allowed_states = {
+                    "NOT_SCREENED_TM_INELIGIBLE",
+                    "SCREENED_PASS",
+                    "SCREENED_REJECT",
+                    "NOT_SCREENED_OTHER",
+                    "UNKNOWN_LEGACY",
+                }
+                for row in conn.execute(
+                    "SELECT candidate_id,screening_state,stage_a_tm_eligible,blast_required,"
+                    "blast_executed,blast_screen_pass,off_target_risk_flag FROM candidate_eval"
+                ):
+                    state = row["screening_state"]
+                    if state not in allowed_states:
+                        raise ProvenanceError("Invalid persisted candidate screening state")
+                    if state == "NOT_SCREENED_TM_INELIGIBLE":
+                        if (row["stage_a_tm_eligible"], row["blast_required"], row["blast_executed"],
+                                row["off_target_risk_flag"]) != (0, 0, 0, 0):
+                            raise ProvenanceError("Tm-ineligible candidate state contradicts screening fields")
+                    elif state == "SCREENED_PASS" and row["blast_screen_pass"] != 1:
+                        raise ProvenanceError("SCREENED_PASS candidate has failing BLAST pass flag")
+                    elif state == "SCREENED_REJECT" and row["blast_screen_pass"] != 0:
+                        raise ProvenanceError("SCREENED_REJECT candidate has passing BLAST pass flag")
+            else:
+                pass
 
         parents = {
             row["candidate_id"]: (row["target_id"], row["anchor_id"])
@@ -465,6 +526,64 @@ def verify_scientific_database(
         context = json.loads((root / "run_context.json").read_text()) if (root / "run_context.json").is_file() else {}
         r5 = verify_persisted(root, conn, context, run_id)
         return r5 if r5 != "LEGACY_RC2_UNCHANGED" else "VERIFIED"
+
+
+def verify_execution_contract(root: Path, *, run_id: str, artifacts: set[str], run_status: str) -> str:
+    if run_status != "completed":
+        return "NOT_APPLICABLE_FAILED_RUN"
+    name = "execution_contract.json"
+    if name not in artifacts or not (root / name).is_file():
+        identity_path = root / "run_identity.json"
+        if identity_path.is_file():
+            identity = json.loads(identity_path.read_text())
+            flags = identity.get("optimization_flags")
+            if isinstance(flags, dict) and flags.get("schema") == "SPD_OPTIMIZATION_CONTRACT_V2":
+                raise ProvenanceError("Completed optimized run is missing execution contract")
+        return "LEGACY_OR_NOT_RECORDED"
+    payload = json.loads((root / name).read_text())
+    if payload.get("schema") != "SPD_EXECUTION_CONTRACT_V2" or payload.get("run_id") != run_id:
+        raise ProvenanceError("Invalid execution contract identity")
+    optimization = payload.get("optimization_contract")
+    if not isinstance(optimization, dict):
+        raise ProvenanceError("Execution contract lacks optimization contract")
+    if (optimization.get("schema") != "SPD_OPTIMIZATION_CONTRACT_V2"
+            or optimization.get("contract") != "PRODUCT_ALWAYS_ON_V1"
+            or optimization.get("tm_first_preblast") is not True
+            or optimization.get("blast_query_dedup") is not True):
+        raise ProvenanceError("Execution contract is not product always-on")
+    identities = {
+        "request_identity": "run_context.json",
+        "stage_a_input": "split_probe_children.tsv",
+    }
+    for key, artifact in identities.items():
+        recorded = payload.get(key)
+        if not isinstance(recorded, dict) or file_identity(contained_path(root, artifact)) != {
+            "sha256": recorded.get("sha256"), "size_bytes": recorded.get("size_bytes")
+        }:
+            raise ProvenanceError(f"Execution contract {key} identity mismatch")
+    stage_a = payload.get("stage_a_output")
+    if not isinstance(stage_a, dict):
+        raise ProvenanceError("Execution contract lacks Stage A output identity")
+    for key, artifact in (("tsv", "preblast_tm_first.tsv"), ("summary", "preblast_tm_first_summary.json")):
+        recorded = stage_a.get(key)
+        if not isinstance(recorded, dict) or file_identity(contained_path(root, artifact)) != {
+            "sha256": recorded.get("sha256"), "size_bytes": recorded.get("size_bytes")
+        }:
+            raise ProvenanceError(f"Execution contract Stage A {key} identity mismatch")
+    ownership = payload.get("blast_query_ownership")
+    if not isinstance(ownership, dict):
+        raise ProvenanceError("Execution contract lacks BLAST query ownership")
+    for key, artifact in (
+        ("query_fasta", "blast_short_shortest_screen.fasta"),
+        ("decisions", "blast_locus_decisions.json"),
+        ("raw_search_evidence", "raw_search_evidence.json"),
+    ):
+        recorded = ownership.get(key)
+        if not isinstance(recorded, dict) or file_identity(contained_path(root, artifact)) != {
+            "sha256": recorded.get("sha256"), "size_bytes": recorded.get("size_bytes")
+        }:
+            raise ProvenanceError(f"Execution contract BLAST ownership {key} mismatch")
+    return "VERIFIED"
 
 
 def finalize_run(root: Path, *, run_id: str, status: str) -> Path:
@@ -550,6 +669,12 @@ def _verify_run_science(root: Path) -> dict:
             artifacts=names,
             run_status=payload['run_status'],
         )
+        execution_contract_status = verify_execution_contract(
+            root,
+            run_id=payload['run_id'],
+            artifacts=names,
+            run_status=payload['run_status'],
+        )
         # Completed R5 evidence must never fall through weaker legacy/unknown
         # assurance when ancestry tables, declarations or schema tags disappear.
         if payload['run_status']=='completed':
@@ -589,6 +714,7 @@ def _verify_run_science(root: Path) -> dict:
             "primer3_diagnostics": diagnostic_status,
             "retained_search_evidence": retained_search_status,
             "scientific_database": scientific_status,
+            "execution_contract": execution_contract_status,
             "verification_scope": "manifest-listed bytes; not authenticity"}
 
 

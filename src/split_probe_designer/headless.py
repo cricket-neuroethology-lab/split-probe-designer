@@ -48,10 +48,16 @@ def optimization_flags(request):
  raw=request.get('experimental_optimization',request.get('optimization_flags',{}))
  if raw is None:raw={}
  if type(raw) is not dict:raise ValueError('INVALID_OPTIMIZATION_FLAGS')
- return dict(schema='SPD_EXPERIMENTAL_OPTIMIZATION_FLAGS_V1',
-             tm_first_preblast=_bool_flag(raw.get('tm_first_preblast'),False),
-             blast_query_dedup=_bool_flag(raw.get('blast_query_dedup'),False),
-             defaults=dict(tm_first_preblast=False,blast_query_dedup=False))
+ if raw:
+  tm=_bool_flag(raw.get('tm_first_preblast'),True)
+  dedup=_bool_flag(raw.get('blast_query_dedup'),True)
+  if not tm or not dedup:raise ValueError('OPTIMIZATION_CONTRACT_ALWAYS_ON')
+ return dict(schema='SPD_OPTIMIZATION_CONTRACT_V2',
+             contract='PRODUCT_ALWAYS_ON_V1',
+             product_default='ALWAYS_ON',
+             tm_first_preblast=True,
+             blast_query_dedup=True,
+             defaults=dict(tm_first_preblast=True,blast_query_dedup=True))
 
 def validate_request(value):
  if value.get('schema')!=SCHEMA:raise ValueError('INVALID_REQUEST_SCHEMA')
@@ -126,6 +132,7 @@ def execute(request,workspace,attempt_id,timeout=600):
   if sys.platform not in ('linux','darwin'):raise ValueError('OWNED_EXECUTION_UNAVAILABLE')
   if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}',attempt_id):raise ValueError('INVALID_ATTEMPT_ID')
   if type(timeout) not in (int,float) or not math.isfinite(timeout) or timeout<=0:raise ValueError('INVALID_TIMEOUT')
+  if os.environ.get('SPLIT_PROBE_EXPERIMENTAL_TM_FIRST') is not None or os.environ.get('SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP') is not None:raise ValueError('ENV_OPTIMIZATION_OVERRIDE_NOT_SUPPORTED')
   records=validate_request(request);_owned_parent(workspace.parent)
   if workspace.exists() or workspace.is_symlink():raise FileExistsError('ATTEMPT_WORKSPACE_COLLISION')
   workspace.mkdir(mode=0o700);owned=True;phase='preparation';status['package_sha256']=package_identity()['sha256']
@@ -135,8 +142,7 @@ def execute(request,workspace,attempt_id,timeout=600):
   prep=dict(request['preparation']);prep.update(targets=records,asset_db_path=str(asset),history_db_path=str(history));prepared=prepare_run(PreparationRequest(**prep),root,run_id=attempt_id);register_prepared_run(prepared,annotation_rows=prepared.request.target_annotations)
   flags=optimization_flags(request)
   env=dict(os.environ,PYTHONNOUSERSITE='1',PYTHONDONTWRITEBYTECODE='1',PYTHONPATH=str(Path(__file__).resolve().parent.parent),SPLIT_PROBE_WORKER_OWNER_PID=str(os.getpid()))
-  env['SPLIT_PROBE_EXPERIMENTAL_TM_FIRST']='1' if flags['tm_first_preblast'] else '0'
-  env['SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP']='1' if flags['blast_query_dedup'] else '0'
+  env.pop('SPLIT_PROBE_EXPERIMENTAL_TM_FIRST',None);env.pop('SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP',None)
   env['PATH']=os.pathsep.join(dict.fromkeys(str(Path(x['path']).parent) for x in request['tools'].values()))+os.pathsep+env.get('PATH','')
   for name in ('HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_DATA_HOME','TMPDIR'):
    p=workspace/name.lower();p.mkdir(mode=0o700);env[name]=str(p)

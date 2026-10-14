@@ -1,6 +1,7 @@
 import json,tempfile,unittest
 from pathlib import Path
-from split_probe_designer.headless import execute,package_identity,validate_request,verify_completion,ProvenanceError
+from unittest.mock import patch
+from split_probe_designer.headless import execute,optimization_flags,package_identity,validate_request,verify_completion,ProvenanceError
 class HeadlessContractTests(unittest.TestCase):
  def test_invalid_attempt_and_timeout_never_allocate(self):
   with tempfile.TemporaryDirectory() as d:
@@ -14,3 +15,14 @@ class HeadlessContractTests(unittest.TestCase):
    with self.subTest(label=label),self.assertRaises(ProvenanceError):verify_completion(dict(schema='SPD_HEADLESS_STATUS_V1',status=label,worker_exit=0,selected_count=0))
  def test_identity_contains_installed_services_and_resources(self):
   identity=package_identity();names={x[0] for x in identity['resources']};self.assertIn('application/preparation.py',names);self.assertIn('application/native_export.py',names);self.assertIn('db/asset_schema.sql',names);self.assertIn('export/idt_plate/cli.py',names)
+ def test_optimization_contract_is_always_on_and_rejects_disable_request(self):
+  flags=optimization_flags({})
+  self.assertTrue(flags['tm_first_preblast']);self.assertTrue(flags['blast_query_dedup'])
+  self.assertEqual(flags['contract'],'PRODUCT_ALWAYS_ON_V1')
+  with self.assertRaisesRegex(ValueError,'OPTIMIZATION_CONTRACT_ALWAYS_ON'):
+   optimization_flags({'experimental_optimization':{'tm_first_preblast':False,'blast_query_dedup':True}})
+ def test_environment_optimization_override_rejected_before_workspace_allocation(self):
+  with tempfile.TemporaryDirectory() as d,patch.dict('os.environ',{'SPLIT_PROBE_EXPERIMENTAL_TM_FIRST':'0'}):
+   p=Path(d)/'ATTEMPT'
+   result=execute({'schema':'SPD_HEADLESS_REQUEST_V1','package_sha256':'bad'},p,'A',timeout=1)
+   self.assertEqual(result['status'],'BLOCKED');self.assertFalse(p.exists())
