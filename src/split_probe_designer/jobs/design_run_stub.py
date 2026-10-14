@@ -3929,6 +3929,11 @@ def _deduplicate_exact_blast_query_records(
     return unique_records, representative_by_query, summary
 
 
+def _experimental_blast_dedup_enabled() -> bool:
+    raw = str(os.environ.get("SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP", "1") or "").strip().lower()
+    return raw not in {"0", "false", "no", "off", "disabled"}
+
+
 def _expand_blast_hits_to_deduplicated_queries(
     hits: list[dict[str, object]],
     representative_by_query: dict[str, str],
@@ -4193,6 +4198,16 @@ def _representative_blast_screen(
         for length, sequence in sorted(row["length_to_seq"].items())
     ]
     unique_records, representative_by_query, dedup_summary = _deduplicate_exact_blast_query_records(records)
+    if not _experimental_blast_dedup_enabled():
+        unique_records = list(records)
+        representative_by_query = {query: query for query, _sequence in records}
+        dedup_summary = {
+            "policy": "DISABLED_EXPERIMENTAL_BASELINE",
+            "input_query_count": len(records),
+            "unique_query_count": len(records),
+            "duplicate_query_count": 0,
+            "deduplicated": False,
+        }
     query_path = output_dir / "blast_short_shortest_screen.fasta"
     raw_path = output_dir / "blast_short_shortest_raw.tsv"
     stderr_path = output_dir / "blast_short_shortest_stderr.log"

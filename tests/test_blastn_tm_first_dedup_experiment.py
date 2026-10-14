@@ -98,6 +98,53 @@ class ExactBlastDeduplicationTests(unittest.TestCase):
         self.assertEqual({row["query_id"] for row in hit_rows}, {"A__L__LEN4", "B__L__LEN4"})
         self.assertTrue(all(row["safe_max_len_nt"] == 4 for row in rows))
 
+    def test_environment_switch_disables_dedup_for_baseline_mode(self) -> None:
+        half_screen_rows = [
+            {
+                "half_group_id": "A__L",
+                "target_id": "T",
+                "anchor_id": "A",
+                "query_side": "L",
+                "length_to_seq": {4: "ACGT"},
+                "shortest_len_nt": 4,
+                "longest_len_nt": 4,
+            },
+            {
+                "half_group_id": "B__L",
+                "target_id": "T",
+                "anchor_id": "B",
+                "query_side": "L",
+                "length_to_seq": {4: "ACGT"},
+                "shortest_len_nt": 4,
+                "longest_len_nt": 4,
+            },
+        ]
+
+        def fake_run_blast_short(*, targets_fasta: Path, out_path: Path, stderr_path: Path, **_kwargs):
+            self.assertEqual(targets_fasta.read_text(encoding="utf-8").count(">"), 2)
+            out_path.write_text("", encoding="utf-8")
+            stderr_path.write_text("", encoding="utf-8")
+            return SimpleNamespace(returncode=0, spd_command=["blastn", "-query", str(targets_fasta)])
+
+        with tempfile.TemporaryDirectory(prefix="spd_blast_no_dedup_") as tmp_dir:
+            output_dir = Path(tmp_dir)
+            with patch.dict("os.environ", {"SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP": "0"}), patch.object(
+                worker,
+                "_run_blast_short",
+                side_effect=fake_run_blast_short,
+            ), patch.object(worker, "_tool_version_capture", return_value={"capture_status": "TEST"}):
+                _rows, _hit_rows, summary = worker._representative_blast_screen(
+                    blastn_executable="/unused/blastn",
+                    blast_db_prefix="/unused/db",
+                    blast_defaults={"perc_identity": 100, "qcov_hsp_perc": 100, "max_qualifying_loci": 1},
+                    output_dir=output_dir,
+                    half_screen_rows=half_screen_rows,
+                )
+
+        self.assertEqual(summary["query_deduplication"]["policy"], "DISABLED_EXPERIMENTAL_BASELINE")
+        self.assertEqual(summary["query_count"], 2)
+        self.assertEqual(summary["unique_blast_query_count"], 2)
+
 
 class TmFirstPredicateTests(unittest.TestCase):
     def test_rejects_only_finite_out_of_range_tm_values(self) -> None:
