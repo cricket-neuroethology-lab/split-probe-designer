@@ -25,6 +25,7 @@ try:
 except ModuleNotFoundError:  # Python 3.10 has no standard TOML parser.
     tomllib = None
 from split_probe_designer.process_ownership import run_owned, install_worker_signal_handlers
+from split_probe_designer.source_identity import runtime_source_identity
 from split_probe_designer.provenance import atomic_json, begin_finalization, finalize_run, run_recorded, TOOL_CAPTURE_ROOT
 from split_probe_designer.jobs.run_snapshot import validate_snapshot
 from split_probe_designer.scientific_contracts import (
@@ -140,56 +141,17 @@ def _git_capture(args: list[str]) -> tuple[str, str]:
 
 
 def _runtime_source_identity() -> dict[str, object]:
-    top, error = _git_capture(["rev-parse", "--show-toplevel"])
-    if error or not top or Path(top).resolve() != _repo_root().resolve():
-        return {"git_commit": "", "git_tree": "", "git_dirty_state": "UNKNOWN",
-                "source_identity_status": "UNAVAILABLE",
-                "capture_errors": [error or "Source root is not the Git repository root"]}
-    commit, commit_error = _git_capture(["rev-parse", "HEAD"])
-    tree, tree_error = _git_capture(["rev-parse", "HEAD^{tree}"])
-    status, status_error = _git_capture(["status", "--porcelain=v1"])
-    dirty_state = "UNKNOWN"
-    if not status_error:
-        dirty_state = "DIRTY" if status.strip() else "CLEAN"
-    capture_errors = [err for err in (commit_error, tree_error, status_error) if err]
+    identity = runtime_source_identity()
+    identity["source_identity_scheme"] = identity.pop("schema")
     return {
-        "git_commit": commit,
-        "git_tree": tree,
-        "git_dirty_state": dirty_state,
-        "source_identity_status": "CAPTURED" if commit and tree and not capture_errors else "PARTIAL",
-        "capture_errors": capture_errors,
+        **identity,
+        "capture_errors": list(identity.get("git_capture_errors") or []),
     }
 
 
 def _executed_source_digest() -> dict[str, object]:
-    """Hash the Python source bytes that this worker can execute from checkout."""
-    root = _repo_root()
-    try:
-        tracked, error = _git_capture(["ls-files", "src", "pyproject.toml", "requirements.txt"])
-        if error:
-            raise RuntimeError(error)
-        rows: list[list[str]] = []
-        for name in tracked.splitlines():
-            path = root / name
-            if path.is_file() and not path.is_symlink():
-                rows.append([name, _file_sha256(path)])
-        digest = _sha256_text(_json_text(rows))
-        return {
-            "schema": "SPD_EXECUTED_SOURCE_DIGEST_V1",
-            "sha256": digest,
-            "file_count": len(rows),
-            "files": rows,
-            "capture_status": "CAPTURED",
-        }
-    except Exception as exc:
-        return {
-            "schema": "SPD_EXECUTED_SOURCE_DIGEST_V1",
-            "sha256": "",
-            "file_count": 0,
-            "files": [],
-            "capture_status": "UNAVAILABLE",
-            "capture_error": str(exc),
-        }
+    """Hash the actual imported package bytes in checkout and installed modes."""
+    return dict(runtime_source_identity()["package_digest"])
 
 
 def _bool_from_config(value: object, *, default: bool) -> bool:
@@ -1610,9 +1572,14 @@ def _write_execution_contract(
         "request_identity": _safe_file_identity(output_dir / "run_context.json"),
         "optimization_contract": _optimization_flags(run_context),
         "source_identity": {
+            "schema": identity.get("source_identity_scheme"),
+            "installation_mode": identity.get("installation_mode"),
             "git_commit": identity.get("git_commit"),
             "git_tree": identity.get("git_tree"),
             "git_dirty_state": identity.get("git_dirty_state"),
+            "python_executable": identity.get("python_executable"),
+            "package_metadata": identity.get("package_metadata"),
+            "package_digest": identity.get("package_digest"),
             "executed_source_digest": identity.get("executed_source_digest"),
         },
         "stage_a_input": _safe_file_identity(output_dir / "split_probe_children.tsv"),

@@ -25,9 +25,17 @@ class ResidualCaptureTests(unittest.TestCase):
         )
         write_idt_workbook([assignment], path)
 
-    def test_non_git_source_does_not_claim_parent_repository(self):
-        with patch.object(worker, '_git_capture', return_value=('/unrelated', '')):
-            self.assertEqual(worker._runtime_source_identity()['source_identity_status'], 'UNAVAILABLE')
+    def test_non_git_source_uses_package_identity_without_claiming_git(self):
+        installed = {
+            'installation_mode': 'INSTALLED_PACKAGE', 'git_commit': '', 'git_tree': '',
+            'git_dirty_state': 'NOT_APPLICABLE', 'git_capture_errors': [],
+        }
+        with patch('split_probe_designer.source_identity._checkout_identity', return_value=installed):
+            identity = worker._runtime_source_identity()
+        self.assertEqual(identity['source_identity_status'], 'CAPTURED')
+        self.assertEqual(identity['installation_mode'], 'INSTALLED_PACKAGE')
+        self.assertEqual(identity['git_commit'], '')
+        self.assertTrue(identity['package_digest']['sha256'])
 
     def test_reference_components_exclude_unrelated_prefix_files(self):
         with TemporaryDirectory() as directory:

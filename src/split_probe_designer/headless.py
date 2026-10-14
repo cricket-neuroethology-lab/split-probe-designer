@@ -9,6 +9,7 @@ from split_probe_designer.io._owned_directory import _validate_targets
 from split_probe_designer.db.history_db import initialize_history_db
 from split_probe_designer.provenance import ProvenanceError,atomic_json,verify_run,export_source_identity,file_identity
 from split_probe_designer.process_ownership import process_start_identity,terminate_tree
+from split_probe_designer.source_identity import package_source_digest
 
 SCHEMA='SPD_HEADLESS_REQUEST_V1'
 STATUS_SCHEMA='SPD_HEADLESS_STATUS_V1'
@@ -22,11 +23,9 @@ def digest(path):
  return h.hexdigest()
 
 def package_identity():
- root=Path(__file__).resolve().parent;rows=[]
- for p in sorted(root.rglob('*')):
-  if p.is_file() and not p.is_symlink() and p.suffix in ('.py','.sql','.json') and '__pycache__' not in p.parts:
-   rows.append([str(p.relative_to(root)),digest(p)])
- return dict(schema='SPD_PACKAGE_PAYLOAD_V1',sha256=hashlib.sha256(json.dumps(rows,separators=(',',':')).encode()).hexdigest(),resources=rows,python=sys.executable)
+ payload=package_source_digest()
+ return dict(schema=payload['schema'],sha256=payload['sha256'],resources=payload['files'],
+             python=os.path.abspath(sys.executable))
 
 def _read_object(path):
  p=Path(path)

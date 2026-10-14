@@ -15,6 +15,8 @@ import sqlite3
 from contextvars import ContextVar
 from split_probe_designer.primer3_diagnostics import verify_database
 from split_probe_designer.process_ownership import run_owned
+from split_probe_designer.source_identity import qualified_historical_match, runtime_source_identity
+from split_probe_designer.scientific_contracts import PRIMER3_CHEMISTRY
 
 SCHEMA = "F6_FINAL_BYTES_V1"
 MANIFEST = "provenance_manifest.json"
@@ -237,31 +239,7 @@ def _source_digest_from_installed_package() -> dict[str, object]:
 
 
 def _current_source_trust_anchor() -> dict[str, object]:
-    top, top_error = _git_capture(["rev-parse", "--show-toplevel"])
-    root = _repo_root()
-    if not top_error and top and Path(top).resolve() == root.resolve():
-        commit, commit_error = _git_capture(["rev-parse", "HEAD"])
-        tree, tree_error = _git_capture(["rev-parse", "HEAD^{tree}"])
-        status, status_error = _git_capture(["status", "--porcelain=v1"])
-        digest = _source_digest_from_git()
-        dirty_state = "DIRTY" if status.strip() else "CLEAN"
-        return {
-            "trust_anchor": "CURRENT_CHECKOUT",
-            "git_commit": commit,
-            "git_tree": tree,
-            "git_dirty_state": dirty_state if not status_error else "UNKNOWN",
-            "source_identity_status": "CAPTURED" if commit and tree and not (commit_error or tree_error or status_error) else "PARTIAL",
-            "executed_source_digest": digest,
-        }
-    digest = _source_digest_from_installed_package()
-    return {
-        "trust_anchor": "INSTALLED_PACKAGE_PAYLOAD",
-        "git_commit": "",
-        "git_tree": "",
-        "git_dirty_state": "UNKNOWN",
-        "source_identity_status": digest.get("capture_status", "UNAVAILABLE"),
-        "executed_source_digest": digest,
-    }
+    return runtime_source_identity()
 
 
 def _verify_source_identity_contract(root: Path, payload: dict) -> str:
@@ -280,20 +258,33 @@ def _verify_source_identity_contract(root: Path, payload: dict) -> str:
     if identity.get("optimization_flags") != payload.get("optimization_contract"):
         raise ProvenanceError("SOURCE_IDENTITY_MISMATCH: run_identity optimization flags differ from execution contract")
 
-    anchor = _current_source_trust_anchor()
     digest = recorded.get("executed_source_digest")
     if not isinstance(digest, dict) or digest.get("capture_status") != "CAPTURED" or not digest.get("sha256"):
         return "SOURCE_IDENTITY_UNAVAILABLE"
-    anchor_digest = anchor.get("executed_source_digest")
+    if qualified_historical_match(recorded, str(payload.get("schema") or "")):
+        return "SOURCE_IDENTITY_VERIFIED_QUALIFIED_REGISTRY"
+
+    anchor = _current_source_trust_anchor()
+    if recorded.get("schema") != "SPD_SOURCE_IDENTITY_V2":
+        raise ProvenanceError("SOURCE_IDENTITY_MISMATCH: UNKNOWN_SOURCE_IDENTITY has no qualified trust anchor")
+    for key in ("schema", "installation_mode", "python_executable", "package_metadata", "package_digest"):
+        if identity.get("source_identity_scheme" if key == "schema" else key) != recorded.get(key):
+            raise ProvenanceError(f"SOURCE_IDENTITY_MISMATCH: run_identity {key} differs from execution contract")
+    anchor_digest = anchor.get("package_digest")
     if not isinstance(anchor_digest, dict) or anchor_digest.get("capture_status") != "CAPTURED":
         return "SOURCE_IDENTITY_UNTRUSTED"
-    if digest.get("sha256") != anchor_digest.get("sha256"):
-        raise ProvenanceError("SOURCE_IDENTITY_MISMATCH: executed source digest differs from verifier trust anchor")
-    if anchor["trust_anchor"] == "CURRENT_CHECKOUT":
-        for key in ("git_commit", "git_tree", "git_dirty_state"):
-            if recorded.get(key) != anchor.get(key):
-                raise ProvenanceError(f"SOURCE_IDENTITY_MISMATCH: {key} differs from verifier trust anchor")
-    return "SOURCE_IDENTITY_VERIFIED"
+    if recorded.get("package_digest") != anchor_digest:
+        raise ProvenanceError("SOURCE_IDENTITY_MISMATCH: package digest differs from verifier trust anchor")
+    metadata_keys = {"name", "version", "requires_python", "requires_dist", "capture_status", "sha256"}
+    recorded_metadata = recorded.get("package_metadata")
+    anchor_metadata = anchor.get("package_metadata")
+    if (not isinstance(recorded_metadata, dict) or not isinstance(anchor_metadata, dict)
+            or {key: recorded_metadata.get(key) for key in metadata_keys}
+            != {key: anchor_metadata.get(key) for key in metadata_keys}):
+        raise ProvenanceError("SOURCE_IDENTITY_MISMATCH: package metadata differs from verifier trust anchor")
+    if anchor.get("source_identity_status") != "CAPTURED":
+        return "SOURCE_IDENTITY_UNTRUSTED"
+    return "SOURCE_IDENTITY_VERIFIED_CURRENT_SOURCE"
 
 
 def _check_gzip(path: Path) -> None:
@@ -575,21 +566,171 @@ def _finite_domain(value: object, *, minimum: float, maximum: float) -> bool:
             and math.isfinite(value) and minimum <= value <= maximum)
 
 
-def _load_stage_a_decisions(root: Path) -> dict[str, str]:
+def _load_stage_a_rows(root: Path) -> dict[str, dict[str, str]]:
     path = root / "preblast_tm_first.tsv"
     if not path.is_file():
         raise ProvenanceError("Completed optimized run is missing Stage A TSV")
-    decisions: dict[str, str] = {}
+    rows: dict[str, dict[str, str]] = {}
     with path.open("r", encoding="utf-8", newline="") as stream:
         reader = csv.DictReader(stream, delimiter="\t")
         for row in reader:
             candidate_id = row.get("candidate_id")
             decision = row.get("decision")
-            if not candidate_id or decision not in {"REJECT", "FALLTHROUGH"}:
+            if not candidate_id or decision not in {"REJECT", "FALLTHROUGH", "FALLTHROUGH_AMBIGUOUS"}:
                 raise ProvenanceError("Invalid Stage A decision row")
-            if candidate_id in decisions:
+            if candidate_id in rows:
                 raise ProvenanceError("Duplicate Stage A candidate decision")
-            decisions[candidate_id] = decision
+            rows[candidate_id] = dict(row)
+    return rows
+
+
+def _reverse_complement(sequence: str) -> str:
+    return sequence.upper().translate(str.maketrans("ACGT", "TGCA"))[::-1]
+
+
+def _stage_a_settings(context: dict) -> tuple[float, float, dict[str, object]]:
+    snapshot = context.get("design_defaults_snapshot")
+    primer3_cfg = snapshot.get("primer3") if isinstance(snapshot, dict) else None
+    if not isinstance(primer3_cfg, dict):
+        raise ProvenanceError("Stage A qualified Primer3 configuration is unavailable")
+    try:
+        minimum = float(primer3_cfg["tm_min"])
+        maximum = float(primer3_cfg["tm_max"])
+        tm_formula = int(primer3_cfg.get("tm_formula", PRIMER3_CHEMISTRY["tm_formula"]))
+        salt_corrections = int(primer3_cfg.get("salt_corrections", PRIMER3_CHEMISTRY["salt_corrections"]))
+        settings = {
+            "mv_conc": float(primer3_cfg.get("salt_monovalent_mM", PRIMER3_CHEMISTRY["salt_monovalent_mM"])),
+            "dv_conc": float(primer3_cfg.get("salt_divalent_mM", PRIMER3_CHEMISTRY["salt_divalent_mM"])),
+            "dntp_conc": float(primer3_cfg.get("dntp_mM", PRIMER3_CHEMISTRY["dntp_mM"])),
+            "dna_conc": float(primer3_cfg.get("dna_concentration_nM", PRIMER3_CHEMISTRY["dna_concentration_nM"])),
+            "tm_method": "santalucia",
+            "salt_corrections_method": "santalucia",
+        }
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ProvenanceError("Stage A qualified Primer3 configuration is invalid") from exc
+    if (not math.isfinite(minimum) or not math.isfinite(maximum) or minimum > maximum
+            or tm_formula != 1 or salt_corrections != 1):
+        raise ProvenanceError("Stage A qualified Primer3 configuration is unsupported")
+    return minimum, maximum, settings
+
+
+def _verify_stage_a_independently(
+    root: Path,
+    child_rows: dict[str, sqlite3.Row],
+) -> dict[str, str]:
+    """Recalculate direct arm Tm from the frozen candidate inventory."""
+    child_path = root / "split_probe_children.tsv"
+    context_path = root / "run_context.json"
+    summary_path = root / "preblast_tm_first_summary.json"
+    if not child_path.is_file() or not context_path.is_file() or not summary_path.is_file():
+        raise ProvenanceError("Stage A independent reconstruction inputs are unavailable")
+    with child_path.open("r", encoding="utf-8", newline="") as stream:
+        frozen_rows = list(csv.DictReader(stream, delimiter="\t"))
+    frozen: dict[str, dict[str, str]] = {}
+    for row in frozen_rows:
+        candidate_id = row.get("candidate_id") or ""
+        if not candidate_id or candidate_id in frozen:
+            raise ProvenanceError("Frozen candidate inventory has missing/duplicate identity")
+        frozen[candidate_id] = row
+    if set(frozen) != set(child_rows):
+        raise ProvenanceError("Frozen candidate inventory does not match scientific database")
+    for candidate_id, row in frozen.items():
+        db = child_rows[candidate_id]
+        for key in ("target_id", "anchor_id", "left_target_seq", "right_target_seq", "left_seq", "right_seq"):
+            if str(row.get(key) or "") != str(db[key] or ""):
+                raise ProvenanceError(f"Frozen candidate inventory mismatch: {key}")
+        for key in ("left_len_nt", "right_len_nt", "pass_pair"):
+            if int(row[key]) != int(db[key]):
+                raise ProvenanceError(f"Frozen candidate inventory mismatch: {key}")
+        left_seq = str(row["left_seq"]).upper()
+        right_seq = str(row["right_seq"]).upper()
+        if (len(left_seq) != int(row["left_len_nt"])
+                or len(right_seq) != int(row["right_len_nt"])
+                or left_seq != _reverse_complement(str(row["left_target_seq"]))
+                or right_seq != _reverse_complement(str(row["right_target_seq"]))):
+            raise ProvenanceError("Stage A arm orientation or length mismatch")
+
+    context = json.loads(context_path.read_text())
+    minimum, maximum, settings = _stage_a_settings(context)
+    summary = json.loads(summary_path.read_text())
+    if (summary.get("policy") != "CONSERVATIVE_PRIMER3_ARM_TM_V1"
+            or summary.get("enabled") is not True
+            or summary.get("settings") != settings
+            or float(summary.get("tm_min")) != minimum
+            or float(summary.get("tm_max")) != maximum):
+        raise ProvenanceError("Stage A summary does not match qualified Primer3 settings")
+    try:
+        import primer3  # type: ignore[import-not-found]
+    except Exception as exc:
+        raise ProvenanceError("Stage A independent Primer3 recalculation is unavailable") from exc
+
+    recorded = _load_stage_a_rows(root)
+    candidates = {cid: row for cid, row in frozen.items() if int(row["pass_pair"]) == 1}
+    if set(recorded) != set(candidates):
+        raise ProvenanceError("Stage A candidate set does not match frozen pass-pair inventory")
+    tm_by_sequence: dict[str, float | None] = {}
+    error_by_sequence: dict[str, str] = {}
+    for sequence in sorted({str(row[key]) for row in candidates.values() for key in ("left_seq", "right_seq")}):
+        try:
+            value = float(primer3.calc_tm(sequence, **settings))
+            tm_by_sequence[sequence] = value if math.isfinite(value) else None
+        except Exception as exc:
+            tm_by_sequence[sequence] = None
+            error_by_sequence[sequence] = f"{type(exc).__name__}: {exc}"
+
+    decisions: dict[str, str] = {}
+    rejected: list[str] = []
+    ambiguous = 0
+    for candidate_id, candidate in candidates.items():
+        evidence = recorded[candidate_id]
+        for key in ("target_id", "anchor_id"):
+            if evidence.get(key) != candidate.get(key):
+                raise ProvenanceError(f"Stage A candidate identity mismatch: {key}")
+        for key in ("left_len_nt", "right_len_nt"):
+            if int(evidence[key]) != int(candidate[key]):
+                raise ProvenanceError(f"Stage A candidate identity mismatch: {key}")
+        left_seq, right_seq = str(candidate["left_seq"]), str(candidate["right_seq"])
+        left_tm, right_tm = tm_by_sequence[left_seq], tm_by_sequence[right_seq]
+        errors = [error_by_sequence.get(left_seq, ""), error_by_sequence.get(right_seq, "")]
+        if left_tm is None or right_tm is None:
+            expected_decision = "FALLTHROUGH_AMBIGUOUS"
+            expected_reason = "direct_tm_error" if any(errors) else "invalid_or_missing_direct_tm"
+            ambiguous += 1
+        else:
+            labels = [name for name, value in (("left", left_tm), ("right", right_tm))
+                      if value < minimum or value > maximum]
+            expected_decision = "REJECT" if labels else "FALLTHROUGH"
+            expected_reason = "tm_first_" + "_".join(labels) + "_out_of_range" if labels else "tm_first_not_rejected"
+        for key, expected in (("left_tm", left_tm), ("right_tm", right_tm)):
+            raw = evidence.get(key, "")
+            if expected is None:
+                if raw not in ("", None):
+                    raise ProvenanceError("Stage A stored Tm exists when recalculation is unavailable")
+            else:
+                try:
+                    observed = float(raw)
+                except (TypeError, ValueError) as exc:
+                    raise ProvenanceError("Stage A stored Tm is invalid") from exc
+                if not math.isclose(observed, expected, rel_tol=0.0, abs_tol=1e-9):
+                    raise ProvenanceError("Stage A stored Tm differs from independent recalculation")
+        if evidence.get("decision") != expected_decision or evidence.get("reason") != expected_reason:
+            raise ProvenanceError("Stage A decision differs from independent recalculation")
+        decisions[candidate_id] = expected_decision
+        if expected_decision == "REJECT":
+            rejected.append(candidate_id)
+
+    expected_summary = {
+        "candidate_count": len(candidates),
+        "direct_tm_arm_sequence_count": len(tm_by_sequence),
+        "direct_tm_error_count": len(error_by_sequence),
+        "rejected_count": len(rejected),
+        "fallthrough_count": len(candidates) - len(rejected),
+        "ambiguous_count": ambiguous,
+        "rejected_candidate_ids": rejected,
+    }
+    for key, expected in expected_summary.items():
+        if summary.get(key) != expected:
+            raise ProvenanceError(f"Stage A summary mismatch: {key}")
     return decisions
 
 
@@ -598,15 +739,16 @@ def _verify_candidate_screening_states(
     conn: sqlite3.Connection,
     allowed_states: set[str],
 ) -> None:
-    stage_a = _load_stage_a_decisions(root)
     child_rows = {
         row["candidate_id"]: row
         for row in conn.execute(
-            "SELECT candidate_id,target_id,anchor_id,left_len_nt,right_len_nt,pass_pair FROM child_candidate"
+            "SELECT candidate_id,target_id,anchor_id,left_len_nt,right_len_nt,pass_pair,"
+            "left_target_seq,right_target_seq,left_seq,right_seq FROM child_candidate"
         )
     }
     if len(child_rows) != conn.execute("SELECT count(*) FROM child_candidate").fetchone()[0]:
         raise ProvenanceError("Duplicate child candidate identities")
+    stage_a = _verify_stage_a_independently(root, child_rows)
     eval_rows = {row["candidate_id"]: row for row in conn.execute("SELECT * FROM candidate_eval")}
     if len(eval_rows) != conn.execute("SELECT count(*) FROM candidate_eval").fetchone()[0]:
         raise ProvenanceError("Duplicate candidate_eval identities")
@@ -708,7 +850,9 @@ def _verify_candidate_screening_states(
     if contract_path.is_file():
         contract = json.loads(contract_path.read_text())
         recorded = ((contract.get("candidate_screening_state") or {}).get("counts"))
-        if isinstance(recorded, dict) and {str(k): int(v) for k, v in recorded.items()} != counts:
+        if not isinstance(recorded, dict):
+            raise ProvenanceError("Execution contract lacks candidate screening-state counts")
+        if {str(k): int(v) for k, v in recorded.items()} != counts:
             raise ProvenanceError("Execution contract candidate screening-state counts mismatch")
 
 
@@ -838,23 +982,62 @@ def verify_scientific_database(
         return r5 if r5 != "LEGACY_RC2_UNCHANGED" else "VERIFIED"
 
 
+def _optimized_format_signals(root: Path) -> list[str]:
+    """Detect optimized-era structure independently of removable marker files."""
+    signals = [name for name in (
+        "preblast_tm_first.tsv",
+        "preblast_tm_first_summary.json",
+        "blast_short_shortest_expanded.tsv",
+    ) if (root / name).is_file()]
+    identity_path = root / "run_identity.json"
+    if identity_path.is_file():
+        identity = json.loads(identity_path.read_text())
+        if isinstance(identity.get("optimization_flags"), dict):
+            signals.append("run_identity.optimization_flags")
+        if identity.get("source_identity_scheme") == "SPD_SOURCE_IDENTITY_V2":
+            signals.append("run_identity.source_identity_scheme")
+    raw_path = root / "raw_search_evidence.json"
+    if raw_path.is_file():
+        raw = json.loads(raw_path.read_text())
+        entries = raw.get("entries") if isinstance(raw, dict) else None
+        if isinstance(entries, list) and any(
+                isinstance(entry, dict) and isinstance(entry.get("query_deduplication"), dict)
+                for entry in entries):
+            signals.append("raw_search_evidence.query_deduplication")
+    db_path = root / "run_db.sqlite3"
+    if db_path.is_file():
+        with sqlite3.connect(db_path.as_uri() + "?mode=ro&immutable=1", uri=True) as conn:
+            tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "candidate_eval" in tables:
+                columns = {row[1] for row in conn.execute("PRAGMA table_info(candidate_eval)")}
+                required = {"stage_a_tm_eligible", "blast_required", "blast_executed", "screening_state"}
+                optimized_state = required <= columns and conn.execute(
+                    "SELECT 1 FROM candidate_eval WHERE screening_state IN "
+                    "('NOT_SCREENED_TM_INELIGIBLE','SCREENED_PASS','SCREENED_REJECT','NOT_SCREENED_OTHER') "
+                    "LIMIT 1"
+                ).fetchone()
+                if optimized_state:
+                    signals.append("run_db.candidate_eval.optimized_state_columns")
+    return sorted(set(signals))
+
+
 def verify_execution_contract(root: Path, *, run_id: str, artifacts: set[str], run_status: str) -> str:
     if run_status != "completed":
         return "NOT_APPLICABLE_FAILED_RUN"
     name = "execution_contract.json"
     if name not in artifacts or not (root / name).is_file():
-        identity_path = root / "run_identity.json"
-        if identity_path.is_file():
-            identity = json.loads(identity_path.read_text())
-            flags = identity.get("optimization_flags")
-            if isinstance(flags, dict) and flags.get("schema") == "SPD_OPTIMIZATION_CONTRACT_V2":
-                raise ProvenanceError("Completed optimized run is missing execution contract")
+        signals = _optimized_format_signals(root)
+        if signals:
+            raise ProvenanceError(
+                "Completed optimized-format run is missing execution contract; signals="
+                + ",".join(signals)
+            )
         return "LEGACY_OR_NOT_RECORDED"
     payload = json.loads((root / name).read_text())
     if payload.get("schema") != "SPD_EXECUTION_CONTRACT_V2" or payload.get("run_id") != run_id:
         raise ProvenanceError("Invalid execution contract identity")
     source_status = _verify_source_identity_contract(root, payload)
-    if source_status != "SOURCE_IDENTITY_VERIFIED":
+    if not source_status.startswith("SOURCE_IDENTITY_VERIFIED"):
         raise ProvenanceError(source_status)
     optimization = payload.get("optimization_contract")
     if not isinstance(optimization, dict):
@@ -1022,6 +1205,29 @@ def _verify_run_science(root: Path) -> dict:
         annotation_scope=('FIX2_CAPTURED_TARGET_MAPPING_AND_RECOMPUTED_ANNOTATIONS'
             if captured.get('schema')=='R5_FIX2_SCIENTIFIC_IDENTITY_V2'
             else 'HISTORICAL_TARGET_NAMES_DB_ONLY_NOT_INDEPENDENTLY_CAPTURED')
+    verifier_identity = runtime_source_identity()
+    executed_identity = {}
+    if (root / "execution_contract.json").is_file():
+        contract_payload = json.loads((root / "execution_contract.json").read_text())
+        source_payload = contract_payload.get("source_identity")
+        if isinstance(source_payload, dict):
+            executed_digest = source_payload.get("package_digest") or source_payload.get("executed_source_digest")
+            executed_identity = {
+                "scheme": source_payload.get("schema") or (
+                    executed_digest.get("schema") if isinstance(executed_digest, dict) else "LEGACY_UNRECORDED"
+                ),
+                "sha256": executed_digest.get("sha256") if isinstance(executed_digest, dict) else "",
+                "git_commit": source_payload.get("git_commit") or "",
+                "git_tree": source_payload.get("git_tree") or "",
+                "python_executable": source_payload.get("python_executable") or "",
+            }
+    verifier_digest = verifier_identity.get("package_digest")
+    verifier_summary = {
+        "scheme": verifier_identity.get("schema"),
+        "sha256": verifier_digest.get("sha256") if isinstance(verifier_digest, dict) else "",
+        "installation_mode": verifier_identity.get("installation_mode"),
+        "python_executable": verifier_identity.get("python_executable"),
+    }
     return {"status": "VERIFIED", **payload, "untracked_artifacts": untracked,
             "annotation_integrity_scope": annotation_scope,
             "primer3_diagnostics": diagnostic_status,
@@ -1033,6 +1239,8 @@ def _verify_run_science(root: Path) -> dict:
                 if execution_contract_status == "VERIFIED"
                 else "SOURCE_IDENTITY_UNAVAILABLE"
             ),
+            "executed_source_identity": executed_identity,
+            "verifier_source_identity": verifier_summary,
             "verification_scope": "manifest-listed bytes plus local source trust anchor; not cryptographic authenticity"}
 
 
