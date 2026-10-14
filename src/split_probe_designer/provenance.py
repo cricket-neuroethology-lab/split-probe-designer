@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import csv
 import json
 import math
 import os
+import re
 from pathlib import Path
 import tempfile
 import subprocess
@@ -174,6 +176,126 @@ def export_source_identity(path: Path) -> dict:
     return _export_source_identity_core(path)
 
 
+def _repo_root() -> Path:
+    path = Path(__file__).resolve()
+    for parent in path.parents:
+        if (parent / "pyproject.toml").is_file() and (parent / "src").is_dir():
+            return parent
+    return path.parents[2]
+
+
+def _git_capture(args: list[str]) -> tuple[str, str]:
+    try:
+        completed = run_owned(
+            ["git", *args],
+            cwd=str(_repo_root()),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except Exception as exc:
+        return "", str(exc)
+    if completed.returncode != 0:
+        return "", (completed.stderr or completed.stdout or f"git rc={completed.returncode}").strip()
+    return (completed.stdout or "").strip(), ""
+
+
+def _source_digest_from_git() -> dict[str, object]:
+    tracked, error = _git_capture(["ls-files", "src", "pyproject.toml", "requirements.txt"])
+    if error:
+        raise RuntimeError(error)
+    rows: list[list[str]] = []
+    root = _repo_root()
+    for name in tracked.splitlines():
+        path = root / name
+        if path.is_file() and not path.is_symlink():
+            rows.append([name, file_identity(path)["sha256"]])
+    return {
+        "schema": "SPD_EXECUTED_SOURCE_DIGEST_V1",
+        "sha256": hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+        "file_count": len(rows),
+        "files": rows,
+        "capture_status": "CAPTURED",
+    }
+
+
+def _source_digest_from_installed_package() -> dict[str, object]:
+    package_root = Path(__file__).resolve().parent
+    rows: list[list[str]] = []
+    for path in sorted(package_root.rglob("*")):
+        if (path.is_file() and not path.is_symlink()
+                and path.suffix in {".py", ".sql", ".json"}
+                and "__pycache__" not in path.parts):
+            rows.append([str(path.relative_to(package_root)), file_identity(path)["sha256"]])
+    return {
+        "schema": "SPD_INSTALLED_PACKAGE_SOURCE_DIGEST_V1",
+        "sha256": hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+        "file_count": len(rows),
+        "files": rows,
+        "capture_status": "CAPTURED" if rows else "UNAVAILABLE",
+    }
+
+
+def _current_source_trust_anchor() -> dict[str, object]:
+    top, top_error = _git_capture(["rev-parse", "--show-toplevel"])
+    root = _repo_root()
+    if not top_error and top and Path(top).resolve() == root.resolve():
+        commit, commit_error = _git_capture(["rev-parse", "HEAD"])
+        tree, tree_error = _git_capture(["rev-parse", "HEAD^{tree}"])
+        status, status_error = _git_capture(["status", "--porcelain=v1"])
+        digest = _source_digest_from_git()
+        dirty_state = "DIRTY" if status.strip() else "CLEAN"
+        return {
+            "trust_anchor": "CURRENT_CHECKOUT",
+            "git_commit": commit,
+            "git_tree": tree,
+            "git_dirty_state": dirty_state if not status_error else "UNKNOWN",
+            "source_identity_status": "CAPTURED" if commit and tree and not (commit_error or tree_error or status_error) else "PARTIAL",
+            "executed_source_digest": digest,
+        }
+    digest = _source_digest_from_installed_package()
+    return {
+        "trust_anchor": "INSTALLED_PACKAGE_PAYLOAD",
+        "git_commit": "",
+        "git_tree": "",
+        "git_dirty_state": "UNKNOWN",
+        "source_identity_status": digest.get("capture_status", "UNAVAILABLE"),
+        "executed_source_digest": digest,
+    }
+
+
+def _verify_source_identity_contract(root: Path, payload: dict) -> str:
+    recorded = payload.get("source_identity")
+    if not isinstance(recorded, dict):
+        return "SOURCE_IDENTITY_UNAVAILABLE"
+    identity_path = root / "run_identity.json"
+    if not identity_path.is_file():
+        return "SOURCE_IDENTITY_UNAVAILABLE"
+    identity = json.loads(identity_path.read_text())
+    for key in ("git_commit", "git_tree", "git_dirty_state", "source_identity_status"):
+        if key in recorded and identity.get(key) != recorded.get(key):
+            raise ProvenanceError(f"SOURCE_IDENTITY_MISMATCH: run_identity {key} differs from execution contract")
+    if identity.get("executed_source_digest") != recorded.get("executed_source_digest"):
+        raise ProvenanceError("SOURCE_IDENTITY_MISMATCH: run_identity source digest differs from execution contract")
+    if identity.get("optimization_flags") != payload.get("optimization_contract"):
+        raise ProvenanceError("SOURCE_IDENTITY_MISMATCH: run_identity optimization flags differ from execution contract")
+
+    anchor = _current_source_trust_anchor()
+    digest = recorded.get("executed_source_digest")
+    if not isinstance(digest, dict) or digest.get("capture_status") != "CAPTURED" or not digest.get("sha256"):
+        return "SOURCE_IDENTITY_UNAVAILABLE"
+    anchor_digest = anchor.get("executed_source_digest")
+    if not isinstance(anchor_digest, dict) or anchor_digest.get("capture_status") != "CAPTURED":
+        return "SOURCE_IDENTITY_UNTRUSTED"
+    if digest.get("sha256") != anchor_digest.get("sha256"):
+        raise ProvenanceError("SOURCE_IDENTITY_MISMATCH: executed source digest differs from verifier trust anchor")
+    if anchor["trust_anchor"] == "CURRENT_CHECKOUT":
+        for key in ("git_commit", "git_tree", "git_dirty_state"):
+            if recorded.get(key) != anchor.get(key):
+                raise ProvenanceError(f"SOURCE_IDENTITY_MISMATCH: {key} differs from verifier trust anchor")
+    return "SOURCE_IDENTITY_VERIFIED"
+
+
 def _check_gzip(path: Path) -> None:
     if path.suffix != ".gz":
         return
@@ -186,6 +308,59 @@ def _check_gzip(path: Path) -> None:
                     raise ProvenanceError(f"Expanded gzip exceeds limit: {path}")
     except (EOFError, OSError) as exc:
         raise ProvenanceError(f"Invalid or truncated gzip: {path}: {exc}") from exc
+
+
+def _parse_fasta_records(path: Path) -> dict[str, str]:
+    records: dict[str, str] = {}
+    current: str | None = None
+    chunks: list[str] = []
+    with path.open("r", encoding="utf-8") as stream:
+        for line in stream:
+            text = line.strip()
+            if not text:
+                continue
+            if text.startswith(">"):
+                if current is not None:
+                    if current in records:
+                        raise ProvenanceError("Duplicate FASTA query identity")
+                    records[current] = "".join(chunks)
+                current = text[1:].split()[0]
+                chunks = []
+            else:
+                chunks.append(text)
+    if current is not None:
+        if current in records:
+            raise ProvenanceError("Duplicate FASTA query identity")
+        records[current] = "".join(chunks)
+    return records
+
+
+def _load_original_blast_query_sequences(root: Path, query_ids: set[str]) -> dict[str, str]:
+    db_path = root / "run_db.sqlite3"
+    if not db_path.is_file():
+        raise ProvenanceError("Cannot reconstruct BLAST query sequences without run database")
+    sequences: dict[str, str] = {}
+    with sqlite3.connect(db_path.as_uri() + "?mode=ro&immutable=1", uri=True) as conn:
+        conn.row_factory = sqlite3.Row
+        for query_id in sorted(query_ids):
+            match = re.fullmatch(r"(.+)__(L|R)__LEN([0-9]+)", query_id)
+            if not match:
+                raise ProvenanceError(f"Invalid BLAST query identity: {query_id}")
+            anchor_id, side, length_text = match.groups()
+            length = int(length_text)
+            column = "left_seq" if side == "L" else "right_seq"
+            length_column = "left_len_nt" if side == "L" else "right_len_nt"
+            rows = {
+                row[0]
+                for row in conn.execute(
+                    f"SELECT DISTINCT {column} FROM child_candidate WHERE anchor_id=? AND {length_column}=? AND pass_pair=1",
+                    (anchor_id, length),
+                )
+            }
+            if len(rows) != 1:
+                raise ProvenanceError("BLAST query sequence cannot be independently reconstructed from candidates")
+            sequences[query_id] = next(iter(rows))
+    return sequences
 
 
 def verify_retained_search_evidence(
@@ -318,6 +493,8 @@ def verify_retained_search_evidence(
                 sequence_by_query = dedup.get("sequence_by_query")
                 if not isinstance(sequence_by_query, dict):
                     raise ProvenanceError("Deduplicated BLAST evidence is missing query sequences")
+                original_sequence_by_query = _load_original_blast_query_sequences(root, set(query_lengths))
+                fasta_records = _parse_fasta_records(root / "blast_short_shortest_screen.fasta")
                 aliases_by_representative: dict[str, list[str]] = {}
                 for query_id, representative in representative_by_query.items():
                     if not isinstance(query_id, str) or not isinstance(representative, str):
@@ -330,11 +507,20 @@ def verify_retained_search_evidence(
                     representative_seq = sequence_by_query.get(representative)
                     if not isinstance(query_seq, str) or not isinstance(representative_seq, str):
                         raise ProvenanceError("Deduplicated BLAST mapping lacks query sequence identity")
+                    original_query_seq = original_sequence_by_query.get(query_id)
+                    original_representative_seq = original_sequence_by_query.get(representative)
+                    if query_seq != original_query_seq or representative_seq != original_representative_seq:
+                        raise ProvenanceError("Deduplicated BLAST query sequence does not match candidate arms")
                     if query_seq != representative_seq:
                         raise ProvenanceError("Deduplicated BLAST alias sequence mismatch")
                     aliases_by_representative.setdefault(representative, []).append(query_id)
                 if set(representative_by_query) != set(query_lengths):
                     raise ProvenanceError("Deduplicated BLAST mapping does not cover every query")
+                if set(fasta_records) != set(aliases_by_representative):
+                    raise ProvenanceError("Deduplicated BLAST FASTA representatives do not match mapping")
+                for representative in aliases_by_representative:
+                    if fasta_records.get(representative) != original_sequence_by_query.get(representative):
+                        raise ProvenanceError("Deduplicated BLAST FASTA sequence does not match candidate arms")
                 expanded_hits = []
                 for hit in blast_hits:
                     representative = str(hit["target_id"])
@@ -389,6 +575,143 @@ def _finite_domain(value: object, *, minimum: float, maximum: float) -> bool:
             and math.isfinite(value) and minimum <= value <= maximum)
 
 
+def _load_stage_a_decisions(root: Path) -> dict[str, str]:
+    path = root / "preblast_tm_first.tsv"
+    if not path.is_file():
+        raise ProvenanceError("Completed optimized run is missing Stage A TSV")
+    decisions: dict[str, str] = {}
+    with path.open("r", encoding="utf-8", newline="") as stream:
+        reader = csv.DictReader(stream, delimiter="\t")
+        for row in reader:
+            candidate_id = row.get("candidate_id")
+            decision = row.get("decision")
+            if not candidate_id or decision not in {"REJECT", "FALLTHROUGH"}:
+                raise ProvenanceError("Invalid Stage A decision row")
+            if candidate_id in decisions:
+                raise ProvenanceError("Duplicate Stage A candidate decision")
+            decisions[candidate_id] = decision
+    return decisions
+
+
+def _verify_candidate_screening_states(
+    root: Path,
+    conn: sqlite3.Connection,
+    allowed_states: set[str],
+) -> None:
+    stage_a = _load_stage_a_decisions(root)
+    child_rows = {
+        row["candidate_id"]: row
+        for row in conn.execute(
+            "SELECT candidate_id,target_id,anchor_id,left_len_nt,right_len_nt,pass_pair FROM child_candidate"
+        )
+    }
+    if len(child_rows) != conn.execute("SELECT count(*) FROM child_candidate").fetchone()[0]:
+        raise ProvenanceError("Duplicate child candidate identities")
+    eval_rows = {row["candidate_id"]: row for row in conn.execute("SELECT * FROM candidate_eval")}
+    if len(eval_rows) != conn.execute("SELECT count(*) FROM candidate_eval").fetchone()[0]:
+        raise ProvenanceError("Duplicate candidate_eval identities")
+    if set(eval_rows) != set(child_rows):
+        raise ProvenanceError("Candidate screening-state rows do not match frozen child inventory")
+
+    tile_by_anchor = {
+        row["anchor_id"]: row
+        for row in conn.execute("SELECT anchor_id,tile_hit_count,tile_pass FROM tile_bowtie_screen")
+    }
+    half_by_id = {
+        row["half_group_id"]: row
+        for row in conn.execute("SELECT half_group_id,safe_max_len_nt FROM half_blast_screen")
+    }
+    decision_path = root / "blast_locus_decisions.json"
+    if not decision_path.is_file():
+        raise ProvenanceError("Completed optimized run is missing BLAST locus decisions")
+    decisions_payload = json.loads(decision_path.read_text())
+    blast_decisions = decisions_payload.get("queries")
+    if not isinstance(blast_decisions, dict):
+        raise ProvenanceError("Invalid BLAST locus decision evidence")
+    stage_a_candidates = {cid for cid, row in child_rows.items() if int(row["pass_pair"]) == 1}
+    if set(stage_a) != stage_a_candidates:
+        raise ProvenanceError("Stage A candidate set does not match frozen pass-pair inventory")
+
+    counts: dict[str, int] = {}
+    for candidate_id, child in child_rows.items():
+        row = eval_rows[candidate_id]
+        observed_state = row["screening_state"]
+        if observed_state not in allowed_states:
+            raise ProvenanceError("Invalid persisted candidate screening state")
+        if observed_state == "UNKNOWN_LEGACY":
+            raise ProvenanceError("UNKNOWN_LEGACY state is not allowed in completed optimized runs")
+        if row["target_id"] != child["target_id"] or row["anchor_id"] != child["anchor_id"]:
+            raise ProvenanceError("Candidate screening-state parent identity mismatch")
+        if (int(row["left_len_nt"]), int(row["right_len_nt"])) != (
+            int(child["left_len_nt"]), int(child["right_len_nt"])
+        ):
+            raise ProvenanceError("Candidate screening-state arm length mismatch")
+
+        tm_rejected = stage_a.get(candidate_id) == "REJECT"
+        screening_eligible = int(int(child["pass_pair"]) == 1)
+        tile = tile_by_anchor.get(child["anchor_id"])
+        tile_pass = int(tile["tile_pass"]) if tile is not None else 0
+        left = half_by_id.get(f"{child['anchor_id']}__L")
+        right = half_by_id.get(f"{child['anchor_id']}__R")
+        if tm_rejected:
+            expected_state = "NOT_SCREENED_TM_INELIGIBLE"
+            expected = (0, 0, 0, tile_pass, 0, 0, 0)
+        elif screening_eligible == 1 and tile is not None:
+            screening_complete = int(tile_pass == 0 or (left is not None and right is not None))
+            left_decision = blast_decisions.get(f"{child['anchor_id']}__L__LEN{int(child['left_len_nt'])}")
+            right_decision = blast_decisions.get(f"{child['anchor_id']}__R__LEN{int(child['right_len_nt'])}")
+            left_pass = int(isinstance(left_decision, dict) and left_decision.get("decision") == "PASS")
+            right_pass = int(isinstance(right_decision, dict) and right_decision.get("decision") == "PASS")
+            blast_pass = int(screening_complete == 1 and tile_pass == 1 and left_pass == 1 and right_pass == 1)
+            expected_state = "SCREENED_PASS" if blast_pass else (
+                "SCREENED_REJECT" if screening_complete else "NOT_SCREENED_OTHER"
+            )
+            expected = (
+                1,
+                int(screening_eligible == 1 and tile_pass == 1),
+                screening_complete,
+                tile_pass,
+                left_pass,
+                right_pass,
+                blast_pass,
+            )
+        else:
+            expected_state = "NOT_SCREENED_OTHER"
+            left_pass = int(left is not None and int(child["left_len_nt"]) <= int(left["safe_max_len_nt"]))
+            right_pass = int(right is not None and int(child["right_len_nt"]) <= int(right["safe_max_len_nt"]))
+            expected = (1, 0, 0, tile_pass, left_pass, right_pass, 0)
+        observed = (
+            int(row["stage_a_tm_eligible"]),
+            int(row["blast_required"]),
+            int(row["blast_executed"]),
+            int(row["tile_screen_pass"]),
+            int(row["left_screen_pass"]),
+            int(row["right_screen_pass"]),
+            int(row["blast_screen_pass"]),
+        )
+        if expected_state == "NOT_SCREENED_OTHER":
+            state_mismatch = (
+                observed_state != expected_state
+                or observed[0] != 1
+                or observed[1] != 0
+                or observed[2] != 0
+                or observed[3] != tile_pass
+                or observed[6] != 0
+            )
+        else:
+            state_mismatch = observed_state != expected_state or observed != expected
+        if state_mismatch:
+            raise ProvenanceError("Candidate screening state does not reconstruct from primary evidence")
+        counts[observed_state] = counts.get(observed_state, 0) + 1
+
+    contract_path = root / "execution_contract.json"
+    if contract_path.is_file():
+        contract = json.loads(contract_path.read_text())
+        recorded = ((contract.get("candidate_screening_state") or {}).get("counts"))
+        if isinstance(recorded, dict) and {str(k): int(v) for k, v in recorded.items()} != counts:
+            raise ProvenanceError("Execution contract candidate screening-state counts mismatch")
+
+
 def verify_scientific_database(
     root: Path,
     *,
@@ -430,7 +753,7 @@ def verify_scientific_database(
             required_state_columns = {
                 "stage_a_tm_eligible", "blast_required", "blast_executed", "screening_state",
             }
-            if required_state_columns <= state_columns:
+            if required_state_columns <= state_columns and (root / "execution_contract.json").is_file():
                 allowed_states = {
                     "NOT_SCREENED_TM_INELIGIBLE",
                     "SCREENED_PASS",
@@ -438,23 +761,10 @@ def verify_scientific_database(
                     "NOT_SCREENED_OTHER",
                     "UNKNOWN_LEGACY",
                 }
-                for row in conn.execute(
-                    "SELECT candidate_id,screening_state,stage_a_tm_eligible,blast_required,"
-                    "blast_executed,blast_screen_pass,off_target_risk_flag FROM candidate_eval"
-                ):
-                    state = row["screening_state"]
-                    if state not in allowed_states:
-                        raise ProvenanceError("Invalid persisted candidate screening state")
-                    if state == "NOT_SCREENED_TM_INELIGIBLE":
-                        if (row["stage_a_tm_eligible"], row["blast_required"], row["blast_executed"],
-                                row["off_target_risk_flag"]) != (0, 0, 0, 0):
-                            raise ProvenanceError("Tm-ineligible candidate state contradicts screening fields")
-                    elif state == "SCREENED_PASS" and row["blast_screen_pass"] != 1:
-                        raise ProvenanceError("SCREENED_PASS candidate has failing BLAST pass flag")
-                    elif state == "SCREENED_REJECT" and row["blast_screen_pass"] != 0:
-                        raise ProvenanceError("SCREENED_REJECT candidate has passing BLAST pass flag")
+                _verify_candidate_screening_states(root, conn, allowed_states)
             else:
-                pass
+                if (root / "execution_contract.json").is_file():
+                    raise ProvenanceError("Completed optimized run is missing candidate screening-state columns")
 
         parents = {
             row["candidate_id"]: (row["target_id"], row["anchor_id"])
@@ -543,6 +853,9 @@ def verify_execution_contract(root: Path, *, run_id: str, artifacts: set[str], r
     payload = json.loads((root / name).read_text())
     if payload.get("schema") != "SPD_EXECUTION_CONTRACT_V2" or payload.get("run_id") != run_id:
         raise ProvenanceError("Invalid execution contract identity")
+    source_status = _verify_source_identity_contract(root, payload)
+    if source_status != "SOURCE_IDENTITY_VERIFIED":
+        raise ProvenanceError(source_status)
     optimization = payload.get("optimization_contract")
     if not isinstance(optimization, dict):
         raise ProvenanceError("Execution contract lacks optimization contract")
@@ -715,7 +1028,12 @@ def _verify_run_science(root: Path) -> dict:
             "retained_search_evidence": retained_search_status,
             "scientific_database": scientific_status,
             "execution_contract": execution_contract_status,
-            "verification_scope": "manifest-listed bytes; not authenticity"}
+            "source_identity": (
+                "SOURCE_IDENTITY_VERIFIED"
+                if execution_contract_status == "VERIFIED"
+                else "SOURCE_IDENTITY_UNAVAILABLE"
+            ),
+            "verification_scope": "manifest-listed bytes plus local source trust anchor; not cryptographic authenticity"}
 
 
 def verify_run(root: Path) -> dict:

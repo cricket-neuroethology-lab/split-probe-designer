@@ -59,8 +59,24 @@ def optimization_flags(request):
              blast_query_dedup=True,
              defaults=dict(tm_first_preblast=True,blast_query_dedup=True))
 
+def _reject_unauthorized_optimization_keys(value,path='request'):
+ if isinstance(value,dict):
+  for key,item in value.items():
+   next_path=f'{path}.{key}'
+   if key in ('_spd_development_optimization_contract','spd_development_optimization_contract'):
+    raise ValueError('UNAUTHORIZED_OPTIMIZATION_CONTRACT_KEY: '+next_path)
+   if key in ('experimental_optimization','optimization_flags') and path!='request':
+    raise ValueError('UNAUTHORIZED_OPTIMIZATION_CONTRACT_KEY: '+next_path)
+   if isinstance(key,str) and 'optimization_contract' in key and key.startswith('_'):
+    raise ValueError('UNAUTHORIZED_OPTIMIZATION_CONTRACT_KEY: '+next_path)
+   _reject_unauthorized_optimization_keys(item,next_path)
+ elif isinstance(value,list):
+  for index,item in enumerate(value):
+   _reject_unauthorized_optimization_keys(item,f'{path}[{index}]')
+
 def validate_request(value):
  if value.get('schema')!=SCHEMA:raise ValueError('INVALID_REQUEST_SCHEMA')
+ _reject_unauthorized_optimization_keys(value)
  if value.get('package_sha256')!=package_identity()['sha256']:raise ValueError('PACKAGE_RESOURCE_IDENTITY_MISMATCH')
  prep=value.get('preparation')
  if type(prep) is not dict or type(value.get('targets')) is not list or not value['targets']:raise ValueError('INVALID_PREPARATION_OR_TARGETS')

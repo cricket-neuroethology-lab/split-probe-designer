@@ -21,6 +21,10 @@ class HeadlessContractTests(unittest.TestCase):
   self.assertEqual(flags['contract'],'PRODUCT_ALWAYS_ON_V1')
   with self.assertRaisesRegex(ValueError,'OPTIMIZATION_CONTRACT_ALWAYS_ON'):
    optimization_flags({'experimental_optimization':{'tm_first_preblast':False,'blast_query_dedup':True}})
+ def test_development_optimization_key_rejected_at_request_validation(self):
+  request={'schema':'SPD_HEADLESS_REQUEST_V1','package_sha256':'bad','preparation':{'design_defaults':{'_spd_development_optimization_contract':'DEVELOPMENT_BASELINE_ONLY'}}}
+  with self.assertRaisesRegex(ValueError,'UNAUTHORIZED_OPTIMIZATION_CONTRACT_KEY'):
+   validate_request(request)
  def test_environment_optimization_override_rejected_before_workspace_allocation(self):
   with tempfile.TemporaryDirectory() as d,patch.dict('os.environ',{'SPLIT_PROBE_EXPERIMENTAL_TM_FIRST':'0'}):
    p=Path(d)/'ATTEMPT'

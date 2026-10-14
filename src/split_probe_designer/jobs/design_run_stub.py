@@ -204,37 +204,34 @@ def _bool_from_config(value: object, *, default: bool) -> bool:
 
 
 def _optimization_flags(run_context: dict[str, object] | None = None) -> dict[str, object]:
-    context = dict(run_context or {})
-    snapshot = dict(context.get("design_defaults_snapshot") or {})
-    mode = str(
-        context.get("_spd_development_optimization_contract")
-        or snapshot.get("_spd_development_optimization_contract")
-        or "PRODUCT_ALWAYS_ON_V1"
-    )
     if os.environ.get("SPLIT_PROBE_EXPERIMENTAL_TM_FIRST") is not None or os.environ.get(
         "SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP"
     ) is not None:
         raise ValueError("Environment-variable optimization overrides are not supported")
-    if mode == "DEVELOPMENT_BASELINE_ONLY":
-        tm_first = False
-        dedup = False
-    elif mode == "PRODUCT_ALWAYS_ON_V1":
-        tm_first = True
-        dedup = True
-    else:
-        raise ValueError(f"Invalid optimization contract mode: {mode!r}")
     return {
         "schema": "SPD_OPTIMIZATION_CONTRACT_V2",
-        "contract": mode,
+        "contract": "PRODUCT_ALWAYS_ON_V1",
         "product_default": "ALWAYS_ON",
-        "tm_first_preblast": tm_first,
-        "blast_query_dedup": dedup,
+        "tm_first_preblast": True,
+        "blast_query_dedup": True,
         "defaults": {"tm_first_preblast": True, "blast_query_dedup": True},
         "sources": {
-            "run_context": mode != "PRODUCT_ALWAYS_ON_V1",
+            "run_context": False,
             "env_tm_first": False,
             "env_blast_dedup": False,
         },
+    }
+
+
+def _development_baseline_optimization_flags() -> dict[str, object]:
+    return {
+        "schema": "SPD_OPTIMIZATION_CONTRACT_V2",
+        "contract": "DEVELOPMENT_BASELINE_ONLY",
+        "product_default": "ALWAYS_ON",
+        "tm_first_preblast": False,
+        "blast_query_dedup": False,
+        "defaults": {"tm_first_preblast": True, "blast_query_dedup": True},
+        "sources": {"isolated_test_harness": True, "env_tm_first": False, "env_blast_dedup": False},
     }
 
 
@@ -2817,7 +2814,12 @@ def _build_candidate_primer3_rows(
             "screen_pass": screen_pass,
             "screening_state": str(eval_row.get("screening_state") or eval_row.get("blast_screen_status") or "UNKNOWN_LEGACY"),
             "eval_status": "skipped_screen_fail",
-            "eval_message": "Skipped Primer3 because candidate failed blast_screen_pass.",
+            "eval_message": (
+                "Skipped Primer3 because candidate was Tm-ineligible before BLAST screening."
+                if str(eval_row.get("screening_state") or eval_row.get("blast_screen_status") or "")
+                == "NOT_SCREENED_TM_INELIGIBLE"
+                else "Skipped Primer3 because candidate failed specificity screening."
+            ),
             "primer3_profile_id": primer3_profile_id,
             "adaptor_5p_asset_id": adaptor_5p_id,
             "adaptor_3p_asset_id": adaptor_3p_id,
@@ -4444,8 +4446,13 @@ def _deduplicate_exact_blast_query_records(
     return unique_records, representative_by_query, summary
 
 
-def _experimental_blast_dedup_enabled(run_context: dict[str, object] | None = None) -> bool:
-    return bool(_optimization_flags(run_context)["blast_query_dedup"])
+def _experimental_blast_dedup_enabled(
+    run_context: dict[str, object] | None = None,
+    *,
+    isolated_development_baseline: bool = False,
+) -> bool:
+    flags = _development_baseline_optimization_flags() if isolated_development_baseline else _optimization_flags(run_context)
+    return bool(flags["blast_query_dedup"])
 
 
 def _expand_blast_hits_to_deduplicated_queries(
@@ -4728,6 +4735,7 @@ def _representative_blast_screen(
     output_dir: Path,
     half_screen_rows: list[dict[str, object]],
     run_context: dict[str, object] | None = None,
+    isolated_development_baseline: bool = False,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]], dict[str, object]]:
     # Every nested arm length is assessed directly; percentage gates are not monotone.
     records = [
@@ -4736,7 +4744,10 @@ def _representative_blast_screen(
         for length, sequence in sorted(row["length_to_seq"].items())
     ]
     unique_records, representative_by_query, dedup_summary = _deduplicate_exact_blast_query_records(records)
-    if not _experimental_blast_dedup_enabled(run_context):
+    if not _experimental_blast_dedup_enabled(
+        run_context,
+        isolated_development_baseline=isolated_development_baseline,
+    ):
         unique_records = list(records)
         representative_by_query = {query: query for query, _sequence in records}
         dedup_summary = {

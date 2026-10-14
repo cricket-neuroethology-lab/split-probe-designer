@@ -29,6 +29,7 @@ classifiers = [
 ]
 dependencies = [
   "PyQt5>=5.15",
+  "openpyxl>=3.1",
   "primer3-py>=2.3,<3"
 ]
 

@@ -144,7 +144,7 @@ class ExactBlastDeduplicationTests(unittest.TestCase):
                     blast_defaults={"perc_identity": 100, "qcov_hsp_perc": 100, "max_qualifying_loci": 1},
                     output_dir=output_dir,
                     half_screen_rows=half_screen_rows,
-                    run_context={"_spd_development_optimization_contract": "DEVELOPMENT_BASELINE_ONLY"},
+                    isolated_development_baseline=True,
                 )
 
         self.assertEqual(summary["query_deduplication"]["policy"], "DISABLED_EXPERIMENTAL_BASELINE")
@@ -153,11 +153,8 @@ class ExactBlastDeduplicationTests(unittest.TestCase):
 
     def test_product_contract_enables_dedup_and_rejects_environment_override(self) -> None:
         self.assertTrue(worker._experimental_blast_dedup_enabled())
-        self.assertFalse(
-            worker._experimental_blast_dedup_enabled(
-                {"_spd_development_optimization_contract": "DEVELOPMENT_BASELINE_ONLY"}
-            )
-        )
+        self.assertTrue(worker._experimental_blast_dedup_enabled({"_spd_development_optimization_contract": "DEVELOPMENT_BASELINE_ONLY"}))
+        self.assertFalse(worker._experimental_blast_dedup_enabled(isolated_development_baseline=True))
         with patch.dict("os.environ", {"SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP": "0"}):
             with self.assertRaisesRegex(ValueError, "Environment-variable optimization overrides"):
                 worker._experimental_blast_dedup_enabled()
