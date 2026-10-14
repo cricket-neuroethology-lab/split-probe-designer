@@ -90,6 +90,10 @@ class ExactBlastDeduplicationTests(unittest.TestCase):
                     output_dir=output_dir,
                     half_screen_rows=half_screen_rows,
                 )
+            replay_raw_rows = (output_dir / "blast_short_shortest_raw.tsv").read_text(encoding="utf-8").count("\n")
+            representative_raw_rows = (
+                output_dir / "blast_short_shortest_raw.representative.tsv"
+            ).read_text(encoding="utf-8").count("\n")
 
         self.assertEqual(summary["query_count"], 2)
         self.assertEqual(summary["unique_blast_query_count"], 1)
@@ -97,6 +101,8 @@ class ExactBlastDeduplicationTests(unittest.TestCase):
         self.assertEqual(len(hit_rows), 2)
         self.assertEqual({row["query_id"] for row in hit_rows}, {"A__L__LEN4", "B__L__LEN4"})
         self.assertTrue(all(row["safe_max_len_nt"] == 4 for row in rows))
+        self.assertEqual(replay_raw_rows, 2)
+        self.assertEqual(representative_raw_rows, 1)
 
     def test_environment_switch_disables_dedup_for_baseline_mode(self) -> None:
         half_screen_rows = [

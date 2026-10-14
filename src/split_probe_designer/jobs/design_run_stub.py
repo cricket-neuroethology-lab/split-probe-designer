@@ -3955,6 +3955,29 @@ def _expand_blast_hits_to_deduplicated_queries(
     return expanded
 
 
+def _write_blast_hits_raw_tsv(path: Path, hits: list[dict[str, object]]) -> None:
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
+        for row in hits:
+            writer.writerow(
+                [
+                    row["target_id"],
+                    row["reference_name"],
+                    row["start_1based"],
+                    row["end_1based"],
+                    row["strand"],
+                    row["alignment_length"],
+                    row["percent_identity"],
+                    row["mismatch_count"],
+                    row["gapopen_count"],
+                    row["query_start_1based"],
+                    row["query_end_1based"],
+                    row["evalue"],
+                    row["bitscore"],
+                ]
+            )
+
+
 # [P0051] begin
 def _is_full_length_exact_half_screen_hit(row: dict[str, object]) -> bool:
     query_id = str(row.get("target_id", "") or "")
@@ -4213,6 +4236,8 @@ def _representative_blast_screen(
     stderr_path = output_dir / "blast_short_shortest_stderr.log"
     _write_fasta_records(query_path, unique_records)
     command = []
+    representative_raw_artifact = ""
+    representative_parse_summary: dict[str, object] | None = None
     if unique_records:
         completed = _run_blast_short(
             blastn_executable=blastn_executable, blast_db_prefix=blast_db_prefix,
@@ -4228,6 +4253,18 @@ def _representative_blast_screen(
         _write_text(stderr_path, "")
         hits, parse_summary = [], {"total_hits": 0}
     expanded_hits = _expand_blast_hits_to_deduplicated_queries(hits, representative_by_query)
+    if dedup_summary["deduplicated"]:
+        representative_raw_path = output_dir / "blast_short_shortest_raw.representative.tsv"
+        raw_path.replace(representative_raw_path)
+        representative_raw_artifact = representative_raw_path.name
+        representative_parse_summary = parse_summary
+        _write_blast_hits_raw_tsv(raw_path, expanded_hits)
+        parse_summary = {
+            **parse_summary,
+            "total_hits": len(expanded_hits),
+            "representative_total_hits": len(hits),
+            "parser_policy": parse_summary.get("parser_policy", "strict_13_field_outfmt6_v1"),
+        }
     decisions = assess_blast_loci(expanded_hits, {query: len(seq) for query, seq in records}, blast_defaults)
     evidence = {
         "policy_version": BLAST_LOCUS_POLICY_VERSION,
@@ -4240,6 +4277,7 @@ def _representative_blast_screen(
             **dedup_summary,
             "representative_by_query": representative_by_query,
         },
+        "representative_raw_artifact": representative_raw_artifact,
         "legacy_max_hsps_ignored": blast_defaults.get("max_hsps", 1),
         "subject_report_limit": BLAST_SUBJECT_REPORT_LIMIT,
         "on_target_assigned": False,
@@ -4275,11 +4313,16 @@ def _representative_blast_screen(
         "query_deduplication": dedup_summary,
         "decision_evidence": "blast_locus_decisions.json",
         "stage_evidence": [{"stage": "direct_all_lengths", "command": command,
-                            "raw_artifact": raw_path.name, "parsed_row_count": len(hits),
+                            "raw_artifact": raw_path.name, "parsed_row_count": len(expanded_hits),
+                            "parsed_replay_row_count": len(expanded_hits),
+                            "representative_raw_artifact": representative_raw_artifact,
+                            "representative_parse_summary": representative_parse_summary,
                             "parse_summary": parse_summary}],
         "artifacts": [query_path.name, raw_path.name, stderr_path.name, "blast_short_hits.tsv",
                       "half_blast_screen.tsv", "blast_locus_decisions.json"],
     }
+    if representative_raw_artifact:
+        summary["artifacts"].append(representative_raw_artifact)
     return half_screen_rows, combined, summary
 
 
