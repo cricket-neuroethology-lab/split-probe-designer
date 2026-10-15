@@ -1,6 +1,7 @@
 from __future__ import annotations
 import copy,json,sqlite3,tempfile,unittest
 from pathlib import Path
+from unittest.mock import patch
 from split_probe_designer.jobs import annotation_integrity as a,structure_selection as s
 
 class AnnotationTests(unittest.TestCase):
@@ -53,3 +54,18 @@ class AnnotationTests(unittest.TestCase):
             # Internally consistent header pair still contradicts authority.
             with self.assertRaises(s.StructureSelectionError):a.native_bytes(root,conn,text.replace('tile=1-52','tile=9001-9052').encode(),['C'],settings,a.HEADER_CONTRACT)
         conn.close()
+    def test_export_header_adapter_option_does_not_change_full_oligo_body(self):
+        row=self.row();row.update(final_rank_display='1',p1_display_full=row['left_augmented_seq'],p2_display_full=row['right_augmented_seq'])
+        settings=self.settings();settings['include_adapter']=False
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);sqlite3.connect(root/'run_db.sqlite3').close()
+            proof={'run_status':'completed','scientific_database':'VERIFIED_R5_STRUCTURE_AWARE_UNCAPPED_V1'}
+            with patch('split_probe_designer.provenance.verify_run',return_value=proof), patch.object(a,'authority',return_value={'C':self.row()}):
+                s.validate_export_rows(root,[row],settings)
+            (root/'run_context.json').write_text('{}')
+            text=''.join(a.expected_header(row,settings,{},arm,a.HEADER_CONTRACT)+'\n'+row[key]+'\n' for arm,key in [('P1','left_augmented_seq'),('P2','right_augmented_seq')])
+            conn=self.database()
+            try:
+                a.native_bytes(root,conn,text.encode(),['C'],settings,a.HEADER_CONTRACT)
+            finally:
+                conn.close()

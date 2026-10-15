@@ -512,7 +512,8 @@ def validate_export_rows(root, rows, settings):
                 raise StructureSelectionError('Export target name mismatch')
         for side,display in (('left','p1_display_full'),('right','p2_display_full')):
             seq=row.get(display) or row.get(side+'_augmented_seq') or row.get(side+'_probe_seq')
-            wanted=expected[row['candidate_id']][side+('_augmented_seq' if settings.get('include_adapter',True) else '_probe_seq')]
+            uses_full_oligo=bool(row.get(display) or row.get(side+'_augmented_seq'))
+            wanted=expected[row['candidate_id']][side+('_augmented_seq' if uses_full_oligo else '_probe_seq')]
             if type(seq) is not str or seq.upper()!=wanted.upper():
                 raise StructureSelectionError('Export full-oligo/arm nucleotide mismatch')
 
@@ -606,7 +607,7 @@ def verify_native_exports(root, conn, run_id, final_ids):
             parent=conn.execute('SELECT * FROM candidate_primer3_eval WHERE candidate_id=?',(cid,)).fetchone()
             for side,arm,offset in (('left','P1',0),('right','P2',2)):
                 header,seq=lines[4*index+offset:4*index+offset+2]
-                key=side+('_augmented_seq' if ev['settings'].get('include_adapter',True) else '_probe_seq')
+                key=side+'_augmented_seq'
                 if not header.startswith('>') or not header.endswith('|'+arm) or seq.upper()!=parent[key].upper():
                     raise StructureSelectionError('Exported full-oligo sequence/arm mismatch')
                 from .annotation_integrity import HEADER_CONTRACT, escape

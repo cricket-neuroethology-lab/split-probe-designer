@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import unittest
 from importlib.util import find_spec
+from types import SimpleNamespace
+from unittest.mock import patch
 
 
 class DesignDefaultsSnapshotMergeTests(unittest.TestCase):
@@ -159,6 +161,7 @@ class DesignDefaultsSnapshotMergeTests(unittest.TestCase):
         run_context = {"design_defaults_snapshot": snapshot}
         resolved = _candidate_generation_config(run_context)
 
+        self.assertEqual(snapshot["scientific_selection_mode"], "structure_aware_uncapped_v1")
         self.assertEqual(resolved["half_len_min_nt"], 16)
         self.assertEqual(resolved["half_len_max_nt"], 22)
         self.assertEqual(resolved["anchor_step_nt"], 3)
@@ -208,12 +211,49 @@ class DesignDefaultsSnapshotMergeTests(unittest.TestCase):
         )
 
         self.assertEqual(snapshot["design_parameter_source"], "legacy_defaults")
+        self.assertEqual(snapshot["scientific_selection_mode"], "structure_aware_uncapped_v1")
         self.assertEqual(snapshot["full_probe_qc_engine"], "none")
         self.assertEqual(snapshot["primer3"]["tm_min"], 58.0)
         self.assertEqual(snapshot["primer3"]["tm_pref"], 60.0)
         self.assertEqual(snapshot["primer3"]["tm_max"], 64.0)
         self.assertEqual(snapshot["scoring"]["score_contract_version"], "weighted_score_v1")
         self.assertEqual(snapshot["scoring"]["primer3_penalty_reference_max"], 150.0)
+
+    def test_gui_run_snapshot_uses_canonical_adaptor_identity_schema(self) -> None:
+        tab = self._tab()
+        tab._runtime_context = lambda: SimpleNamespace(asset_db_path="/tmp/assets.sqlite3")
+        tab._selected_adaptor_ids = lambda: {"5p": "P1", "3p": "P2"}
+        legacy_rows = [
+            {"record_id": "P1", "probe_side": "5p", "sequence": "GGTACGCGAaa"},
+            {"record_id": "P2", "probe_side": "3p", "sequence": "aaAGGTAGGTGTAA"},
+        ]
+        details = {
+            "P1": {
+                "asset_id": "P1", "asset_kind": "adaptor_5p",
+                "raw_sequence": "GGTACGCGAaa", "normalized_sequence": "GGTACGCGAAA",
+                "spacer_seq": "AA", "spacer_start_1based": 10, "spacer_end_1based": 11,
+                "validation_status": "valid", "is_enabled": 1,
+            },
+            "P2": {
+                "asset_id": "P2", "asset_kind": "adaptor_3p",
+                "raw_sequence": "aaAGGTAGGTGTAA", "normalized_sequence": "AAAGGTAGGTGTAA",
+                "spacer_seq": "AA", "spacer_start_1based": 1, "spacer_end_1based": 2,
+                "validation_status": "valid", "is_enabled": 1,
+            },
+        }
+        module = "split_probe_designer.ui.tabs.run_setup_tab"
+        with patch(f"{module}.get_selected_adaptor_records", return_value=legacy_rows), patch(
+            f"{module}.get_sequence_asset_details", side_effect=lambda _db, asset_id: details[asset_id]
+        ):
+            self.assertEqual(
+                tab._selected_adaptor_records(),
+                [
+                    {"asset_id": "P1", "probe_side": "5p", "sequence": "GGTACGCGAaa"},
+                    {"asset_id": "P2", "probe_side": "3p", "sequence": "aaAGGTAGGTGTAA"},
+                ],
+            )
+            assets = tab._selected_sequence_asset_records()
+        self.assertEqual(assets, [details["P1"], details["P2"]])
 
 
 class DesignParametersDialogWidgetContractTests(unittest.TestCase):
@@ -255,6 +295,10 @@ class DesignParametersDialogWidgetContractTests(unittest.TestCase):
             dialog.blast_dust.setCurrentIndex(idx)
 
             sections = dialog._collect_sections()
+            self.assertEqual(
+                dialog._working_snapshot_payload()["scientific_selection_mode"],
+                "structure_aware_uncapped_v1",
+            )
             self.assertEqual(sections["sweep"]["gap_nt"], 5)
             self.assertEqual(sections["sweep"]["max_homopolymer_nt"], 7)
             self.assertEqual(sections["sweep"]["low_complexity_entropy_min"], 1.75)

@@ -45,7 +45,7 @@ from split_probe_designer.db.asset_db import (
     list_adaptor_pairs,
     get_selected_adaptor_pair_id,
     get_selected_adaptor_records,
-    get_selected_sequence_asset_records,
+    get_sequence_asset_details,
     set_adaptor_pair_enabled,
     set_run_selector_state,
     set_selected_adaptor_ids,
@@ -536,6 +536,7 @@ class RunSetupTab(QWidget):
         if working_sections is None:
             default_sections = get_default_design_parameter_sections()
             snapshot["design_parameter_source"] = "legacy_defaults"
+            snapshot["scientific_selection_mode"] = "structure_aware_uncapped_v1"
             snapshot.setdefault("sweep", dict(default_sections["sweep"]))
             snapshot.setdefault("search", dict(default_sections["search"]))
             snapshot.setdefault("primer3", dict(default_sections["primer3"]))
@@ -603,6 +604,7 @@ class RunSetupTab(QWidget):
 
         full_probe_qc_engine = str((working_payload or {}).get("full_probe_qc_engine", "none") or "none").strip().lower() or "none"
         snapshot["full_probe_qc_engine"] = full_probe_qc_engine
+        snapshot["scientific_selection_mode"] = "structure_aware_uncapped_v1"
         snapshot["design_parameter_source"] = "working_snapshot"
         snapshot["design_parameter_preset_id"] = str((working_payload or {}).get("preset_id", "") or "").strip()
         return snapshot
@@ -901,7 +903,14 @@ class RunSetupTab(QWidget):
         if not asset_db_path:
             return []
         rows = get_selected_adaptor_records(asset_db_path)
-        return list(rows or [])
+        return [
+            {
+                "asset_id": str(row.get("asset_id") or row.get("record_id") or ""),
+                "probe_side": str(row.get("probe_side") or ""),
+                "sequence": str(row.get("sequence") or row.get("raw_sequence") or ""),
+            }
+            for row in (rows or [])
+        ]
 
     def _selected_sequence_asset_records(self) -> list[dict[str, object]]:
         runtime_context = self._runtime_context()
@@ -910,8 +919,27 @@ class RunSetupTab(QWidget):
         asset_db_path = getattr(runtime_context, "asset_db_path", None)
         if not asset_db_path:
             return []
-        rows = get_selected_sequence_asset_records(asset_db_path)
-        return list(rows or [])
+        selected_ids = self._selected_adaptor_ids()
+        rows: list[dict[str, object]] = []
+        for side, kind in (("5p", "adaptor_5p"), ("3p", "adaptor_3p")):
+            asset_id = str(selected_ids.get(side) or "").strip()
+            if not asset_id:
+                continue
+            details = get_sequence_asset_details(asset_db_path, asset_id)
+            rows.append(
+                {
+                    "asset_id": str(details.get("asset_id") or ""),
+                    "asset_kind": str(details.get("asset_kind") or kind),
+                    "raw_sequence": str(details.get("raw_sequence") or ""),
+                    "normalized_sequence": str(details.get("normalized_sequence") or ""),
+                    "spacer_seq": str(details.get("spacer_seq") or ""),
+                    "spacer_start_1based": int(details.get("spacer_start_1based")),
+                    "spacer_end_1based": int(details.get("spacer_end_1based")),
+                    "validation_status": str(details.get("validation_status") or ""),
+                    "is_enabled": int(details.get("is_enabled")),
+                }
+            )
+        return rows
 
     def _selected_adaptor_pair_id(self) -> str:
         runtime_context = self._runtime_context()

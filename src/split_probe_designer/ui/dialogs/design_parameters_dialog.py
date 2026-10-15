@@ -903,6 +903,7 @@ class DesignParametersDialog(QDialog):
         return {
             "preset_id": self._current_preset_id(),
             "full_probe_qc_engine": self._current_full_probe_qc_engine(),
+            "scientific_selection_mode": "structure_aware_uncapped_v1",
             "sweep": dict(sections.get("sweep") or {}),
             "search": dict(sections.get("search") or {}),
             "primer3": dict(sections.get("primer3") or {}),

@@ -53,9 +53,9 @@ class CollisionTests(unittest.TestCase):
             self.assertTrue((root/'COLLISION/run_context.json').exists());self.assertEqual((root/'KEEP').read_text(),'keep')
 
 class ArchiveEscapeTests(unittest.TestCase):
-    def verify(self,cid,tamper=False):
+    def verify(self,cid,tamper=False,include_adapter=True):
         helper=AnnotationTests();conn=helper.database();row=helper.row();row['candidate_id']=cid
-        conn.execute('UPDATE candidate_primer3_eval SET candidate_id=?',(cid,));conn.execute('UPDATE display_candidate_subset SET candidate_id=?',(cid,));settings=helper.settings()
+        conn.execute('UPDATE candidate_primer3_eval SET candidate_id=?',(cid,));conn.execute('UPDATE display_candidate_subset SET candidate_id=?',(cid,));settings=helper.settings();settings['include_adapter']=include_adapter
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);(root/'run_context.json').write_text('{}')
             data=''.join(annotation.expected_header(row,settings,{},arm,annotation.HEADER_CONTRACT)+'\n'+row[key]+'\n' for arm,key in [('P1','left_augmented_seq'),('P2','right_augmented_seq')]).encode()
@@ -73,6 +73,8 @@ class ArchiveEscapeTests(unittest.TestCase):
             with self.subTest(cid=cid):self.verify(cid)
     def test_tampered_candidate_fails_for_authority_reason(self):
         with self.assertRaisesRegex(selection.StructureSelectionError,'native header'):self.verify('a|b',True)
+    def test_adapter_header_option_off_preserves_full_oligo_archive(self):
+        self.verify('C',include_adapter=False)
 
 class ZeroPolicyTests(unittest.TestCase):
     def fixture(self,root):

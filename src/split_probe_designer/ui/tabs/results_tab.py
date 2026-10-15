@@ -2031,7 +2031,11 @@ class ResultsTab(QWidget):
         if not out_path:
             return
 
-        fasta_text = self._build_fasta_export_text(rows, settings)
+        try:
+            fasta_text = self._build_fasta_export_text(rows, settings)
+        except (OSError, ValueError, ProvenanceError, sqlite3.Error, RuntimeError) as exc:
+            QMessageBox.critical(self, "Export", f"Export validation failed: {exc}")
+            return
         if not fasta_text.strip():
             QMessageBox.information(
                 self,

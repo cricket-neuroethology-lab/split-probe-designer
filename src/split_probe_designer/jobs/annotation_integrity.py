@@ -164,5 +164,7 @@ def native_bytes(root,conn,data,ids,settings,contract=None):
         for side,arm,offset in (('left','P1',0),('right','P2',2)):
             header,seq=lines[4*i+offset:4*i+offset+2]
             if header!=expected_header(row,settings,context,arm,contract):fail('native header '+cid+' '+arm)
-            key=side+('_augmented_seq' if settings.get('include_adapter',True) else '_probe_seq')
+            # include_adapter controls header metadata only; native R5 bodies are
+            # always the full oligonucleotides used by structure qualification.
+            key=side+'_augmented_seq'
             if seq!=row[key]:fail('native sequence '+cid+' '+arm)
