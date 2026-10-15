@@ -28,6 +28,8 @@ TOOL_CAPTURE_ROOT = ContextVar("tool_capture_root", default=None)
 
 def run_recorded(command: list[str], **kwargs):
     """Record actual non-search tool calls without changing their arguments/results."""
+    generated_paths = [Path(path) for path in kwargs.pop("_capture_output_files", ())]
+    recorded_environment = dict(kwargs.pop("_record_environment", {}))
     root = TOOL_CAPTURE_ROOT.get()
     if root is None:
         return run_owned(command, **kwargs)
@@ -46,6 +48,8 @@ def run_recorded(command: list[str], **kwargs):
         payload["tools"][executable] = identity
     entry = {"command": list(command), "cwd": str(kwargs.get("cwd", Path.cwd())), "status": "STARTED",
              "stdout_retention_status": "NOT_COLLECTED_BY_POLICY", "stderr_retention_status": "NOT_COLLECTED_BY_POLICY"}
+    if recorded_environment:
+        entry["environment"] = recorded_environment
     stdin = kwargs.get("input")
     if stdin is not None:
         raw = stdin.encode() if isinstance(stdin, str) else stdin
@@ -64,6 +68,23 @@ def run_recorded(command: list[str], **kwargs):
             value = getattr(result, name, None) or ""
             data = value.encode() if isinstance(value, str) else value
             entry[name + "_sha256"] = hashlib.sha256(data).hexdigest()
+        generated = []
+        for path in generated_paths:
+            if not path.is_file():
+                continue
+            data = path.read_bytes()
+            name = f"tool_output_{len(payload['calls']) - 1:06d}_{path.name}.gz"
+            retained = root / name
+            retained.write_bytes(gzip.compress(data, mtime=0))
+            generated.append({
+                "source_path": str(path), "path": name,
+                "retention_status": "PERSISTED_COMPRESSED",
+                **file_identity(retained),
+                "uncompressed_sha256": hashlib.sha256(data).hexdigest(),
+                "uncompressed_size": len(data),
+            })
+        if generated:
+            entry["generated_files"] = generated
         return result
     except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
         entry.update(status="FAILED", reason=str(exc))

@@ -37,6 +37,12 @@ def _read_object(path):
 
 def request_digest(request):return hashlib.sha256(json.dumps(request,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode()).hexdigest()
 
+def required_tool_names(design_defaults):
+ settings=normalize_r5_structure_qc_snapshot(design_defaults)
+ engine=settings['full_probe_qc_engine']
+ structure_tools={'viennarna':{'RNAfold'},'rnastructure':{'Fold','efn2'},'none':set()}[engine]
+ return {'bowtie2','blastn','primer3_core'}|structure_tools
+
 def _bool_flag(value,default=False):
  if value in (None,''):return default
  raw=str(value).strip().lower()
@@ -88,7 +94,8 @@ def validate_request(value):
  source=Path(value['asset_db_source'])
  if source.is_symlink() or not source.is_file() or digest(source)!=value['asset_db_sha256']:raise ValueError('ASSET_DB_IDENTITY_MISMATCH')
  references=value.get('reference_files');tools=value.get('tools')
- if type(references) is not dict or not references or type(tools) is not dict or set(tools)!={'bowtie2','blastn','primer3_core','RNAfold'}:raise ValueError('MISSING_REFERENCE_TOOL_IDENTITIES')
+ if (type(references) is not dict or not references or type(tools) is not dict
+     or set(tools)!=required_tool_names(prep['design_defaults'])):raise ValueError('MISSING_REFERENCE_TOOL_IDENTITIES')
  selector=prep['selector_state'];genome=str(Path(selector['genome_fasta_path']).resolve())
  if references.get(genome)!=selector['genome_fasta_sha256']:raise ValueError('REFERENCE_SNAPSHOT_IDENTITY_MISMATCH')
  for name,expected in references.items():

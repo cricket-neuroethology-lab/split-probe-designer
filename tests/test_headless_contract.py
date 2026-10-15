@@ -1,8 +1,16 @@
 import json,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
-from split_probe_designer.headless import execute,optimization_flags,package_identity,validate_request,verify_completion,ProvenanceError
+from split_probe_designer.headless import execute,optimization_flags,package_identity,required_tool_names,validate_request,verify_completion,ProvenanceError
 class HeadlessContractTests(unittest.TestCase):
+ def test_engine_specific_tool_identity_contract(self):
+  base={'scientific_selection_mode':'structure_aware_uncapped_v1','scoring':{}}
+  for engine,expected in (
+   ('viennarna',{'bowtie2','blastn','primer3_core','RNAfold'}),
+   ('rnastructure',{'bowtie2','blastn','primer3_core','Fold','efn2'}),
+   ('none',{'bowtie2','blastn','primer3_core'}),
+  ):
+   self.assertEqual(required_tool_names({**base,'full_probe_qc_engine':engine}),expected)
  def test_invalid_attempt_and_timeout_never_allocate(self):
   with tempfile.TemporaryDirectory() as d:
    p=Path(d)/'ATTEMPT'

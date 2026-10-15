@@ -6828,7 +6828,7 @@ def main() -> int:
                 effective_r5_structure_qc_settings(run_context)["engine"]
             )
             executed_full_probe_qc_engines = (
-                [] if requested_full_probe_qc_engine == "none" else ["viennarna"]
+                [] if requested_full_probe_qc_engine == "none" else [requested_full_probe_qc_engine]
             )
             history_db_path = run_context["history_db_path"]
             asset_db_path = str(run_context.get("asset_db_path", ""))
@@ -6837,7 +6837,7 @@ def main() -> int:
                 "error_count": 0,
                 "message": "R5 Structure QC, MFE calculation, rejection, and reselection were skipped.",
             }] if requested_full_probe_qc_engine == "none" else [{
-                "engine":"viennarna", "status":"saved_to_history_db",
+                "engine":requested_full_probe_qc_engine, "status":"saved_to_history_db",
                 "saved_row_count":saved_full_probe_stub_rows, "error_count":0,
                 "message":"R5 candidate-local eligibility QC with uncapped reselection"
             }])

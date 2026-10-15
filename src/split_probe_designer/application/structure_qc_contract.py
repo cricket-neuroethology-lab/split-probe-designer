@@ -31,12 +31,6 @@ def normalize_r5_structure_qc_snapshot(snapshot: dict) -> dict:
     engine = raw_engine.strip().lower()
     if engine not in VISIBLE_ENGINES:
         raise ValueError(f"UNSUPPORTED_STRUCTURE_QC_ENGINE: {raw_engine!r}")
-    if engine == "rnastructure":
-        raise ValueError(
-            f"UNSUPPORTED_R5_STRUCTURE_QC_ENGINE: {engine}; "
-            "RNAstructure is not qualified for structure_aware_uncapped_v1"
-        )
-
     scoring = normalized.get("scoring")
     if type(scoring) is not dict:
         raise ValueError("INVALID_STRUCTURE_QC_SETTING: scoring must be an object")

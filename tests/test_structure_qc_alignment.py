@@ -46,9 +46,9 @@ class StructureQcAlignmentTests(unittest.TestCase):
         self.assertEqual(normalized["scoring"]["structure_alert_threshold"], 2.5)
         self.assertEqual(normalized["scoring"]["structure_score_reference"], 9.5)
 
-    def test_rnastructure_remains_unqualified(self):
-        with self.assertRaisesRegex(ValueError, "UNSUPPORTED_R5_STRUCTURE_QC_ENGINE"):
-            normalize_r5_structure_qc_snapshot(snapshot(engine="rnastructure"))
+    def test_rnastructure_is_admitted_explicitly(self):
+        normalized = normalize_r5_structure_qc_snapshot(snapshot(engine="rnastructure"))
+        self.assertEqual(normalized["full_probe_qc_engine"], "rnastructure")
 
     def test_unknown_engine_is_rejected_without_fallback(self):
         with self.assertRaisesRegex(ValueError, "UNSUPPORTED_STRUCTURE_QC_ENGINE"):

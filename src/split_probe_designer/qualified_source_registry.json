@@ -200,9 +200,37 @@
       "source_digest_sha256": "c253c6ac4496568fee043c02948f4a62401a2ad1287bba4ad285a35230b51fdb",
       "source_identity_schema": "SPD_SOURCE_IDENTITY_V3",
       "verification_contract": "SPD_RC4_R5_NONE_MODE_V1"
+    },
+    {
+      "assurance": "QUALIFIED_SOURCE_BYTES_GIT_CLAIMS_INFORMATIONAL",
+      "evidence_schema": "F6_FINAL_BYTES_V1",
+      "execution_contract_schema": "SPD_EXECUTION_CONTRACT_V2",
+      "identity_scheme": "GIT_CHECKOUT",
+      "package_version": "2.0.0",
+      "qualification_status": "QUALIFIED",
+      "release_id": "RC4_R5_RNASTRUCTURE_CHECKOUT",
+      "source_digest_schema": "SPD_PACKAGE_SOURCE_DIGEST_V3",
+      "source_digest_sha256": "4e3b314d8399670afd6557a377010ea9c1349bb3091a9dafd2a2d6191a09473f",
+      "source_identity_schema": "SPD_SOURCE_IDENTITY_V3",
+      "verification_contract": "SPD_RC4_R5_RNASTRUCTURE_V1"
+    },
+    {
+      "assurance": "QUALIFIED_INSTALLED_SOURCE_BYTES_AND_FULL_METADATA",
+      "evidence_schema": "F6_FINAL_BYTES_V1",
+      "execution_contract_schema": "SPD_EXECUTION_CONTRACT_V2",
+      "identity_scheme": "INSTALLED_PACKAGE",
+      "package_metadata_sha256": "c58ee276e146417895b26b9c24bf537ab32da9a58343a4b3a9aecdf004b943bd",
+      "package_version": "2.0.0",
+      "qualification_status": "QUALIFIED",
+      "release_id": "RC4_R5_RNASTRUCTURE_INSTALLED",
+      "require_dirty_state": "NOT_APPLICABLE",
+      "source_digest_schema": "SPD_PACKAGE_SOURCE_DIGEST_V3",
+      "source_digest_sha256": "4e3b314d8399670afd6557a377010ea9c1349bb3091a9dafd2a2d6191a09473f",
+      "source_identity_schema": "SPD_SOURCE_IDENTITY_V3",
+      "verification_contract": "SPD_RC4_R5_RNASTRUCTURE_V1"
     }
   ],
-  "generation": 10,
+  "generation": 11,
   "schema": "SPD_QUALIFIED_SOURCE_REGISTRY_V1",
   "trust_boundary": "Locally pinned qualification metadata; consistency and release qualification, not third-party cryptographic authorship."
 }

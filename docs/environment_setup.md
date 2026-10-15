@@ -32,6 +32,41 @@ The environment definition supplies:
 
 RNAstructure is optional and is not installed by `environment.yml`.
 
+## Install RNAstructure for Structure QC
+
+RNAstructure is an external runtime dependency when `rnastructure` is selected
+as the Structure QC engine. It is not bundled in the wheel, sdist, or conda
+environment. Obtain a supported Text Interfaces distribution or source archive
+from the [RNAstructure download page](https://rna.urmc.rochester.edu/RNAstructureDownload.html).
+The installation must provide:
+
+- the `Fold` executable;
+- the `efn2` executable; and
+- the RNAstructure `data_tables` directory.
+
+Use binaries built for the host architecture. In particular, an Intel-only
+macOS distribution does not run natively on Apple Silicon. When compatible
+binaries are unavailable, build the Text Interfaces from the official source
+using RNAstructure's supplied build instructions. No system-wide installation
+is required; a user-owned directory is supported.
+
+Check the installation before registering it:
+
+```bash
+/absolute/path/to/RNAstructure/exe/Fold --version
+/absolute/path/to/RNAstructure/exe/efn2 --version
+export DATAPATH=/absolute/path/to/RNAstructure/data_tables
+test -d "$DATAPATH"
+```
+
+For the GUI, choose `External Path` in `Assets / Settings`, then register the
+absolute `Fold` and `efn2` paths and test both tools. For Headless CLI use,
+provide those absolute paths in the frozen request's RNAstructure tool
+identities. Set `DATAPATH` in the launching environment unless `data_tables`
+is in RNAstructure's standard location relative to the executables. The
+application validates the executables, their hashes, and the thermodynamic
+table inventory and fails closed if they do not match the frozen request.
+
 ## Audit, Create, or Narrowly Repair
 
 ```bash

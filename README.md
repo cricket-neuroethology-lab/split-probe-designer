@@ -55,6 +55,8 @@ post-prerelease acceptance phase. Windows is not supported.
 The supplied environment uses Python 3.11, PyQt 5.15, Bowtie2 2.5.5, BLAST+,
 Primer3 2.6.1, primer3-py 2.3.0, ViennaRNA, and openpyxl. RNAstructure is
 optional and is not installed by `environment.yml`.
+See [Environment Setup](docs/environment_setup.md#install-rnastructure-for-structure-qc)
+for the supported external `Fold`, `efn2`, and `DATAPATH` configuration.
 
 ## Quick Start
 

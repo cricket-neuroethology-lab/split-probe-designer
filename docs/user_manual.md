@@ -66,7 +66,8 @@ Prepare:
 The supplied conda environment provides Python 3.11, PyQt 5.15, SQLite,
 Bowtie2 2.5.5, BLAST+, Primer3 2.6.1, primer3-py 2.3.0, ViennaRNA, and
 openpyxl. RNAstructure is optional and must be supplied separately when that
-structure engine is selected.
+structure engine is selected. Follow the external installation and `DATAPATH`
+procedure in [Environment Setup](environment_setup.md#install-rnastructure-for-structure-qc).
 
 ### Tool purposes
 

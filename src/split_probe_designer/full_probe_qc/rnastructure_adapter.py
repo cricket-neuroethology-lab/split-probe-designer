@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import hashlib
+import json
+import math
+import os
 import re
 import shutil
 import subprocess
@@ -71,6 +75,41 @@ def _resolve_executable(
     raise RuntimeError(
         f"RNAstructure executable was not found. executable={executable_name}; PATH fallbacks={joined}"
     )
+
+
+def _datapath_identity(config: FullProbeQcConfig, fold_executable: str) -> dict:
+    configured = str(config.get("datapath") or os.environ.get("DATAPATH") or "").strip()
+    candidates = [Path(configured).expanduser()] if configured else []
+    candidates.append(Path(fold_executable).resolve().parent.parent / "data_tables")
+    datapath = next((path.resolve() for path in candidates if path.is_dir()), None)
+    if datapath is None:
+        raise RuntimeError("RNAstructure DATAPATH is missing or is not a directory")
+    files = sorted(path for path in datapath.iterdir() if path.is_file())
+    required = ("dna.specification.dat", "dna.stack.dg", "dna.loop.dg", "dna.miscloop.dg")
+    by_name = {path.name: path for path in files}
+    missing = [name for name in required if name not in by_name]
+    if missing:
+        raise RuntimeError(f"RNAstructure DATAPATH is missing DNA parameters: {missing}")
+    records = []
+    for path in files:
+        data = path.read_bytes()
+        records.append([path.name, hashlib.sha256(data).hexdigest(), len(data)])
+    digest = hashlib.sha256(
+        json.dumps(records, separators=(",", ":"), ensure_ascii=True).encode()
+    ).hexdigest()
+    return {"path": str(datapath), "sha256": digest, "file_count": len(records), "files": records}
+
+
+def resolve_execution_environment(config: FullProbeQcConfig) -> dict:
+    fold = _resolve_executable("Fold", config, "Fold-smp", "Fold")
+    efn2 = _resolve_executable("efn2", config, "efn2-smp", "efn2")
+    if Path(fold).resolve() == Path("/usr/bin/Fold"):
+        raise RuntimeError("/usr/bin/Fold is the macOS text-folding utility, not RNAstructure")
+    for label, executable in (("Fold", fold), ("efn2", efn2)):
+        path = Path(executable)
+        if not path.is_file() or not os.access(path, os.X_OK):
+            raise RuntimeError(f"RNAstructure {label} is not an executable file: {path}")
+    return {"Fold": fold, "efn2": efn2, "DATAPATH": _datapath_identity(config, fold)}
 # [P0060b-r5b-4b] end
 
 
@@ -85,13 +124,25 @@ def _write_fasta(path: Path, title: str, sequence: str) -> None:
     path.write_text(f">{title}\n{sequence}\n", encoding="utf-8")
 
 
-def _run_command(args: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
+def _run_command(
+    args: list[str], *, cwd: Path, config: FullProbeQcConfig,
+    datapath: str, generated_files: tuple[Path, ...] = (),
+) -> subprocess.CompletedProcess[str]:
+    timeout = float(config.get("timeout_seconds", 60))
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("timeout_seconds must be finite and positive")
+    environment = dict(os.environ)
+    environment["DATAPATH"] = datapath
     completed = run_recorded(
         args,
         cwd=str(cwd),
+        env=environment,
         capture_output=True,
         text=True,
         check=False,
+        timeout=timeout,
+        _capture_output_files=generated_files,
+        _record_environment={"DATAPATH": datapath},
     )
     if completed.returncode != 0:
         stderr = str(completed.stderr or "").strip()
@@ -125,7 +176,7 @@ def _parse_energy_file(path: Path) -> float:
 
 
 
-def _ct_to_dot_bracket(ct_path: Path) -> str:
+def _parse_ct(ct_path: Path, expected_sequence: str) -> tuple[str, float]:
     if not ct_path.exists():
         raise RuntimeError(f"RNAstructure CT file was not created: {ct_path}")
     lines = [line.strip() for line in ct_path.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -141,19 +192,43 @@ def _ct_to_dot_bracket(ct_path: Path) -> str:
     if len(lines) < length + 1:
         raise RuntimeError(f"RNAstructure CT file has fewer rows than expected: {ct_path}")
 
+    if length != len(expected_sequence):
+        raise RuntimeError("RNAstructure CT length differs from input sequence")
+    energy_match = re.search(r"ENERGY\s*=\s*([-+]?\d+(?:\.\d+)?)", lines[0], re.IGNORECASE)
+    if energy_match is None:
+        raise RuntimeError("RNAstructure CT header is missing MFE")
+    header_energy = float(energy_match.group(1))
+    if not math.isfinite(header_energy):
+        raise RuntimeError("RNAstructure CT MFE is nonfinite")
     dot = ["."] * length
-    for row in lines[1 : length + 1]:
+    pairs: dict[int, int] = {}
+    observed = []
+    for expected_idx, row in enumerate(lines[1 : length + 1], 1):
         parts = row.split()
-        if len(parts) < 5:
-            continue
+        if len(parts) < 6:
+            raise RuntimeError(f"RNAstructure CT row is malformed: {row!r}")
         try:
             idx = int(parts[0])
             pair = int(parts[4])
-        except Exception:
-            continue
-        if pair > 0 and 1 <= idx <= length:
+        except Exception as exc:
+            raise RuntimeError(f"RNAstructure CT row is malformed: {row!r}") from exc
+        if idx != expected_idx or not 0 <= pair <= length:
+            raise RuntimeError("RNAstructure CT indices are invalid")
+        observed.append(parts[1].upper())
+        pairs[idx] = pair
+        if pair > 0:
             dot[idx - 1] = "(" if idx < pair else ")"
-    return "".join(dot)
+    if "".join(observed).replace("U", "T") != expected_sequence.replace("U", "T"):
+        raise RuntimeError("RNAstructure CT sequence differs from input sequence")
+    if any(pair and pairs.get(pair) != idx for idx, pair in pairs.items()):
+        raise RuntimeError("RNAstructure CT pairing is asymmetric")
+    return "".join(dot), header_energy
+
+
+def _ct_to_dot_bracket(ct_path: Path) -> str:
+    lines = [line.strip() for line in ct_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    sequence = "".join(row.split()[1] for row in lines[1 : int(lines[0].split()[0]) + 1])
+    return _parse_ct(ct_path, sequence)[0]
 
 
 def _structure_metrics_from_dot_bracket(dot_bracket: str) -> dict[str, float | int]:
@@ -254,8 +329,10 @@ def evaluate_single_impl(
     try:
         sequence = _normalize_sequence(probe_seq_full)
         temperature_kelvin = _temperature_kelvin(config)
-        fold_exe = _resolve_executable("Fold", config, "Fold-smp", "Fold")
-        efn2_exe = _resolve_executable("efn2", config, "efn2-smp", "efn2")
+        environment = resolve_execution_environment(config)
+        fold_exe = environment["Fold"]
+        efn2_exe = environment["efn2"]
+        datapath = environment["DATAPATH"]
 
         _write_fasta(seq_path, probe_id, sequence)
         fold_cmd = [
@@ -278,11 +355,21 @@ def evaluate_single_impl(
             "--ne",
         ]
 
-        fold_completed = _run_command(fold_cmd, cwd=local_work_dir)
-        efn2_completed = _run_command(efn2_cmd, cwd=local_work_dir)
-        structure_dot_bracket = _ct_to_dot_bracket(ct_path)
+        fold_completed = _run_command(
+            fold_cmd, cwd=local_work_dir, config=config, datapath=datapath["path"],
+            generated_files=(ct_path,),
+        )
+        efn2_completed = _run_command(
+            efn2_cmd, cwd=local_work_dir, config=config, datapath=datapath["path"],
+            generated_files=(energy_path,),
+        )
+        structure_dot_bracket, header_energy = _parse_ct(ct_path, sequence)
         structure_metrics = _structure_metrics_from_dot_bracket(structure_dot_bracket)
         energy_kcal_mol = _parse_energy_file(energy_path)
+        if not math.isfinite(energy_kcal_mol) or energy_kcal_mol != header_energy:
+            raise RuntimeError("RNAstructure Fold and efn2 MFE values differ or are nonfinite")
+        ct_bytes = ct_path.read_bytes()
+        energy_bytes = energy_path.read_bytes()
         score_raw = round(abs(min(0.0, energy_kcal_mol)), 4)
         penalty = score_raw
         alert_level = _single_alert_level(score_raw, config)
@@ -311,6 +398,11 @@ def evaluate_single_impl(
                 "temperature_kelvin": temperature_kelvin,
                 "fold_executable": fold_exe,
                 "efn2_executable": efn2_exe,
+                "datapath": datapath,
+                "ct_sha256": hashlib.sha256(ct_bytes).hexdigest(),
+                "energy_sha256": hashlib.sha256(energy_bytes).hexdigest(),
+                "ct_text": ct_bytes.decode("utf-8"),
+                "energy_text": energy_bytes.decode("utf-8"),
                 "fold_stdout": str(fold_completed.stdout or ""),
                 "fold_stderr": str(fold_completed.stderr or ""),
                 "efn2_stdout": str(efn2_completed.stdout or ""),
@@ -365,6 +457,7 @@ def evaluate_pairwise_impl(
         temperature_kelvin = _temperature_kelvin(config)
         bifold_exe = _resolve_executable("bifold", config, "bifold-smp", "bifold")
         efn2_exe = _resolve_executable("efn2", config, "efn2-smp", "efn2")
+        datapath = _datapath_identity(config, bifold_exe)
 
         _write_fasta(seq_a_path, probe_id_a, seq_a)
         _write_fasta(seq_b_path, probe_id_b, seq_b)
@@ -388,8 +481,14 @@ def evaluate_pairwise_impl(
             "--ne",
         ]
 
-        bifold_completed = _run_command(bifold_cmd, cwd=local_work_dir)
-        efn2_completed = _run_command(efn2_cmd, cwd=local_work_dir)
+        bifold_completed = _run_command(
+            bifold_cmd, cwd=local_work_dir, config=config, datapath=datapath["path"],
+            generated_files=(ct_path,),
+        )
+        efn2_completed = _run_command(
+            efn2_cmd, cwd=local_work_dir, config=config, datapath=datapath["path"],
+            generated_files=(energy_path,),
+        )
         energy_kcal_mol = _parse_energy_file(energy_path)
         interaction_score_raw = round(abs(min(0.0, energy_kcal_mol)), 4)
         alert_level = _pairwise_alert_level(interaction_score_raw, config)
@@ -412,6 +511,7 @@ def evaluate_pairwise_impl(
                 "temperature_kelvin": temperature_kelvin,
                 "bifold_executable": bifold_exe,
                 "efn2_executable": efn2_exe,
+                "datapath": datapath,
                 "bifold_stdout": str(bifold_completed.stdout or ""),
                 "bifold_stderr": str(bifold_completed.stderr or ""),
                 "efn2_stdout": str(efn2_completed.stdout or ""),
