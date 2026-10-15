@@ -1093,9 +1093,9 @@ class DesignParametersDialog(QDialog):
         idx = self.blast_soft_masking.findText(blast_soft_masking)
         self.blast_soft_masking.setCurrentIndex(idx if idx >= 0 else 0)
 
-        self.tm_min.setValue(float(primer3.get("tm_min", 58.0)))
-        self.tm_pref.setValue(float(primer3.get("tm_pref", 60.0)))
-        self.tm_max.setValue(float(primer3.get("tm_max", 64.0)))
+        self.tm_min.setValue(float(primer3.get("tm_min", 61.5)))
+        self.tm_pref.setValue(float(primer3.get("tm_pref", 64.0)))
+        self.tm_max.setValue(float(primer3.get("tm_max", 66.5)))
         self.gc_min.setValue(float(primer3.get("gc_min", 40.0)))
         self.gc_max.setValue(float(primer3.get("gc_max", 65.0)))
 

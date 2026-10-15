@@ -131,8 +131,8 @@ class ExportDialog(QDialog):
         self._include_penalty_checkbox = QCheckBox("penalty", header_group)
         self._include_adapter_checkbox = QCheckBox("adapter", header_group)
         self._include_tile_checkbox.setChecked(True)
-        self._include_penalty_checkbox.setChecked(False)
-        self._include_adapter_checkbox.setChecked(False)
+        self._include_penalty_checkbox.setChecked(True)
+        self._include_adapter_checkbox.setChecked(True)
         self._include_adapter_checkbox.setToolTip(
             "Include the selected adapter pair name in FASTA headers"
         )

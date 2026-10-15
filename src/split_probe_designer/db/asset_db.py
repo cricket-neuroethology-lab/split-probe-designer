@@ -1722,6 +1722,11 @@ def _s1_v200_current_default_sections() -> dict[str, dict[str, object]]:
 
 def _current_design_parameter_default_sections() -> dict[str, dict[str, object]]:
     sections = _s1_v200_current_default_sections()
+    sections["primer3"].update(
+        tm_min=61.5,
+        tm_pref=64.0,
+        tm_max=66.5,
+    )
     sections["search"].pop("max_hsps", None)
     sections["search"]["max_qualifying_loci"] = 1
     for stale_key in ("probe_len_min", "probe_len_pref", "probe_len_max", "half_len_pref"):

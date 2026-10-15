@@ -11,7 +11,7 @@ from typing import Any
 from split_probe_designer.db.history_db import get_run_output_dir
 from split_probe_designer.provenance import ProvenanceError,begin_finalization,file_identity,finalize_run,record_export,verify_run
 
-DEFAULT_NATIVE_SETTINGS=dict(scope='all',include_rank=True,include_candidate_id=True,include_target=True,include_tile=True,include_penalty=False,include_adapter=True)
+DEFAULT_NATIVE_SETTINGS=dict(scope='all',include_rank=True,include_candidate_id=True,include_target=True,include_tile=True,include_penalty=True,include_adapter=True)
 
 class NativeExportService:
     def __init__(self, run_id: str, history_db_path: str, run_context: dict | None = None):
@@ -880,4 +880,3 @@ class NativeExportService:
                 records.append(seq)
 
         return "\n".join(records) + ("\n" if records else "")
-
