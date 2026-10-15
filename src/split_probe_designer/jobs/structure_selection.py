@@ -165,8 +165,21 @@ def validate_rnastructure_single(result, sequence, contract):
     if not ct_lines or len(ct_lines) < len(sequence) + 1:
         raise StructureSelectionError('Malformed RNAstructure CT output')
     match = re.search(r'ENERGY\s*=\s*([-+]?\d+(?:\.\d+)?)', ct_lines[0], re.I)
-    if match is None or float(match.group(1)) != energy:
-        raise StructureSelectionError('RNAstructure CT MFE mismatch')
+    efn2_energy = number(detail.get('efn2_energy_kcal_mol'))
+    fold_energy = detail.get('fold_header_energy_kcal_mol')
+    energy_delta = detail.get('fold_efn2_delta_kcal_mol')
+    if match is None:
+        fold_provenance_ok = fold_energy is None and energy_delta is None
+    else:
+        fold_energy = number(fold_energy)
+        fold_provenance_ok = (
+            float(match.group(1)) == fold_energy
+            and number(energy_delta) == round(energy - fold_energy, 4)
+        )
+    if (detail.get('authoritative_energy_source') != 'efn2_simple_ct_recalculation'
+            or not fold_provenance_ok
+            or efn2_energy != energy):
+        raise StructureSelectionError('RNAstructure energy authority/provenance mismatch')
     observed = ''.join(line.split()[1] for line in ct_lines[1:len(sequence)+1])
     if observed.replace('U','T') != sequence.replace('U','T'):
         raise StructureSelectionError('RNAstructure CT sequence mismatch')
@@ -372,6 +385,8 @@ def production_select(*, conn, context, ranked, output_dir, run_id, emit):
             efn2_version=efn2_version, datapath=datapath,
             fold_arguments=['--DNA','--MFE','--temperature','310.15'],
             efn2_arguments=['--DNA','--simple','--temperature','310.15','--ne'],
+            authoritative_energy_source='efn2_simple_ct_recalculation',
+            fold_header_energy_role='prediction_diagnostic',
             temperature_kelvin=310.15, warn_threshold=alert_threshold,
             reject_threshold=score_reference, timeout_seconds=60,
             score_contract='weighted_score_v1', cap=None,
@@ -574,6 +589,8 @@ def verify_persisted(root, conn, context, run_id):
                 or contract.get('score_contract') != 'weighted_score_v1'
                 or contract.get('fold_arguments') != ['--DNA','--MFE','--temperature','310.15']
                 or contract.get('efn2_arguments') != ['--DNA','--simple','--temperature','310.15','--ne']
+                or contract.get('authoritative_energy_source') != 'efn2_simple_ct_recalculation'
+                or contract.get('fold_header_energy_role') != 'prediction_diagnostic'
                 or contract.get('fold_executable') != current['Fold']
                 or contract.get('efn2_executable') != current['efn2']
                 or contract.get('datapath') != current['DATAPATH']

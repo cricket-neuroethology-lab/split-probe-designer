@@ -688,12 +688,8 @@ class DesignParametersDialog(QDialog):
         self._update_summary_label()
 
     def _update_structure_qc_visibility(self) -> None:
-        # [P318] Wording matches the current P314-P317 contract: Structure
-        # QC runs only on the already-selected subset (after Rank is
-        # decided from Tm/Primer3/Repeat quality), the alert threshold is a
-        # Results-display alert rather than a selection-time hard reject,
-        # and the structure score reference is only a quality-normalization
-        # ceiling. None of this ever changes selection_score or Rank.
+        # R5 preserves the non-structure score but rejects candidates at the
+        # structure reference boundary and reruns the interval scheduler.
         engine = self._current_full_probe_qc_engine()
         enabled = engine in {"viennarna", "rnastructure"}
         note = (
@@ -702,12 +698,12 @@ class DesignParametersDialog(QDialog):
             "quality only."
             if not enabled
             else (
-                f"Full-probe Structure QC runs with the {engine} engine, after candidates "
-                "and Rank are already chosen -- it evaluates only the already-selected "
-                "subset and never changes selection_score or Rank. Alert threshold flags a "
-                "candidate for review in Results; it is not a selection-time hard reject. "
-                "Structure score reference is the quality-normalization ceiling used to "
-                "compute the separate, supplementary structure_adjusted_score."
+                f"Full-probe Structure QC uses {engine} on the currently scheduled candidates. "
+                "The alert threshold marks inclusive warnings. A candidate at or above the "
+                "structure score reference is rejected, and R5 reruns non-overlapping selection "
+                "until every final candidate passes. The original non-structure selection_score "
+                "is unchanged. ViennaRNA and RNAstructure use different thermodynamic models; "
+                "Engine = None skips structure measurement and structure-aware reselection."
             )
         )
         if hasattr(self, "_structure_qc_group"):

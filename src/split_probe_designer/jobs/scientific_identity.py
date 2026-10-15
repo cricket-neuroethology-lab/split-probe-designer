@@ -10,9 +10,13 @@ from contextlib import closing
 
 LEGACY_SCHEMA = 'R5_FIX1_SCIENTIFIC_IDENTITY_V1'
 SCHEMA = 'R5_FIX2_SCIENTIFIC_IDENTITY_V2'
-APPROVED = dict(tm_min=61.5, tm_pref=64.0, tm_max=66.5,
-                salt_monovalent_mM=50.0, salt_divalent_mM=1.5, dntp_mM=.6,
-                dna_concentration_nM=50.0, tm_formula=1, salt_corrections=1)
+DEFAULT_TM = dict(tm_min=61.5, tm_pref=64.0, tm_max=66.5)
+FIXED_CHEMISTRY = dict(salt_monovalent_mM=50.0, salt_divalent_mM=1.5, dntp_mM=.6,
+                       dna_concentration_nM=50.0, tm_formula=1, salt_corrections=1)
+# Kept as the complete qualified default for callers/tests that construct a
+# snapshot. Tm values are user-selectable and are validated by range/order,
+# while the remaining Primer3 chemistry stays fixed.
+APPROVED = {**DEFAULT_TM, **FIXED_CHEMISTRY}
 TAGS = dict(tm_min='PRIMER_MIN_TM', tm_pref='PRIMER_OPT_TM', tm_max='PRIMER_MAX_TM',
             salt_monovalent_mM='PRIMER_SALT_MONOVALENT', salt_divalent_mM='PRIMER_SALT_DIVALENT',
             dntp_mM='PRIMER_DNTP_CONC', dna_concentration_nM='PRIMER_DNA_CONC',
@@ -26,7 +30,13 @@ def fail(message):
 def chemistry(primer):
     if type(primer) is not dict:
         fail('missing Primer3 settings')
-    for key, value in APPROVED.items():
+    for key in DEFAULT_TM:
+        x = primer.get(key)
+        if type(x) not in (int, float) or not math.isfinite(x) or not 0.0 <= x <= 120.0:
+            fail('invalid/missing/incorrectly typed Primer3 '+key)
+    if not primer['tm_min'] <= primer['tm_pref'] <= primer['tm_max']:
+        fail('Primer3 Tm values must satisfy tm_min <= tm_pref <= tm_max')
+    for key, value in FIXED_CHEMISTRY.items():
         x = primer.get(key)
         if type(x) not in (int, float) or not math.isfinite(x) or x != value:
             fail('unapproved/missing/incorrectly typed Primer3 '+key)
@@ -57,9 +67,11 @@ def context_identity(context, run_id):
             validation_status='valid', is_enabled=1)
         if type(asset) is not dict or any(type(asset.get(k)) is not type(v) or asset[k] != v for k,v in expected_fields.items()):
             fail('registered A161 sequence/spacer snapshot differs')
+    primer = context['design_defaults_snapshot']['primer3']
     return dict(run_id=run_id, pair_id='ISHpalette_A161', asset_ids=ids,
                 fragments=list(FRAGMENTS), fragment_sha256=[hashlib.sha256(s.encode()).hexdigest() for s in FRAGMENTS],
-                primer3=dict(APPROVED), effective_snapshot=context['design_defaults_snapshot'])
+                primer3={key: primer[key] for key in APPROVED},
+                effective_snapshot=context['design_defaults_snapshot'])
 
 def capture(root, context, run_id):
     from split_probe_designer.provenance import atomic_json, file_identity
@@ -110,9 +122,9 @@ def verify(root, conn, context, run_id):
     if type(identity) is not dict or identity.get('run_id') != run_id or identity.get('effective_parameters') != context['design_defaults_snapshot']:
         fail('input identity/effective parameters disagree')
     stored_chemistry=identity.get('primer3_chemistry')
-    if type(stored_chemistry) is not dict or any(k not in stored_chemistry for k in APPROVED if not k.startswith('tm_') or k=='tm_formula'):
+    if type(stored_chemistry) is not dict or any(k not in stored_chemistry for k in FIXED_CHEMISTRY):
         fail('missing original chemistry')
-    chemistry({**APPROVED, **stored_chemistry})
+    chemistry({**expected['primer3'], **stored_chemistry})
     for table in ('provenance_run_identity','provenance_candidate_trace','provenance_tool_identity','provenance_reference_identity','provenance_export_trace'):
         if any(row[0] != run_id for row in conn.execute('SELECT DISTINCT run_id FROM '+table)):
             fail('cross-run ancestry in '+table)
@@ -169,6 +181,6 @@ def verify(root, conn, context, run_id):
             for key,tag in TAGS.items():
                 try:value=float(record[tag])
                 except (KeyError,ValueError,TypeError):fail('missing/invalid raw Primer3 '+tag)
-                if not math.isfinite(value) or value!=APPROVED[key]:fail('unapproved actual Primer3 '+tag)
+                if not math.isfinite(value) or value!=expected['primer3'][key]:fail('unapproved actual Primer3 '+tag)
     if seen!=needed:fail('missing actual Primer3 input records')
     return marker if marker else 'R5_RETAINED_INPUT_IDENTITY_CHECKED_NO_FIX1_CAPTURE'

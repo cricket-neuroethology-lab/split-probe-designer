@@ -355,9 +355,12 @@ must be greater than zero. A structure-only configuration is rejected for a
 new run.
 
 Candidates are selected by score while enforcing non-overlap between their
-1-based inclusive target intervals. Full-probe structure QC is supplementary:
-it runs after selection, can add a separate structure-adjusted score and alert,
-and does not change the selected set, selection score, or rank.
+1-based inclusive target intervals. With ViennaRNA or RNAstructure enabled,
+R5 evaluates the currently scheduled candidates, rejects a pair when either
+arm reaches the inclusive structure reference boundary, and reruns the same
+non-overlap scheduler until all final pairs pass. The original non-structure
+selection score is unchanged. `none` skips structure measurement and this
+structure-aware reselection.
 
 ## 7. Results and Output
 

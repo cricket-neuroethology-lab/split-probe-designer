@@ -45,6 +45,15 @@ class IdentityTests(unittest.TestCase):
         for key in ('tm_formula','salt_corrections'):
             v=context();v['design_defaults_snapshot']['primer3'][key]=1.0
             with self.assertRaises(StructureSelectionError):identity.context_identity(v,'r')
+    def test_user_selected_tm_ranges_are_qualified(self):
+        for values in ((58.0,60.0,64.0),(61.5,64.0,66.5),(50.0,55.0,70.0),(0.0,0.0,120.0)):
+            v=context()
+            v['design_defaults_snapshot']['primer3'].update(zip(('tm_min','tm_pref','tm_max'),values))
+            self.assertEqual(identity.context_identity(v,'r')['primer3']['tm_pref'],values[1])
+        for values in ((61.0,60.0,64.0),(58.0,65.0,64.0),(-0.1,60.0,64.0),(58.0,60.0,120.1)):
+            v=context()
+            v['design_defaults_snapshot']['primer3'].update(zip(('tm_min','tm_pref','tm_max'),values))
+            with self.assertRaises(StructureSelectionError):identity.context_identity(v,'r')
     def test_pair_id_and_cross_run(self):
         for key,value in [('run_id','wrong'),('run_id',''),('run_id',True),('selected_adaptor_pair_id','OTHER'),('adaptor_5p_id','asset1')]:
             v=context();v[key]=value

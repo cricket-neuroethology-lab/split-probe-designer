@@ -78,12 +78,21 @@ def _resolve_executable(
 
 
 def _datapath_identity(config: FullProbeQcConfig, fold_executable: str) -> dict:
-    configured = str(config.get("datapath") or os.environ.get("DATAPATH") or "").strip()
-    candidates = [Path(configured).expanduser()] if configured else []
-    candidates.append(Path(fold_executable).resolve().parent.parent / "data_tables")
-    datapath = next((path.resolve() for path in candidates if path.is_dir()), None)
-    if datapath is None:
-        raise RuntimeError("RNAstructure DATAPATH is missing or is not a directory")
+    configured = str(config.get("datapath") or "").strip()
+    environment = str(os.environ.get("DATAPATH") or "").strip()
+    explicit = configured or environment
+    if explicit:
+        candidate = Path(explicit).expanduser()
+        if not candidate.is_dir():
+            raise RuntimeError(
+                f"configured RNAstructure DATAPATH is missing or is not a directory: {candidate}"
+            )
+        datapath = candidate.resolve()
+    else:
+        candidate = Path(fold_executable).resolve().parent.parent / "data_tables"
+        if not candidate.is_dir():
+            raise RuntimeError("RNAstructure DATAPATH is missing or is not a directory")
+        datapath = candidate.resolve()
     files = sorted(path for path in datapath.iterdir() if path.is_file())
     required = ("dna.specification.dat", "dna.stack.dg", "dna.loop.dg", "dna.miscloop.dg")
     by_name = {path.name: path for path in files}
@@ -176,7 +185,7 @@ def _parse_energy_file(path: Path) -> float:
 
 
 
-def _parse_ct(ct_path: Path, expected_sequence: str) -> tuple[str, float]:
+def _parse_ct(ct_path: Path, expected_sequence: str) -> tuple[str, float | None]:
     if not ct_path.exists():
         raise RuntimeError(f"RNAstructure CT file was not created: {ct_path}")
     lines = [line.strip() for line in ct_path.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -195,10 +204,8 @@ def _parse_ct(ct_path: Path, expected_sequence: str) -> tuple[str, float]:
     if length != len(expected_sequence):
         raise RuntimeError("RNAstructure CT length differs from input sequence")
     energy_match = re.search(r"ENERGY\s*=\s*([-+]?\d+(?:\.\d+)?)", lines[0], re.IGNORECASE)
-    if energy_match is None:
-        raise RuntimeError("RNAstructure CT header is missing MFE")
-    header_energy = float(energy_match.group(1))
-    if not math.isfinite(header_energy):
+    header_energy = float(energy_match.group(1)) if energy_match is not None else None
+    if header_energy is not None and not math.isfinite(header_energy):
         raise RuntimeError("RNAstructure CT MFE is nonfinite")
     dot = ["."] * length
     pairs: dict[int, int] = {}
@@ -366,8 +373,17 @@ def evaluate_single_impl(
         structure_dot_bracket, header_energy = _parse_ct(ct_path, sequence)
         structure_metrics = _structure_metrics_from_dot_bracket(structure_dot_bracket)
         energy_kcal_mol = _parse_energy_file(energy_path)
-        if not math.isfinite(energy_kcal_mol) or energy_kcal_mol != header_energy:
-            raise RuntimeError("RNAstructure Fold and efn2 MFE values differ or are nonfinite")
+        if not math.isfinite(energy_kcal_mol):
+            raise RuntimeError("RNAstructure efn2 energy is nonfinite")
+        # efn2 --simple is the authoritative free-energy calculation for the
+        # concrete CT structure emitted by Fold. Fold's CT header is retained
+        # as a separate prediction-time diagnostic: RNAstructure 6.6 can
+        # legitimately report it 0.1-0.2 kcal/mol away from efn2 even with
+        # identical DNA, temperature, DATAPATH, and multibranch-loop mode.
+        energy_delta = (
+            round(energy_kcal_mol - header_energy, 4)
+            if header_energy is not None else None
+        )
         ct_bytes = ct_path.read_bytes()
         energy_bytes = energy_path.read_bytes()
         score_raw = round(abs(min(0.0, energy_kcal_mol)), 4)
@@ -394,6 +410,10 @@ def evaluate_single_impl(
                 "probe_id": str(probe_id),
                 "probe_seq_full": sequence,
                 "energy_kcal_mol": energy_kcal_mol,
+                "authoritative_energy_source": "efn2_simple_ct_recalculation",
+                "fold_header_energy_kcal_mol": header_energy,
+                "efn2_energy_kcal_mol": energy_kcal_mol,
+                "fold_efn2_delta_kcal_mol": energy_delta,
                 "structure_dot_bracket": structure_dot_bracket,
                 "temperature_kelvin": temperature_kelvin,
                 "fold_executable": fold_exe,
