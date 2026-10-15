@@ -56,6 +56,30 @@ def number(value, minimum=None, maximum=None):
     return value
 
 
+_VERIFIED_EFN2_NUMBER = r'[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?'
+_VERIFIED_EFN2_RECORD = re.compile(
+    rf'^Structure:\s*(?P<structure>\d+)\s+Energy\s*=\s*(?P<energy>{_VERIFIED_EFN2_NUMBER})$'
+)
+
+
+def _verified_efn2_energy(text):
+    if type(text) is not str:
+        raise StructureSelectionError('Missing RNAstructure efn2 output')
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(lines) != 1:
+        raise StructureSelectionError('RNAstructure efn2 output must contain one record')
+    match = _VERIFIED_EFN2_RECORD.fullmatch(lines[0])
+    if match is None or int(match.group('structure')) != 1:
+        raise StructureSelectionError('Malformed RNAstructure efn2 output')
+    try:
+        energy = float(match.group('energy'))
+    except (TypeError, ValueError) as exc:
+        raise StructureSelectionError('Malformed RNAstructure efn2 energy') from exc
+    if not math.isfinite(energy):
+        raise StructureSelectionError('Nonfinite RNAstructure efn2 energy')
+    return energy
+
+
 def schedule(rows, scheduler):
     groups = {}
     ids = set()
@@ -183,8 +207,7 @@ def validate_rnastructure_single(result, sequence, contract):
     observed = ''.join(line.split()[1] for line in ct_lines[1:len(sequence)+1])
     if observed.replace('U','T') != sequence.replace('U','T'):
         raise StructureSelectionError('RNAstructure CT sequence mismatch')
-    energy_values = re.findall(r'[-+]?\d+(?:\.\d+)?', energy_text)
-    if not energy_values or float(energy_values[-1]) != energy:
+    if _verified_efn2_energy(energy_text) != energy:
         raise StructureSelectionError('RNAstructure efn2 MFE mismatch')
     db = result.get('structure_dot_bracket')
     if type(db) is not str or len(db) != len(sequence) or any(c not in '().' for c in db):

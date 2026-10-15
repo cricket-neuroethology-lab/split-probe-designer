@@ -23,7 +23,10 @@ from .adapter_api import (
 
 
 # [P0060b-r5b-2] begin
-_FLOAT_RE = re.compile(r"[-+]?(?:\d+\.\d+|\d+)")
+_EFN2_FINITE_NUMBER = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
+_EFN2_SIMPLE_RECORD_RE = re.compile(
+    rf"^Structure:\s*(?P<structure>\d+)\s+Energy\s*=\s*(?P<energy>{_EFN2_FINITE_NUMBER})$"
+)
 
 
 def _normalize_sequence(sequence: str) -> str:
@@ -161,27 +164,30 @@ def _run_command(
     return completed
 
 
+def _parse_efn2_energy_text(text: str) -> float:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        raise RuntimeError("RNAstructure energy output is empty")
+    if len(lines) != 1:
+        raise RuntimeError("RNAstructure energy output must contain exactly one structure record")
+    match = _EFN2_SIMPLE_RECORD_RE.fullmatch(lines[0])
+    if match is None:
+        raise RuntimeError("RNAstructure energy output is not a valid efn2 simple-list record")
+    if int(match.group("structure")) != 1:
+        raise RuntimeError("RNAstructure energy output has an unsupported structure index")
+    energy = float(match.group("energy"))
+    if not math.isfinite(energy):
+        raise RuntimeError("RNAstructure efn2 energy is nonfinite")
+    return energy
+
+
 def _parse_energy_file(path: Path) -> float:
     if not path.exists():
         raise RuntimeError(f"RNAstructure energy file was not created: {path}")
-    lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    if not lines:
-        raise RuntimeError(f"RNAstructure energy file is empty: {path}")
-
-    for line in lines:
-        if line.startswith("#"):
-            continue
-        signed_matches = re.findall(r"[-](?:\d+\.\d+|\d+)|[+](?:\d+\.\d+|\d+)", line)
-        if signed_matches:
-            return float(signed_matches[0])
-        matches = _FLOAT_RE.findall(line)
-        if not matches:
-            continue
-        if line.lower().startswith("structure") and len(matches) >= 2:
-            return float(matches[1])
-        return float(matches[0])
-
-    raise RuntimeError(f"could not parse RNAstructure energy value from: {path}")
+    try:
+        return _parse_efn2_energy_text(path.read_text(encoding="utf-8"))
+    except RuntimeError as exc:
+        raise RuntimeError(f"{exc}: {path}") from exc
 
 
 

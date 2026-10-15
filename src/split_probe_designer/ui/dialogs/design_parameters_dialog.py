@@ -585,9 +585,10 @@ class DesignParametersDialog(QDialog):
             "Selection score is calculated from Tm, Primer3 structure, and "
             "repeat/complexity quality. Weights do not need to sum to 1 or 100; "
             "the weighted sum is normalized by the sum of active weights. "
-            "Full-probe structure quality is evaluated after subset selection "
-            "and contributes only to structure_adjusted_score -- it does not "
-            "change candidate selection or Rank.",
+            "Structure QC does not modify this base selection score. Structure-based "
+            "rejection and R5 reselection may change which probe pairs are ultimately "
+            "selected. The structure weight affects only the supplementary "
+            "structure_adjusted_score; Engine = None skips Structure QC.",
             self,
         )
         self.scoring_explanation_label.setWordWrap(True)
