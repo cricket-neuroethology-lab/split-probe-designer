@@ -1298,7 +1298,9 @@ class ResultsTab(QWidget):
         else:
             notice = ""
         structure_outcome = payload.get("structure_qc_outcome")
-        if structure_outcome == "not_requested":
+        if structure_outcome == "skipped":
+            notice += "Structure QC was explicitly skipped (mode: none). "
+        elif structure_outcome == "not_requested":
             notice += "Structure QC was not requested. "
         elif structure_outcome == "not_run" and payload.get("structure_qc_outcome_reason") == "no_selected_candidates":
             notice += "Structure QC was not run because no probes were selected. "
@@ -1852,6 +1854,8 @@ class ResultsTab(QWidget):
                 lines.append("  Structure-adjusted Score: N/A (structure QC engine failed)")
             elif structure_status == "not_requested":
                 lines.append("  Structure-adjusted Score: N/A (structure QC not requested)")
+            elif structure_status == "skipped":
+                lines.append("  Structure-adjusted Score: N/A (structure QC skipped)")
         if target:
             lines.append(f"  Target      : {target}")
         if tile:

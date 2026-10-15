@@ -86,7 +86,7 @@ def candidate_inputs(root,conn,children):
         if row['gap_start_1based']!=row['left_end_1based']+1 or row['gap_end_1based']!=row['right_start_1based']-1:fail('gap coordinates')
     return mapping
 
-def score_rows(saved, ranked, outcomes, context):
+def score_rows(saved, ranked, outcomes, context, *, skipped=False):
     from . import design_run_stub as w
     cfg=w._score_contract_config(context)
     for cid,row in ranked.items():
@@ -96,7 +96,9 @@ def score_rows(saved, ranked, outcomes, context):
             equal(actual[key],row[key],key)
         equal(json.loads(actual['normalization_params_json']),json.loads(row['normalization_params_json']),'normalization')
         weights=json.loads(row['component_weights_json']);quality=adjusted=None
-        status='not_requested';stage='pre_structure'
+        status='skipped' if skipped else 'not_requested'
+        reason='structure_qc_mode_none' if skipped else None
+        stage='final' if skipped else 'pre_structure'
         if cid in outcomes:
             status='completed';stage='final'
             quality=w._structure_component_quality(
@@ -106,7 +108,7 @@ def score_rows(saved, ranked, outcomes, context):
             components=dict(tm=row['tm_component_score'],primer3=row['primer3_component_score'],repeat=row['repeat_component_score'],structure=quality)
             _,adjusted,weights=w._weighted_final_score(components,{k:cfg[k+'_quality_weight'] for k in components},mandatory_components=('tm','primer3','repeat'))
         for key,value in (('structure_component_score',quality),('structure_adjusted_score',adjusted),
-                          ('structure_status',status),('structure_status_reason',None),('stage',stage)):
+                          ('structure_status',status),('structure_status_reason',reason),('stage',stage)):
             equal(actual[key],value,key)
         equal(json.loads(actual['component_weights_json']),weights,'weights')
 

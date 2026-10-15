@@ -923,7 +923,7 @@ def verify_scientific_database(
             elif row["selection_score"] is not None:
                 raise ProvenanceError("Ineligible candidate must not have a selection score")
             status = row["structure_status"]
-            if status not in {"not_requested", "completed", "engine_failed"}:
+            if status not in {"not_requested", "completed", "engine_failed", "skipped"}:
                 raise ProvenanceError("Invalid structure score status")
             structure_values = (row["structure_component_score"], row["structure_adjusted_score"])
             if status == "completed":

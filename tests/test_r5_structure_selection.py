@@ -28,6 +28,11 @@ class R5Tests(unittest.TestCase):
   rows=[row('a',1,30),row('b',25,50,95),row('c',51,80)]
   final,_,rounds,_=self.run_lazy(rows)
   self.assertEqual(final,s.schedule(rows,w._weighted_interval_schedule_rows));self.assertEqual(len(rounds),1)
+ def test_none_finalization_uses_existing_nonoverlap_objective(self):
+  rows=[row('lower',1,52,80),row('winner',1,52,90),row('adjacent',53,104,70)]
+  final=s.schedule(rows,w._weighted_interval_schedule_rows)
+  self.assertEqual([r['candidate_id'] for r in final],['winner','adjacent'])
+  self.assertEqual([r['selection_score'] for r in final],[90,70])
  def test_rejected_initial_winner_replaced_not_postfiltered(self):
   final,_,rounds,_=self.run_lazy([row('bad',1,52,100),row('good',1,52,80)],{'bad'})
   self.assertEqual([r['candidate_id'] for r in final],['good']);self.assertEqual(len(rounds),2)

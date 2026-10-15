@@ -34,7 +34,8 @@ class CompletedRunOutcomeTests(unittest.TestCase):
             full_probe_qc_status="skipped",
         )
         self.assertEqual(selected["result_outcome"], "selected_probes")
-        self.assertEqual(selected["structure_qc_outcome"], "not_requested")
+        self.assertEqual(selected["structure_qc_outcome"], "skipped")
+        self.assertIn("explicitly skipped", ResultsTab._format_result_outcome_notice(selected))
 
 
 class LegacyPresentationTests(unittest.TestCase):

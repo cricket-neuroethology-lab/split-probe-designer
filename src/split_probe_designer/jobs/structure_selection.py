@@ -184,6 +184,7 @@ def schema(conn):
         'CREATE TABLE IF NOT EXISTS r5_selection_contract (run_id TEXT PRIMARY KEY, mode TEXT NOT NULL, contract_json TEXT NOT NULL, completed INTEGER NOT NULL CHECK(completed IN (0,1)))',
         'CREATE TABLE IF NOT EXISTS r5_structure_outcome (candidate_id TEXT PRIMARY KEY REFERENCES child_candidate(candidate_id), target_id TEXT NOT NULL, anchor_id TEXT NOT NULL, outcome TEXT NOT NULL CHECK(outcome IN (\'PASS\',\'REJECT\')), evidence_json TEXT NOT NULL)',
         'CREATE TABLE IF NOT EXISTS r5_selection_iteration (iteration INTEGER PRIMARY KEY, trace_json TEXT NOT NULL)',
+        'CREATE TABLE IF NOT EXISTS r5_structure_skip (run_id TEXT PRIMARY KEY, structure_qc_mode TEXT NOT NULL CHECK(structure_qc_mode = \'none\'), structure_qc_status TEXT NOT NULL CHECK(structure_qc_status = \'SKIPPED\'), structure_reselection_status TEXT NOT NULL CHECK(structure_reselection_status = \'SKIPPED\'), evidence_json TEXT NOT NULL)',
     ):
         conn.execute(statement)
 
@@ -251,8 +252,9 @@ def production_select(*, conn, context, ranked, output_dir, run_id, emit):
         raise StructureSelectionError(str(exc)) from exc
     from .scientific_identity import context_identity
     context_identity(context, run_id)
+    engine = structure_settings['engine']
     history = context.get('history_db_path')
-    if not history or not Path(history).is_file():
+    if engine == 'viennarna' and (not history or not Path(history).is_file()):
         raise StructureSelectionError('Missing isolated history database')
     cfg = w._score_contract_config(context)
     alert_threshold = structure_settings['alert_threshold']
@@ -260,19 +262,30 @@ def production_select(*, conn, context, ranked, output_dir, run_id, emit):
     if (cfg['structure_alert_threshold'] != alert_threshold
             or cfg['structure_score_reference'] != score_reference):
         raise StructureSelectionError('Structure threshold resolution mismatch')
-    config = dict(asset_db_path=context.get('asset_db_path', ''), temperature_c=37.0,
-                  single_warn_threshold=alert_threshold,
-                  single_reject_threshold=score_reference, timeout_seconds=60)
-    executable = _resolve_executable('RNAfold', config, 'RNAfold')
-    version = run_recorded([executable, '--version'], capture_output=True, text=True, check=True, timeout=30).stdout.strip()
-    if version != 'RNAfold 2.7.2':
-        raise StructureSelectionError('Unqualified RNAfold version')
-    contract = dict(mode=MODE, executable=executable, executable_sha256=file_identity(Path(executable))['sha256'],
-                    version=version, command=[executable, '--noPS', '-P', 'DNA', '-T', '37.00'],
-                    temperature_c=37.0, warn_threshold=alert_threshold,
-                    reject_threshold=score_reference,
-                    salt_molar_default=1.021, dangles_default=2, timeout_seconds=60,
-                    score_contract='weighted_score_v1', cap=None)
+    if engine == 'none':
+        config = None
+        contract = dict(
+            mode=MODE, structure_qc_mode='none', structure_qc_status='SKIPPED',
+            structure_measurements='NOT_APPLICABLE', structure_rejection='NOT_APPLICABLE',
+            structure_reselection='SKIPPED',
+            inactive_thresholds=dict(warn_threshold=alert_threshold, reject_threshold=score_reference),
+            score_contract='weighted_score_v1', cap=None,
+        )
+    else:
+        config = dict(asset_db_path=context.get('asset_db_path', ''), temperature_c=37.0,
+                      single_warn_threshold=alert_threshold,
+                      single_reject_threshold=score_reference, timeout_seconds=60)
+        executable = _resolve_executable('RNAfold', config, 'RNAfold')
+        version = run_recorded([executable, '--version'], capture_output=True, text=True, check=True, timeout=30).stdout.strip()
+        if version != 'RNAfold 2.7.2':
+            raise StructureSelectionError('Unqualified RNAfold version')
+        contract = dict(mode=MODE, structure_qc_mode='viennarna', executable=executable,
+                        executable_sha256=file_identity(Path(executable))['sha256'],
+                        version=version, command=[executable, '--noPS', '-P', 'DNA', '-T', '37.00'],
+                        temperature_c=37.0, warn_threshold=alert_threshold,
+                        reject_threshold=score_reference,
+                        salt_molar_default=1.021, dangles_default=2, timeout_seconds=60,
+                        score_contract='weighted_score_v1', cap=None)
     if (output_dir/'r5_scientific_identity.json').exists():
         from .scientific_identity import SCHEMA as IDENTITY_SCHEMA
         contract['identity_contract'] = IDENTITY_SCHEMA
@@ -300,6 +313,8 @@ def production_select(*, conn, context, ranked, output_dir, run_id, emit):
             if not ids<=set(by_id):raise StructureSelectionError('Resume candidate population mismatch')
             summary=json.loads((output_dir/'r5_selection_summary.json').read_text())['summary']
             return [by_id[r['candidate_id']] for r in saved_rows],saved_rows,summary,2*summary['evaluated_pairs']
+        if engine == 'none':
+            raise StructureSelectionError('Incomplete none-mode attempt requires a new run identity')
         journal=json.loads((output_dir/'tool_invocations.json').read_text())
         if any(c.get('command')==contract['command'] and c.get('status')!='COMPLETED' for c in journal['calls']):
             raise StructureSelectionError('Failed tool attempt requires new run identity, not silent resume')
@@ -312,6 +327,40 @@ def production_select(*, conn, context, ranked, output_dir, run_id, emit):
         conn.execute('INSERT INTO r5_selection_contract VALUES (?,?,?,0)', (run_id, MODE, canonical(contract)))
         conn.commit()
     parents = {r['candidate_id']: r for r in ranked}
+    if engine == 'none':
+        final = schedule(ranked, w._weighted_interval_schedule_rows)
+        skip_evidence = dict(
+            structure_qc_mode='none', structure_qc_status='SKIPPED',
+            mfe='NOT_APPLICABLE', structure_quality='NOT_APPLICABLE',
+            structure_rejection='NOT_APPLICABLE', structure_reselection='SKIPPED',
+            inactive_thresholds=contract['inactive_thresholds'], structure_tool_calls=0,
+        )
+        conn.execute(
+            'INSERT INTO r5_structure_skip VALUES (?,?,?,?,?)',
+            (run_id, 'none', 'SKIPPED', 'SKIPPED', canonical(skip_evidence)),
+        )
+        for row in ranked:
+            w._update_candidate_score_structure_result(
+                conn, candidate_id=row['candidate_id'], structure_status='skipped',
+                structure_status_reason='structure_qc_mode_none',
+            )
+        selected_table = [
+            {**{k: row[k] for k in ('candidate_id','target_id','tile_start_1based','tile_end_1based','primer3_penalty','selection_score','eligible_for_ranking','score_contract_version')},
+             'rank_index': rank, 'selection_reason': MODE}
+            for rank, row in enumerate(final, 1)
+        ]
+        persist_final(conn, selected_table, run_id, w._insert_display_candidate_subset_rows)
+        summary = dict(
+            selection_mode=MODE, structure_qc_mode='none', structure_qc_status='SKIPPED',
+            structure_reselection='SKIPPED', subset_limit=None, scientific_cap=None,
+            eligible_for_ranking_count=len(ranked), subset_candidate_count=len(final),
+            subset_target_count=len({r['target_id'] for r in final}), iteration_count=0,
+            evaluated_pairs=0, rejected_pairs=0, cache_entries=0, RNAfold_calls=0,
+            structure_tool_calls=0,
+        )
+        atomic_json(output_dir/'r5_selection_summary.json', dict(contract=contract, summary=summary, rounds=[]))
+        emit(f"[design-run][R5] structure_qc_mode=none status=SKIPPED selected={len(final)}")
+        return final, selected_table, summary, 0
     diagnostic_path=output_dir/'r5_structure_diagnostics.json'
     diagnostics = json.loads(diagnostic_path.read_text()) if diagnostic_path.exists() else []
     def evaluate(row):
@@ -385,7 +434,7 @@ def verify_persisted(root, conn, context, run_id):
     required = {'r5_selection_contract', 'r5_structure_outcome', 'r5_selection_iteration'}
     new_mode = enabled(context)
     if not new_mode:
-        if tables & (required | {'r5_input_identity'}) or (root/'r5_selection_summary.json').exists() or (root/'r5_scientific_identity.json').exists():
+        if tables & (required | {'r5_input_identity', 'r5_structure_skip'}) or (root/'r5_selection_summary.json').exists() or (root/'r5_scientific_identity.json').exists():
             raise StructureSelectionError('R5 evidence cannot be downgraded to legacy semantics')
         return 'LEGACY_RC2_UNCHANGED'
     if not required <= tables:
@@ -401,7 +450,24 @@ def verify_persisted(root, conn, context, run_id):
         structure_settings = effective_r5_structure_qc_settings(context)
     except ValueError as exc:
         raise StructureSelectionError(str(exc)) from exc
-    if ('cap' not in contract or contract.get('mode') != MODE or contract.get('cap') is not None or contract.get('version') != 'RNAfold 2.7.2'
+    engine = structure_settings['engine']
+    if engine == 'none':
+        if 'r5_structure_skip' not in tables:
+            raise StructureSelectionError('Missing mandatory none-mode skipped-state persistence')
+        expected_contract = dict(
+            mode=MODE, structure_qc_mode='none', structure_qc_status='SKIPPED',
+            structure_measurements='NOT_APPLICABLE', structure_rejection='NOT_APPLICABLE',
+            structure_reselection='SKIPPED',
+            inactive_thresholds=dict(
+                warn_threshold=structure_settings['alert_threshold'],
+                reject_threshold=structure_settings['score_reference'],
+            ), score_contract='weighted_score_v1', cap=None,
+        )
+        if 'identity_contract' in contract:
+            expected_contract['identity_contract'] = contract['identity_contract']
+        if contract != expected_contract:
+            raise StructureSelectionError('Altered none-mode skip/cap contract')
+    elif ('cap' not in contract or contract.get('mode') != MODE or contract.get('structure_qc_mode', 'viennarna') != 'viennarna' or contract.get('cap') is not None or contract.get('version') != 'RNAfold 2.7.2'
             or contract.get('temperature_c') != 37.0
             or contract.get('warn_threshold') != structure_settings['alert_threshold']
             or contract.get('reject_threshold') != structure_settings['score_reference']
@@ -432,27 +498,49 @@ def verify_persisted(root, conn, context, run_id):
         if record['outcome'] != ev['outcome']:
             raise StructureSelectionError('QC outcome mismatch')
         outcomes[cid] = ev
-    integrity.score_rows(saved_scores,by_id,outcomes,context)
-    available = list(ranked);seen=set();traces=list(conn.execute('SELECT * FROM r5_selection_iteration ORDER BY iteration'))
-    if not traces:
-        raise StructureSelectionError('Missing reselection proof')
-    final=[]
-    for number_, record in enumerate(traces,1):
-        trace=json.loads(record['trace_json']);chosen=schedule(available,w._weighted_interval_schedule_rows)
-        ids=[r['candidate_id'] for r in chosen];new=[cid for cid in ids if cid not in seen]
-        if type(trace.get('iteration')) is not int or record['iteration']!=number_ or trace.get('iteration')!=number_ or trace.get('scheduled')!=ids or trace.get('evaluated')!=new:
-            raise StructureSelectionError('Forged/capped reselection trace')
-        if any(cid not in outcomes for cid in new):
-            raise StructureSelectionError('Missing structure evaluation')
-        seen.update(new);rejected=[cid for cid in ids if outcomes[cid]['outcome']=='REJECT']
-        if trace.get('rejected')!=rejected or type(trace.get('converged')) is not bool or trace['converged'] != (not rejected):
-            raise StructureSelectionError('Forged convergence/rejection semantics')
-        if not rejected:
-            if number_!=len(traces):raise StructureSelectionError('Extra iteration after convergence')
-            final=chosen
-        available=[r for r in available if r['candidate_id'] not in set(rejected)]
-    if set(outcomes)!=seen or json.loads(traces[-1]['trace_json'])['converged'] is not True:
-        raise StructureSelectionError('Extra outcomes/incomplete convergence')
+    if engine == 'none':
+        integrity.score_rows(saved_scores,by_id,outcomes,context,skipped=True)
+        skips=list(conn.execute('SELECT * FROM r5_structure_skip'))
+        expected_skip=dict(
+            structure_qc_mode='none', structure_qc_status='SKIPPED',
+            mfe='NOT_APPLICABLE', structure_quality='NOT_APPLICABLE',
+            structure_rejection='NOT_APPLICABLE', structure_reselection='SKIPPED',
+            inactive_thresholds=contract['inactive_thresholds'], structure_tool_calls=0,
+        )
+        if (len(skips)!=1 or skips[0]['run_id']!=run_id or skips[0]['structure_qc_mode']!='none'
+                or skips[0]['structure_qc_status']!='SKIPPED'
+                or skips[0]['structure_reselection_status']!='SKIPPED'
+                or json.loads(skips[0]['evidence_json'])!=expected_skip):
+            raise StructureSelectionError('Missing/forged mandatory none-mode skipped-state evidence')
+        traces=list(conn.execute('SELECT * FROM r5_selection_iteration'))
+        if outcomes or traces:
+            raise StructureSelectionError('None mode contains fabricated structure outcome or reselection')
+        final=schedule(ranked,w._weighted_interval_schedule_rows)
+    else:
+        if ('r5_structure_skip' in tables
+                and conn.execute('SELECT count(*) FROM r5_structure_skip').fetchone()[0]):
+            raise StructureSelectionError('ViennaRNA run contains forged skipped-state evidence')
+        integrity.score_rows(saved_scores,by_id,outcomes,context)
+        available = list(ranked);seen=set();traces=list(conn.execute('SELECT * FROM r5_selection_iteration ORDER BY iteration'))
+        if not traces:
+            raise StructureSelectionError('Missing reselection proof')
+        final=[]
+        for number_, record in enumerate(traces,1):
+            trace=json.loads(record['trace_json']);chosen=schedule(available,w._weighted_interval_schedule_rows)
+            ids=[r['candidate_id'] for r in chosen];new=[cid for cid in ids if cid not in seen]
+            if type(trace.get('iteration')) is not int or record['iteration']!=number_ or trace.get('iteration')!=number_ or trace.get('scheduled')!=ids or trace.get('evaluated')!=new:
+                raise StructureSelectionError('Forged/capped reselection trace')
+            if any(cid not in outcomes for cid in new):
+                raise StructureSelectionError('Missing structure evaluation')
+            seen.update(new);rejected=[cid for cid in ids if outcomes[cid]['outcome']=='REJECT']
+            if trace.get('rejected')!=rejected or type(trace.get('converged')) is not bool or trace['converged'] != (not rejected):
+                raise StructureSelectionError('Forged convergence/rejection semantics')
+            if not rejected:
+                if number_!=len(traces):raise StructureSelectionError('Extra iteration after convergence')
+                final=chosen
+            available=[r for r in available if r['candidate_id'] not in set(rejected)]
+        if set(outcomes)!=seen or json.loads(traces[-1]['trace_json'])['converged'] is not True:
+            raise StructureSelectionError('Extra outcomes/incomplete convergence')
     persisted=list(conn.execute('SELECT * FROM display_candidate_subset ORDER BY rank_index'))
     if [r['candidate_id'] for r in persisted]!=[r['candidate_id'] for r in final]:
         raise StructureSelectionError('Final set differs from uncapped PASS scheduling (possible cap censorship)')
@@ -460,6 +548,28 @@ def verify_persisted(root, conn, context, run_id):
         raise StructureSelectionError('Forged final rank/coordinates/mode')
     integrity.selected_rows(persisted,final)
     journal=json.loads((root/'tool_invocations.json').read_text());calls=journal['calls']
+    if engine == 'none':
+        structure_tools={'RNAfold','RNAduplex','Fold','Fold-smp','efn2','efn2-smp','bifold','bifold-smp'}
+        if any(call.get('command') and Path(str(call['command'][0])).name in structure_tools for call in calls):
+            raise StructureSelectionError('None mode contains a structure-tool invocation')
+        summary=json.loads((root/'r5_selection_summary.json').read_text())
+        if summary.get('contract')!=contract or summary.get('rounds')!=[]:
+            raise StructureSelectionError('None-mode summary/DB contract mismatch')
+        expected_summary=dict(
+            selection_mode=MODE, structure_qc_mode='none', structure_qc_status='SKIPPED',
+            structure_reselection='SKIPPED', subset_limit=None, scientific_cap=None,
+            eligible_for_ranking_count=len(ranked), subset_candidate_count=len(final),
+            subset_target_count=len({r['target_id'] for r in final}), iteration_count=0,
+            evaluated_pairs=0, rejected_pairs=0, cache_entries=0, RNAfold_calls=0,
+            structure_tool_calls=0,
+        )
+        if summary.get('summary')!=expected_summary:
+            raise StructureSelectionError('Forged none-mode selection summary')
+        result=json.loads((root/'result_stub.json').read_text())
+        if result.get('status')!='completed' or result.get('design_defaults_snapshot')!=context['design_defaults_snapshot'] or result['display_candidate_subset_summary']!=summary['summary']:
+            raise StructureSelectionError('False completed/effective snapshot mismatch')
+        verify_native_exports(root,conn,run_id,{r['candidate_id'] for r in final})
+        return 'VERIFIED_R5_STRUCTURE_AWARE_UNCAPPED_V1'
     tool=journal.get('tools',{}).get(contract['executable'],{})
     if 'RNAfold 2.7.2' not in tool.get('version_text',''):
         raise StructureSelectionError('Missing qualified tool version capture')

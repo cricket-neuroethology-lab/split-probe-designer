@@ -38,12 +38,21 @@ class StructureQcAlignmentTests(unittest.TestCase):
         self.assertEqual(normalized["scoring"]["structure_alert_threshold"], 3.0)
         self.assertEqual(normalized["scoring"]["structure_score_reference"], 8.0)
 
-    def test_explicit_alternative_modes_are_not_silently_replaced(self):
-        for engine in ("none", "rnastructure"):
-            with self.subTest(engine=engine), self.assertRaisesRegex(
-                ValueError, "UNSUPPORTED_R5_STRUCTURE_QC_ENGINE"
-            ):
-                normalize_r5_structure_qc_snapshot(snapshot(engine=engine))
+    def test_none_is_admitted_without_changing_inactive_thresholds(self):
+        normalized = normalize_r5_structure_qc_snapshot(
+            snapshot(engine="none", alert=2.5, reference=9.5)
+        )
+        self.assertEqual(normalized["full_probe_qc_engine"], "none")
+        self.assertEqual(normalized["scoring"]["structure_alert_threshold"], 2.5)
+        self.assertEqual(normalized["scoring"]["structure_score_reference"], 9.5)
+
+    def test_rnastructure_remains_unqualified(self):
+        with self.assertRaisesRegex(ValueError, "UNSUPPORTED_R5_STRUCTURE_QC_ENGINE"):
+            normalize_r5_structure_qc_snapshot(snapshot(engine="rnastructure"))
+
+    def test_unknown_engine_is_rejected_without_fallback(self):
+        with self.assertRaisesRegex(ValueError, "UNSUPPORTED_STRUCTURE_QC_ENGINE"):
+            normalize_r5_structure_qc_snapshot(snapshot(engine="unknown"))
 
     def test_nondefault_and_exact_boundary_values_reach_all_calculators(self):
         normalized = normalize_r5_structure_qc_snapshot(snapshot(alert=2.5, reference=9.5))

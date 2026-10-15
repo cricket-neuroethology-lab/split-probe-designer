@@ -31,10 +31,10 @@ def normalize_r5_structure_qc_snapshot(snapshot: dict) -> dict:
     engine = raw_engine.strip().lower()
     if engine not in VISIBLE_ENGINES:
         raise ValueError(f"UNSUPPORTED_STRUCTURE_QC_ENGINE: {raw_engine!r}")
-    if engine != DEFAULT_ENGINE:
+    if engine == "rnastructure":
         raise ValueError(
             f"UNSUPPORTED_R5_STRUCTURE_QC_ENGINE: {engine}; "
-            "structure_aware_uncapped_v1 requires viennarna"
+            "RNAstructure is not qualified for structure_aware_uncapped_v1"
         )
 
     scoring = normalized.get("scoring")
@@ -79,4 +79,3 @@ def effective_r5_structure_qc_settings(context: dict) -> dict[str, float | str]:
         "alert_threshold": scoring["structure_alert_threshold"],
         "score_reference": scoring["structure_score_reference"],
     }
-

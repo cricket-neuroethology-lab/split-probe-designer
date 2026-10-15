@@ -2049,7 +2049,7 @@ def _completed_run_outcome(
         result_reason = "no_candidates_met_all_selection_requirements"
 
     if requested_structure_engine == "none":
-        structure_outcome = "not_requested"
+        structure_outcome = "skipped"
         structure_reason = "structure_qc_engine_none"
     elif selected_count == 0:
         structure_outcome = "not_run"
@@ -3237,7 +3237,7 @@ def _update_candidate_score_structure_result(
 ) -> None:
     """[P314B/P314D/P317-2] Records the outcome of the post-selection
     structure QC attempt for one candidate. `structure_status` must be one
-    of "completed" or "engine_failed" (callers never call this for
+    of "completed", "engine_failed", or "skipped" (callers never call this for
     "not_requested" -- that's the row's value from insertion and is left
     alone). On engine_failed, structure_component_score/
     structure_adjusted_score are left NULL -- callers must NOT pass a
@@ -3251,7 +3251,7 @@ def _update_candidate_score_structure_result(
     """
     if not isinstance(candidate_id, str) or not candidate_id.strip():
         raise ScientificScoreError("Missing structure score candidate_id")
-    if structure_status not in ("completed", "engine_failed"):
+    if structure_status not in ("completed", "engine_failed", "skipped"):
         raise ScientificScoreError("Invalid structure update status")
     values = {"structure_component_score": structure_component_score,
               "structure_adjusted_score": structure_adjusted_score}
@@ -3259,7 +3259,7 @@ def _update_candidate_score_structure_result(
         if structure_status == "completed":
             _require_selected_number(values, key, minimum=0, maximum=maximum)
         elif values[key] is not None:
-            raise ScientificScoreError("Failed structure QC must have NULL structure scores")
+            raise ScientificScoreError("Unperformed structure QC must have NULL structure scores")
     if component_weights_json is not None:
         cursor = conn.execute(
             """
@@ -5202,7 +5202,7 @@ def _validate_candidate_score(row):
         if eligible or row.get(key) is not None:
             _require_selected_number(row, key, minimum=0, maximum=1)
     status = row.get("structure_status", "not_requested")
-    if status not in ("not_requested", "completed", "engine_failed"):
+    if status not in ("not_requested", "completed", "engine_failed", "skipped"):
         raise ScientificScoreError("Invalid structure_status")
     for key, maximum in (("structure_component_score", 1), ("structure_adjusted_score", 100)):
         if row.get(key) is not None:
@@ -6821,13 +6821,26 @@ def main() -> int:
                 design_defaults=design_defaults)
             _write_json(output_dir / "display_candidate_subset_summary.json", subset_candidate_summary)
             full_probe_qc_summary_path = output_dir / "full_probe_qc_summary.json"
-            requested_full_probe_qc_engine = "viennarna"
-            executed_full_probe_qc_engines = ["viennarna"]
+            from split_probe_designer.application.structure_qc_contract import (
+                effective_r5_structure_qc_settings,
+            )
+            requested_full_probe_qc_engine = str(
+                effective_r5_structure_qc_settings(run_context)["engine"]
+            )
+            executed_full_probe_qc_engines = (
+                [] if requested_full_probe_qc_engine == "none" else ["viennarna"]
+            )
             history_db_path = run_context["history_db_path"]
             asset_db_path = str(run_context.get("asset_db_path", ""))
-            full_probe_qc_engine_results = [{"engine":"viennarna", "status":"saved_to_history_db",
+            full_probe_qc_engine_results = ([{
+                "engine": "none", "status": "SKIPPED", "saved_row_count": 0,
+                "error_count": 0,
+                "message": "R5 Structure QC, MFE calculation, rejection, and reselection were skipped.",
+            }] if requested_full_probe_qc_engine == "none" else [{
+                "engine":"viennarna", "status":"saved_to_history_db",
                 "saved_row_count":saved_full_probe_stub_rows, "error_count":0,
-                "message":"R5 candidate-local eligibility QC with uncapped reselection"}]
+                "message":"R5 candidate-local eligibility QC with uncapped reselection"
+            }])
         else:
             _insert_display_candidate_subset_rows(conn, subset_table_rows)
             _insert_candidate_score_rows(conn, scored_candidate_rows)  # [P313]
