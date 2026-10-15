@@ -62,6 +62,7 @@ from split_probe_designer.io.fasta_io import (
     build_target_record,
     load_fasta_file,
 )
+from split_probe_designer.source_identity import require_current_source_qualified
 from split_probe_designer.ui.dialogs.paste_sequence_dialog import PasteSequenceDialog
 from split_probe_designer.ui.widgets.fasta_drop_frame import FastaDropFrame
 from split_probe_designer.ui.widgets.run_config_selector_panel import RunConfigSelectorPanel
@@ -1675,6 +1676,20 @@ class RunSetupTab(QWidget):
             )
             self.refresh_validation_summary()
             self._poll_run_status()
+            return
+
+        try:
+            require_current_source_qualified()
+        except Exception as exc:  # noqa: BLE001 - fail closed at the UI boundary.
+            self._set_runtime_status_for_records(targets_for_run, "blocked")
+            self._refresh_target_table()
+            self._set_summary_text("Design Run blocked: source qualification failed.")
+            QMessageBox.critical(
+                self,
+                "Source Qualification Failed",
+                "The imported application source is not qualified for execution.\n\n"
+                f"{type(exc).__name__}: {exc}",
+            )
             return
 
         run_id = self._make_design_run_id()

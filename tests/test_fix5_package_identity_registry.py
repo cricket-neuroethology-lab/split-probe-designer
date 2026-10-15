@@ -121,9 +121,26 @@ class Fix5RegistryTrustTests(unittest.TestCase):
                 load_registry(Path(directory) / "missing.json")
 
     def test_release_check_fails_for_unregistered_current_digest(self) -> None:
-        with patch("split_probe_designer.source_identity.qualified_digest_present", return_value=False):
-            with self.assertRaisesRegex(RegistryError, "CURRENT_SOURCE_DIGEST_NOT_QUALIFIED"):
+        with patch("split_probe_designer.source_identity.verify_qualified_source", return_value={"status": "SOURCE_UNKNOWN"}):
+            with self.assertRaisesRegex(RegistryError, "CURRENT_SOURCE_NOT_QUALIFIED:SOURCE_UNKNOWN"):
                 source_identity.require_current_source_qualified()
+
+    def test_release_check_rejects_metadata_claim_mismatch(self) -> None:
+        with patch("split_probe_designer.source_identity.runtime_source_identity", return_value={"package_digest": {}}), patch(
+            "split_probe_designer.source_identity.verify_qualified_source",
+            return_value={"status": "SOURCE_MISMATCH", "reason": "metadata differs"},
+        ):
+            with self.assertRaisesRegex(RegistryError, "CURRENT_SOURCE_NOT_QUALIFIED:SOURCE_MISMATCH"):
+                source_identity.require_current_source_qualified()
+
+    def test_release_check_returns_verified_admission(self) -> None:
+        identity = {"package_digest": {}}
+        verified = {"status": "SOURCE_VERIFIED", "release_id": "TEST"}
+        with patch("split_probe_designer.source_identity.runtime_source_identity", return_value=identity), patch(
+            "split_probe_designer.source_identity.verify_qualified_source", return_value=verified
+        ):
+            result = source_identity.require_current_source_qualified()
+        self.assertEqual(result["source_admission"], verified)
 
 
 class Fix5QualifiedClaimsTests(unittest.TestCase):

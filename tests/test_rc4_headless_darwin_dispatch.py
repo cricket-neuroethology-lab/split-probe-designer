@@ -76,6 +76,7 @@ class HeadlessDarwinDispatchTests(unittest.TestCase):
             cleanup = Mock(return_value={"status": "CLEANED", "survivors": [], "owned": [43210]})
             with (
                 patch.object(headless.sys, "platform", "darwin"),
+                patch.object(headless, "package_identity", return_value={"sha256": "qualified"}),
                 patch.object(headless, "validate_request", return_value=(record,)),
                 patch.object(headless, "initialize_history_db"),
                 patch.object(headless, "prepare_run", return_value=_Prepared()),
@@ -102,6 +103,7 @@ class HeadlessDarwinDispatchTests(unittest.TestCase):
             record = make_target_record("T1", "Target 1", "ACGT" * 20)
             with (
                 patch.object(headless.sys, "platform", "linux"),
+                patch.object(headless, "package_identity", return_value={"sha256": "qualified"}),
                 patch.object(headless, "validate_request", return_value=(record,)),
                 patch.object(headless, "initialize_history_db"),
                 patch.object(headless, "prepare_run", return_value=_Prepared()),

@@ -10,13 +10,15 @@ import sys
 import tomllib
 from pathlib import Path
 
-from split_probe_designer.qualified_registry import RegistryError, load_registry, qualified_digest_present
+from split_probe_designer.qualified_registry import RegistryError, load_registry
 
 
 PACKAGE_NAME = "split-probe-designer"
 PACKAGE_IMPORT_NAME = "split_probe_designer"
 SOURCE_IDENTITY_SCHEMA = "SPD_SOURCE_IDENTITY_V3"
 PACKAGE_DIGEST_SCHEMA = "SPD_PACKAGE_SOURCE_DIGEST_V3"
+EXECUTION_CONTRACT_SCHEMA = "SPD_EXECUTION_CONTRACT_V2"
+EVIDENCE_SCHEMA = "F6_FINAL_BYTES_V1"
 LEGACY_GIT_IDENTITY_SCHEMA = "LEGACY_GIT_SOURCE_IDENTITY_V1"
 INSTALLED_PACKAGE = "INSTALLED_PACKAGE"
 GIT_CHECKOUT = "GIT_CHECKOUT"
@@ -65,11 +67,15 @@ def package_source_digest(package_root: Path | None = None) -> dict[str, object]
 
 def _metadata_payload(distribution: importlib.metadata.Distribution) -> dict[str, object]:
     metadata = distribution.metadata
+    metadata_text = distribution.read_text("METADATA")
+    if metadata_text is None:
+        raise ValueError("Owning distribution METADATA is unavailable")
     result = {
         "name": str(metadata.get("Name") or ""),
         "version": str(metadata.get("Version") or ""),
         "requires_python": str(metadata.get("Requires-Python") or ""),
         "requires_dist": sorted(str(value) for value in (metadata.get_all("Requires-Dist") or [])),
+        "metadata_sha256": hashlib.sha256(metadata_text.encode("utf-8")).hexdigest(),
         "capture_status": "CAPTURED",
     }
     result["sha256"] = _json_digest(result)
@@ -291,7 +297,10 @@ def verify_qualified_source(recorded: dict[str, object], contract_schema: str, e
 
 def require_current_source_qualified() -> dict[str, object]:
     identity = runtime_source_identity()
-    digest = identity["package_digest"]
-    if not qualified_digest_present(str(digest["schema"]), str(digest["sha256"])):
-        raise RegistryError("CURRENT_SOURCE_DIGEST_NOT_QUALIFIED")
+    verification = verify_qualified_source(identity, EXECUTION_CONTRACT_SCHEMA, EVIDENCE_SCHEMA)
+    if verification.get("status") != "SOURCE_VERIFIED":
+        status = str(verification.get("status") or "SOURCE_IDENTITY_UNAVAILABLE")
+        reason = str(verification.get("reason") or "Current source claims are not qualified")
+        raise RegistryError(f"CURRENT_SOURCE_NOT_QUALIFIED:{status}:{reason}")
+    identity["source_admission"] = verification
     return identity

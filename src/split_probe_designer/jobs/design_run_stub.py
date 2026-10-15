@@ -25,7 +25,7 @@ try:
 except ModuleNotFoundError:  # Python 3.10 has no standard TOML parser.
     tomllib = None
 from split_probe_designer.process_ownership import run_owned, install_worker_signal_handlers
-from split_probe_designer.source_identity import runtime_source_identity
+from split_probe_designer.source_identity import require_current_source_qualified, runtime_source_identity
 from split_probe_designer.provenance import atomic_json, begin_finalization, finalize_run, run_recorded, TOOL_CAPTURE_ROOT
 from split_probe_designer.jobs.run_snapshot import validate_snapshot
 from split_probe_designer.scientific_contracts import (
@@ -6241,6 +6241,7 @@ def main() -> int:
 
     run_id = str(args.run_id).strip()
     output_dir = Path(args.output_dir).expanduser().resolve()
+    require_current_source_qualified()
     output_dir.mkdir(parents=True, exist_ok=True)
     from .structure_selection import existing_run_guard
     replay = existing_run_guard(output_dir, run_id)

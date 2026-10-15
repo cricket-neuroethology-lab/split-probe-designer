@@ -9,8 +9,7 @@ from split_probe_designer.io._owned_directory import _validate_targets
 from split_probe_designer.db.history_db import initialize_history_db
 from split_probe_designer.provenance import ProvenanceError,atomic_json,verify_run,export_source_identity,file_identity
 from split_probe_designer.process_ownership import process_start_identity,terminate_tree
-from split_probe_designer.qualified_registry import RegistryError, qualified_digest_present
-from split_probe_designer.source_identity import package_source_digest
+from split_probe_designer.source_identity import require_current_source_qualified
 
 SCHEMA='SPD_HEADLESS_REQUEST_V1'
 STATUS_SCHEMA='SPD_HEADLESS_STATUS_V1'
@@ -24,11 +23,9 @@ def digest(path):
  return h.hexdigest()
 
 def package_identity():
- payload=package_source_digest()
- if not qualified_digest_present(payload['schema'],payload['sha256']):
-  raise RegistryError('CURRENT_SOURCE_DIGEST_NOT_QUALIFIED')
+ identity=require_current_source_qualified();payload=identity['package_digest']
  return dict(schema=payload['schema'],sha256=payload['sha256'],resources=payload['files'],
-             python=os.path.abspath(sys.executable))
+             python=os.path.abspath(sys.executable),source_admission=identity['source_admission'])
 
 def _read_object(path):
  p=Path(path)
@@ -151,9 +148,10 @@ def execute(request,workspace,attempt_id,timeout=600):
   if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}',attempt_id):raise ValueError('INVALID_ATTEMPT_ID')
   if type(timeout) not in (int,float) or not math.isfinite(timeout) or timeout<=0:raise ValueError('INVALID_TIMEOUT')
   if os.environ.get('SPLIT_PROBE_EXPERIMENTAL_TM_FIRST') is not None or os.environ.get('SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP') is not None:raise ValueError('ENV_OPTIMIZATION_OVERRIDE_NOT_SUPPORTED')
+  package=package_identity()
   records=validate_request(request);_owned_parent(workspace.parent)
   if workspace.exists() or workspace.is_symlink():raise FileExistsError('ATTEMPT_WORKSPACE_COLLISION')
-  workspace.mkdir(mode=0o700);owned=True;phase='preparation';status['package_sha256']=package_identity()['sha256']
+  workspace.mkdir(mode=0o700);owned=True;phase='preparation';status['package_sha256']=package['sha256']
   atomic_json(workspace/'request.json',request,immutable=True)
   asset=workspace/'asset.sqlite3';shutil.copyfile(request['asset_db_source'],asset);asset.chmod(0o600)
   history=workspace/'history.sqlite3';initialize_history_db(history)
