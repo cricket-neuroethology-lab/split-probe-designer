@@ -81,6 +81,7 @@ class Efn2VerifierTests(unittest.TestCase):
             "authoritative_energy_source": "efn2_simple_ct_recalculation",
             "fold_header_energy_kcal_mol": -1.2, "efn2_energy_kcal_mol": -1.1,
             "fold_efn2_delta_kcal_mol": 0.1,
+            "structure_dot_bracket": "(..)",
         }
         result = {
             "engine": "rnastructure", "probe_id": "probe", "mfe_kcal_mol": -1.1,

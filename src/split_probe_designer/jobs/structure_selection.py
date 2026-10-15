@@ -159,6 +159,10 @@ def validate_single(result, sequence, contract):
 
 
 def validate_rnastructure_single(result, sequence, contract):
+    from split_probe_designer.full_probe_qc.ct_validation import (
+        CtValidationError,
+        parse_ct_text,
+    )
     from split_probe_designer.full_probe_qc.rnastructure_adapter import (
         _structure_metrics_from_dot_bracket,
     )
@@ -185,34 +189,31 @@ def validate_rnastructure_single(result, sequence, contract):
     if (hashlib.sha256(ct_text.encode()).hexdigest() != detail.get('ct_sha256')
             or hashlib.sha256(energy_text.encode()).hexdigest() != detail.get('energy_sha256')):
         raise StructureSelectionError('RNAstructure raw output identity mismatch')
-    ct_lines = [line.strip() for line in ct_text.splitlines() if line.strip()]
-    if not ct_lines or len(ct_lines) < len(sequence) + 1:
-        raise StructureSelectionError('Malformed RNAstructure CT output')
-    match = re.search(r'ENERGY\s*=\s*([-+]?\d+(?:\.\d+)?)', ct_lines[0], re.I)
+    try:
+        ct = parse_ct_text(ct_text, sequence, expected_title=result.get('probe_id'))
+    except CtValidationError as exc:
+        raise StructureSelectionError(f'Invalid RNAstructure CT structure: {exc}') from exc
     efn2_energy = number(detail.get('efn2_energy_kcal_mol'))
     fold_energy = detail.get('fold_header_energy_kcal_mol')
     energy_delta = detail.get('fold_efn2_delta_kcal_mol')
-    if match is None:
+    if ct.header_energy is None:
         fold_provenance_ok = fold_energy is None and energy_delta is None
     else:
         fold_energy = number(fold_energy)
         fold_provenance_ok = (
-            float(match.group(1)) == fold_energy
+            ct.header_energy == fold_energy
             and number(energy_delta) == round(energy - fold_energy, 4)
         )
     if (detail.get('authoritative_energy_source') != 'efn2_simple_ct_recalculation'
             or not fold_provenance_ok
             or efn2_energy != energy):
         raise StructureSelectionError('RNAstructure energy authority/provenance mismatch')
-    observed = ''.join(line.split()[1] for line in ct_lines[1:len(sequence)+1])
-    if observed.replace('U','T') != sequence.replace('U','T'):
-        raise StructureSelectionError('RNAstructure CT sequence mismatch')
     if _verified_efn2_energy(energy_text) != energy:
         raise StructureSelectionError('RNAstructure efn2 MFE mismatch')
     db = result.get('structure_dot_bracket')
-    if type(db) is not str or len(db) != len(sequence) or any(c not in '().' for c in db):
-        raise StructureSelectionError('Malformed RNAstructure dot-bracket output')
-    metrics = _structure_metrics_from_dot_bracket(db)
+    if db != ct.dot_bracket or detail.get('structure_dot_bracket') != ct.dot_bracket:
+        raise StructureSelectionError('RNAstructure CT/dot-bracket reconstruction mismatch')
+    metrics = _structure_metrics_from_dot_bracket(ct.dot_bracket)
     for field in ('paired_count','unpaired_count','max_stem_bp','max_loop_nt'):
         if type(result.get(field)) is not int or result[field] != metrics[field]:
             raise StructureSelectionError('Invalid RNAstructure structure metric')

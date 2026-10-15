@@ -13,6 +13,8 @@ from pathlib import Path
 from split_probe_designer.db.asset_db import resolve_external_tool_executable
 from split_probe_designer.provenance import run_recorded
 
+from .ct_validation import CtValidationError, parse_ct_text
+
 from .adapter_api import (
     FullProbePairwiseResult,
     FullProbeQcConfig,
@@ -191,51 +193,22 @@ def _parse_energy_file(path: Path) -> float:
 
 
 
-def _parse_ct(ct_path: Path, expected_sequence: str) -> tuple[str, float | None]:
+def _parse_ct(
+    ct_path: Path,
+    expected_sequence: str,
+    expected_title: str | None = None,
+) -> tuple[str, float | None]:
     if not ct_path.exists():
         raise RuntimeError(f"RNAstructure CT file was not created: {ct_path}")
-    lines = [line.strip() for line in ct_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    if not lines:
-        raise RuntimeError(f"RNAstructure CT file is empty: {ct_path}")
-
-    header_parts = lines[0].split()
     try:
-        length = int(header_parts[0])
-    except Exception as exc:
-        raise RuntimeError(f"could not parse RNAstructure CT header length: {lines[0]!r}") from exc
-
-    if len(lines) < length + 1:
-        raise RuntimeError(f"RNAstructure CT file has fewer rows than expected: {ct_path}")
-
-    if length != len(expected_sequence):
-        raise RuntimeError("RNAstructure CT length differs from input sequence")
-    energy_match = re.search(r"ENERGY\s*=\s*([-+]?\d+(?:\.\d+)?)", lines[0], re.IGNORECASE)
-    header_energy = float(energy_match.group(1)) if energy_match is not None else None
-    if header_energy is not None and not math.isfinite(header_energy):
-        raise RuntimeError("RNAstructure CT MFE is nonfinite")
-    dot = ["."] * length
-    pairs: dict[int, int] = {}
-    observed = []
-    for expected_idx, row in enumerate(lines[1 : length + 1], 1):
-        parts = row.split()
-        if len(parts) < 6:
-            raise RuntimeError(f"RNAstructure CT row is malformed: {row!r}")
-        try:
-            idx = int(parts[0])
-            pair = int(parts[4])
-        except Exception as exc:
-            raise RuntimeError(f"RNAstructure CT row is malformed: {row!r}") from exc
-        if idx != expected_idx or not 0 <= pair <= length:
-            raise RuntimeError("RNAstructure CT indices are invalid")
-        observed.append(parts[1].upper())
-        pairs[idx] = pair
-        if pair > 0:
-            dot[idx - 1] = "(" if idx < pair else ")"
-    if "".join(observed).replace("U", "T") != expected_sequence.replace("U", "T"):
-        raise RuntimeError("RNAstructure CT sequence differs from input sequence")
-    if any(pair and pairs.get(pair) != idx for idx, pair in pairs.items()):
-        raise RuntimeError("RNAstructure CT pairing is asymmetric")
-    return "".join(dot), header_energy
+        parsed = parse_ct_text(
+            ct_path.read_text(encoding="utf-8"),
+            expected_sequence,
+            expected_title=expected_title,
+        )
+    except (OSError, UnicodeError, CtValidationError) as exc:
+        raise RuntimeError(f"invalid RNAstructure CT output: {exc}: {ct_path}") from exc
+    return parsed.dot_bracket, parsed.header_energy
 
 
 def _ct_to_dot_bracket(ct_path: Path) -> str:
@@ -376,7 +349,7 @@ def evaluate_single_impl(
             efn2_cmd, cwd=local_work_dir, config=config, datapath=datapath["path"],
             generated_files=(energy_path,),
         )
-        structure_dot_bracket, header_energy = _parse_ct(ct_path, sequence)
+        structure_dot_bracket, header_energy = _parse_ct(ct_path, sequence, str(probe_id))
         structure_metrics = _structure_metrics_from_dot_bracket(structure_dot_bracket)
         energy_kcal_mol = _parse_energy_file(energy_path)
         if not math.isfinite(energy_kcal_mol):
