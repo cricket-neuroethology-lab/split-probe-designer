@@ -157,7 +157,7 @@ class TmValueSpinBox(QAbstractSpinBox):
 
     def stepBy(self, steps):
         if self.stepEnabled() != QAbstractSpinBox.StepNone:
-            self.setValue(max(self.minimum(), min(self.maximum(), self.value() + steps * 0.1)))
+            self.setValue(max(self.minimum(), min(self.maximum(), self.value() + steps)))
 
 
 # [P0059b-r2b] begin

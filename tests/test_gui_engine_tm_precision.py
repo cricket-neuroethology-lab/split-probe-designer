@@ -135,6 +135,10 @@ class EngineAndTmPrecisionTests(unittest.TestCase):
             self.assertEqual(float(w.lineEdit().text()),value)
         w.stepBy(1)
         self.assertEqual(w.value(),120.)
+        value = 60.12345678912345
+        w.setValue(value)
+        w.stepBy(1)
+        self.assertEqual(w.value(), value + 1.0)
         w.setValue(0.)
         w.stepBy(-1)
         self.assertEqual(w.value(),0.)
