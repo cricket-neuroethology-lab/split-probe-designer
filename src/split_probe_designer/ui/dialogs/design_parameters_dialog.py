@@ -111,6 +111,55 @@ class ScoringWeightSpinBox(QAbstractSpinBox):
             self.setValue(max(self.minimum(), min(self.maximum(), self.value() + steps)))
 
 
+class TmValueSpinBox(QAbstractSpinBox):
+    """Lossless binary64 Tm editing within the existing scientific 0..120 C range.
+
+    repr/float round-trip unchanged saved values without decimal quantization.
+    Invalid/incomplete text remains visible and is rejected on Apply/Update.
+    """
+
+    valueChanged = pyqtSignal(float)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumWidth(self.fontMetrics().horizontalAdvance('120.12345678912345') + 36)
+        self.lineEdit().setText('0.0')
+        self.lineEdit().textChanged.connect(self._text_changed)
+
+    def _text_changed(self, _text):
+        self.valueChanged.emit(self.value())
+
+    def value(self):
+        try:
+            return float(self.lineEdit().text())
+        except ValueError:
+            return math.nan
+
+    def setValue(self, value):
+        self.lineEdit().setText(repr(float(value)))
+
+    def minimum(self):
+        return 0.0
+
+    def maximum(self):
+        return 120.0
+
+    def stepEnabled(self):
+        value = self.value()
+        if not math.isfinite(value) or not self.minimum() <= value <= self.maximum():
+            return QAbstractSpinBox.StepNone
+        flags = QAbstractSpinBox.StepNone
+        if value < self.maximum():
+            flags |= QAbstractSpinBox.StepUpEnabled
+        if value > self.minimum():
+            flags |= QAbstractSpinBox.StepDownEnabled
+        return flags
+
+    def stepBy(self, steps):
+        if self.stepEnabled() != QAbstractSpinBox.StepNone:
+            self.setValue(max(self.minimum(), min(self.maximum(), self.value() + steps * 0.1)))
+
+
 # [P0059b-r2b] begin
 class DesignParametersDialog(QDialog):
     """Unified design-parameter dialog backed by SQL presets."""
@@ -266,6 +315,11 @@ class DesignParametersDialog(QDialog):
             lower_value = float(lower_spinbox.value())
             middle_value = float(middle_spinbox.value())
             upper_value = float(upper_spinbox.value())
+
+            # Do not propagate invalid/incomplete Tm edits into other fields.
+            if any(not math.isfinite(value) or not 0.0 <= value <= 120.0
+                   for value in (lower_value, middle_value, upper_value)):
+                return
 
             if lower_value > middle_value:
                 middle_spinbox.blockSignals(True)
@@ -429,15 +483,9 @@ class DesignParametersDialog(QDialog):
         )
 
     def _build_primer3_group(self) -> QGroupBox:
-        self.tm_min = QDoubleSpinBox(self)
-        self.tm_min.setRange(0.0, 120.0)
-        self.tm_min.setDecimals(1)
-        self.tm_pref = QDoubleSpinBox(self)
-        self.tm_pref.setRange(0.0, 120.0)
-        self.tm_pref.setDecimals(1)
-        self.tm_max = QDoubleSpinBox(self)
-        self.tm_max.setRange(0.0, 120.0)
-        self.tm_max.setDecimals(1)
+        self.tm_min = TmValueSpinBox(self)
+        self.tm_pref = TmValueSpinBox(self)
+        self.tm_max = TmValueSpinBox(self)
 
         self.tm_min.valueChanged.connect(
             self._ordered_spinbox_guard(
@@ -707,8 +755,9 @@ class DesignParametersDialog(QDialog):
                 "Engine = None skips structure measurement and structure-aware reselection."
             )
         )
-        if hasattr(self, "_structure_qc_group"):
-            self._structure_qc_group.setEnabled(enabled)
+        # Keep Engine operable in none mode; preserve inactive threshold values.
+        self.structure_alert_threshold.setEnabled(enabled)
+        self.structure_score_reference.setEnabled(enabled)
         self.structure_engine_note.setText(note)
 
     def _ensure_builtin_presets(self) -> None:
@@ -953,6 +1002,15 @@ class DesignParametersDialog(QDialog):
         tm_pref = float(self.tm_pref.value())
         tm_max = float(self.tm_max.value())
 
+        if any(not math.isfinite(value) or not 0.0 <= value <= 120.0
+               for value in (tm_min, tm_pref, tm_max)):
+            QMessageBox.warning(
+                self,
+                "Invalid design parameters",
+                "Tm values must be finite numbers from 0 to 120 degrees Celsius.",
+            )
+            return False
+
         if not (tm_min <= tm_pref <= tm_max):
             QMessageBox.warning(
                 self,
@@ -1093,9 +1151,10 @@ class DesignParametersDialog(QDialog):
         idx = self.blast_soft_masking.findText(blast_soft_masking)
         self.blast_soft_masking.setCurrentIndex(idx if idx >= 0 else 0)
 
-        self.tm_min.setValue(float(primer3.get("tm_min", 61.5)))
-        self.tm_pref.setValue(float(primer3.get("tm_pref", 64.0)))
-        self.tm_max.setValue(float(primer3.get("tm_max", 66.5)))
+        # Loading is not a user edit: never enforce/clamp an incoming triplet.
+        # Preserve its exact floats (and show invalid stored values for rejection).
+        for name, default in (("tm_min", 61.5), ("tm_pref", 64.0), ("tm_max", 66.5)):
+            self._set_widget_value_safely(getattr(self, name), float(primer3.get(name, default)))
         self.gc_min.setValue(float(primer3.get("gc_min", 40.0)))
         self.gc_max.setValue(float(primer3.get("gc_max", 65.0)))
 
