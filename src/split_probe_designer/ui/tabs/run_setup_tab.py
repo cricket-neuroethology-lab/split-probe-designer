@@ -542,7 +542,7 @@ class RunSetupTab(QWidget):
             snapshot.setdefault("search", dict(default_sections["search"]))
             snapshot.setdefault("primer3", dict(default_sections["primer3"]))
             snapshot.setdefault("scoring", dict(default_sections["scoring"]))
-            snapshot.setdefault("full_probe_qc_engine", "none")
+            snapshot.setdefault("full_probe_qc_engine", "viennarna")
             snapshot["search"] = dict(snapshot["search"])
             snapshot["search"].pop("max_hsps", None)
             snapshot["search_defaults"] = self._merge_search_defaults_from_search_section(snapshot.get("search_defaults"), {})
@@ -603,7 +603,7 @@ class RunSetupTab(QWidget):
         if search_defaults:
             snapshot["search_defaults"] = search_defaults
 
-        full_probe_qc_engine = str((working_payload or {}).get("full_probe_qc_engine", "none") or "none").strip().lower() or "none"
+        full_probe_qc_engine = str((working_payload or {}).get("full_probe_qc_engine", "viennarna") or "viennarna").strip().lower() or "viennarna"
         snapshot["full_probe_qc_engine"] = full_probe_qc_engine
         snapshot["scientific_selection_mode"] = "structure_aware_uncapped_v1"
         snapshot["design_parameter_source"] = "working_snapshot"
@@ -2147,7 +2147,7 @@ class RunSetupTab(QWidget):
             selected_primer3_profile_id=str(selector_state["selected_primer3_profile_id"]),
             selected_annotation_mode=str(selector_state["selected_annotation_mode"]),
             selected_sweep_preset=str(selector_state["selected_sweep_preset"]),
-            full_probe_qc_engine=str((self._design_run_defaults_snapshot().get("full_probe_qc_engine", "none") or "none")),
+            full_probe_qc_engine=str((self._design_run_defaults_snapshot().get("full_probe_qc_engine", "viennarna") or "viennarna")),
         )
 
     def _status_output_dir_path(self) -> Path | None:

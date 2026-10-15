@@ -5144,15 +5144,9 @@ def _score_contract_config(run_context: dict) -> dict[str, object]:
         or "empirical_multi_run_p95_v1"
     )
 
-    # [P314A-5] structure_score_reference replaces the confusing
-    # "reject_threshold" framing: this value has never been a hard-reject
-    # boundary (confirmed by audit -- is_rejected_by_self_structure is
-    # write-only) and, per P314B, structure quality only ever runs on
-    # already-selected candidates, so it cannot act as a selection-time
-    # reject boundary even in principle. It is purely the quality-ceiling
-    # used to normalize structure_component_score. The legacy
-    # "structure_reject_threshold" key is still honored as a fallback so
-    # old run_context.json / presets keep working.
+    # structure_score_reference remains the legacy post-selection quality
+    # ceiling, and is also the R5 structure-aware selection reject boundary.
+    # The legacy key is still honored so old snapshots retain their value.
     structure_score_reference = scoring.get("structure_score_reference")
     if structure_score_reference is None:
         structure_score_reference = scoring.get("structure_reject_threshold", 8.0)

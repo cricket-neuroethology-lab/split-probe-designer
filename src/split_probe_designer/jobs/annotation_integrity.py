@@ -99,7 +99,10 @@ def score_rows(saved, ranked, outcomes, context):
         status='not_requested';stage='pre_structure'
         if cid in outcomes:
             status='completed';stage='final'
-            quality=w._structure_component_quality(round(sum(q['score_raw'] for q in outcomes[cid]['strands'])/2,4),reject_threshold=8)
+            quality=w._structure_component_quality(
+                round(sum(q['score_raw'] for q in outcomes[cid]['strands'])/2, 4),
+                reject_threshold=cfg['structure_score_reference'],
+            )
             components=dict(tm=row['tm_component_score'],primer3=row['primer3_component_score'],repeat=row['repeat_component_score'],structure=quality)
             _,adjusted,weights=w._weighted_final_score(components,{k:cfg[k+'_quality_weight'] for k in components},mandatory_components=('tm','primer3','repeat'))
         for key,value in (('structure_component_score',quality),('structure_adjusted_score',adjusted),

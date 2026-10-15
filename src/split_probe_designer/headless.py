@@ -10,6 +10,7 @@ from split_probe_designer.db.history_db import initialize_history_db
 from split_probe_designer.provenance import ProvenanceError,atomic_json,verify_run,export_source_identity,file_identity
 from split_probe_designer.process_ownership import process_start_identity,terminate_tree
 from split_probe_designer.source_identity import require_current_source_qualified
+from split_probe_designer.application.structure_qc_contract import normalize_r5_structure_qc_snapshot
 
 SCHEMA='SPD_HEADLESS_REQUEST_V1'
 STATUS_SCHEMA='SPD_HEADLESS_STATUS_V1'
@@ -79,6 +80,8 @@ def validate_request(value):
  if value.get('package_sha256')!=package_identity()['sha256']:raise ValueError('PACKAGE_RESOURCE_IDENTITY_MISMATCH')
  prep=value.get('preparation')
  if type(prep) is not dict or type(value.get('targets')) is not list or not value['targets']:raise ValueError('INVALID_PREPARATION_OR_TARGETS')
+ if type(prep.get('design_defaults')) is not dict:raise ValueError('INVALID_DESIGN_DEFAULTS')
+ normalize_r5_structure_qc_snapshot(prep['design_defaults'])
  records=tuple(make_target_record(x['target_id'],x['target_name'],x['sequence']) for x in value['targets']);_validate_targets(records)
  for x in records:
   if not x.sequence or x.invalid_count:raise ValueError('INVALID_TARGET_SEQUENCE')

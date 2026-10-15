@@ -2153,7 +2153,7 @@ def ensure_design_run_defaults(db_path: str | Path) -> None:
 
     # [P0060b-r4] begin
     if get_app_setting(db_path, "full_probe_qc_engine", None) is None:
-        set_app_setting(db_path, "full_probe_qc_engine", "none")
+        set_app_setting(db_path, "full_probe_qc_engine", "viennarna")
     # [P0060b-r4] end
     migrate_s1_v200_arm_defaults(db_path)
 
@@ -2958,7 +2958,7 @@ def get_run_selector_state(db_path: str | Path) -> dict[str, str]:
         "selected_annotation_mode": str(get_app_setting(db_path, "selected_annotation_mode", "none") or "none"),
         "selected_sweep_preset": str(get_app_setting(db_path, "selected_sweep_preset", "") or ""),
         # [P0060b-r4] begin
-        "full_probe_qc_engine": str(get_app_setting(db_path, "full_probe_qc_engine", "none") or "none"),
+        "full_probe_qc_engine": str(get_app_setting(db_path, "full_probe_qc_engine", "viennarna") or "viennarna"),
         # [P0060b-r4] end
     }
 # [P0017] end
@@ -2974,7 +2974,7 @@ def set_run_selector_state(
     selected_primer3_profile_id: str,
     selected_annotation_mode: str,
     selected_sweep_preset: str,
-    full_probe_qc_engine: str = "none",
+    full_probe_qc_engine: str = "viennarna",
 ) -> None:
     values = {
         "selected_genome_id": str(selected_genome_id or ""),
@@ -2984,7 +2984,7 @@ def set_run_selector_state(
         "selected_annotation_mode": str(selected_annotation_mode or "none"),
         "selected_sweep_preset": str(selected_sweep_preset or ""),
         # [P0060b-r4] begin
-        "full_probe_qc_engine": str(full_probe_qc_engine or "none"),
+        "full_probe_qc_engine": str(full_probe_qc_engine or "viennarna"),
         # [P0060b-r4] end
     }
 

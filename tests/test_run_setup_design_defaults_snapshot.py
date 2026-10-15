@@ -212,7 +212,7 @@ class DesignDefaultsSnapshotMergeTests(unittest.TestCase):
 
         self.assertEqual(snapshot["design_parameter_source"], "legacy_defaults")
         self.assertEqual(snapshot["scientific_selection_mode"], "structure_aware_uncapped_v1")
-        self.assertEqual(snapshot["full_probe_qc_engine"], "none")
+        self.assertEqual(snapshot["full_probe_qc_engine"], "viennarna")
         self.assertEqual(snapshot["primer3"]["tm_min"], 58.0)
         self.assertEqual(snapshot["primer3"]["tm_pref"], 60.0)
         self.assertEqual(snapshot["primer3"]["tm_max"], 64.0)

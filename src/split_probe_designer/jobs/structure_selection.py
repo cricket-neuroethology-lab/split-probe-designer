@@ -242,25 +242,35 @@ def production_select(*, conn, context, ranked, output_dir, run_id, emit):
     from split_probe_designer.full_probe_qc.viennarna_adapter import _resolve_executable
     from split_probe_designer.provenance import run_recorded, atomic_json, file_identity
     from split_probe_designer.db.history_db import upsert_full_probe_single_structure_qc
-    if not enabled(context) or context.get('full_probe_qc_engine') != 'viennarna':
+    if not enabled(context):
         raise StructureSelectionError('New mode requires explicit ViennaRNA full-oligo QC')
+    from split_probe_designer.application.structure_qc_contract import effective_r5_structure_qc_settings
+    try:
+        structure_settings = effective_r5_structure_qc_settings(context)
+    except ValueError as exc:
+        raise StructureSelectionError(str(exc)) from exc
     from .scientific_identity import context_identity
     context_identity(context, run_id)
     history = context.get('history_db_path')
     if not history or not Path(history).is_file():
         raise StructureSelectionError('Missing isolated history database')
     cfg = w._score_contract_config(context)
-    if cfg['structure_alert_threshold'] != 3 or cfg['structure_score_reference'] != 8:
-        raise StructureSelectionError('Ambiguous manuscript structure thresholds')
+    alert_threshold = structure_settings['alert_threshold']
+    score_reference = structure_settings['score_reference']
+    if (cfg['structure_alert_threshold'] != alert_threshold
+            or cfg['structure_score_reference'] != score_reference):
+        raise StructureSelectionError('Structure threshold resolution mismatch')
     config = dict(asset_db_path=context.get('asset_db_path', ''), temperature_c=37.0,
-                  single_warn_threshold=3.0, single_reject_threshold=8.0, timeout_seconds=60)
+                  single_warn_threshold=alert_threshold,
+                  single_reject_threshold=score_reference, timeout_seconds=60)
     executable = _resolve_executable('RNAfold', config, 'RNAfold')
     version = run_recorded([executable, '--version'], capture_output=True, text=True, check=True, timeout=30).stdout.strip()
     if version != 'RNAfold 2.7.2':
         raise StructureSelectionError('Unqualified RNAfold version')
     contract = dict(mode=MODE, executable=executable, executable_sha256=file_identity(Path(executable))['sha256'],
                     version=version, command=[executable, '--noPS', '-P', 'DNA', '-T', '37.00'],
-                    temperature_c=37.0, warn_threshold=3.0, reject_threshold=8.0,
+                    temperature_c=37.0, warn_threshold=alert_threshold,
+                    reject_threshold=score_reference,
                     salt_molar_default=1.021, dangles_default=2, timeout_seconds=60,
                     score_contract='weighted_score_v1', cap=None)
     if (output_dir/'r5_scientific_identity.json').exists():
@@ -319,7 +329,7 @@ def production_select(*, conn, context, ranked, output_dir, run_id, emit):
                 atomic_json(output_dir/'r5_structure_diagnostics.json', diagnostics)
                 validate_single(result, seq, contract)
                 strands.append(result)
-            ev = dict(cache_key=key, outcome='REJECT' if any(q['score_raw'] >= 8 for q in strands) else 'PASS', strands=strands)
+            ev = dict(cache_key=key, outcome='REJECT' if any(q['score_raw'] >= score_reference for q in strands) else 'PASS', strands=strands)
             validate_pair(ev, row, contract)
             cache[key] = ev
             return copy.deepcopy(ev)
@@ -343,12 +353,12 @@ def production_select(*, conn, context, ranked, output_dir, run_id, emit):
                 score_after_self_structure=row['primer3_penalty']+q['penalty'], mfe_kcal_mol=q['mfe_kcal_mol'],
                 structure_dot_bracket=q['structure_dot_bracket'], paired_count=q['paired_count'], unpaired_count=q['unpaired_count'],
                 paired_fraction=q['paired_fraction'], max_stem_bp=q['max_stem_bp'], max_loop_nt=q['max_loop_nt'],
-                is_rejected_by_self_structure=q['score_raw'] >= 8, detail_json=q['detail_json'])
+                is_rejected_by_self_structure=q['score_raw'] >= score_reference, detail_json=q['detail_json'])
     # Preserve RC2 supplementary structure-adjusted display semantics; never
     # alter cheap selection_score, scheduling weights or final membership.
     for cid,ev in outcomes.items():
         row=parents[cid]
-        quality=w._structure_component_quality(round(sum(q['score_raw'] for q in ev['strands'])/2,4),reject_threshold=8.0)
+        quality=w._structure_component_quality(round(sum(q['score_raw'] for q in ev['strands'])/2,4),reject_threshold=score_reference)
         components={'tm':row['tm_component_score'],'primer3':row['primer3_component_score'],'repeat':row['repeat_component_score'],'structure':quality}
         weights={'tm':cfg['tm_quality_weight'],'primer3':cfg['primer3_quality_weight'],'repeat':cfg['repeat_quality_weight'],'structure':cfg['structure_quality_weight']}
         _,adjusted,active=w._weighted_final_score(components,weights,mandatory_components=('tm','primer3','repeat'))
@@ -386,9 +396,16 @@ def verify_persisted(root, conn, context, run_id):
     from .scientific_identity import verify as verify_scientific_identity
     verify_scientific_identity(root, conn, context, run_id)
     contract = json.loads(declarations[0]['contract_json'])
+    from split_probe_designer.application.structure_qc_contract import effective_r5_structure_qc_settings
+    try:
+        structure_settings = effective_r5_structure_qc_settings(context)
+    except ValueError as exc:
+        raise StructureSelectionError(str(exc)) from exc
     if ('cap' not in contract or contract.get('mode') != MODE or contract.get('cap') is not None or contract.get('version') != 'RNAfold 2.7.2'
-            or contract.get('temperature_c') != 37.0 or contract.get('warn_threshold') != 3.0
-            or contract.get('reject_threshold') != 8.0 or contract.get('salt_molar_default') != 1.021
+            or contract.get('temperature_c') != 37.0
+            or contract.get('warn_threshold') != structure_settings['alert_threshold']
+            or contract.get('reject_threshold') != structure_settings['score_reference']
+            or contract.get('salt_molar_default') != 1.021
             or contract.get('dangles_default') != 2 or contract.get('timeout_seconds') != 60
             or contract.get('score_contract') != 'weighted_score_v1'
             or contract.get('command') != [contract['executable'], '--noPS', '-P', 'DNA', '-T', '37.00']

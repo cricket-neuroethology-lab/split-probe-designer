@@ -339,7 +339,7 @@ class RunConfigSelectorPanel(QGroupBox):
     def _persist_selected_genome_resource(self) -> None:
         db_path = self._resolve_asset_db_path()
         state = dict(get_run_selector_state(db_path))
-        full_probe_qc_engine = str(state.get("full_probe_qc_engine", "none") or "none").strip() or "none"
+        full_probe_qc_engine = str(state.get("full_probe_qc_engine", "viennarna") or "viennarna").strip() or "viennarna"
         set_run_selector_state(
             db_path,
             selected_genome_id=self._current_combo_data(self.resource_combo),
@@ -388,7 +388,7 @@ class RunConfigSelectorPanel(QGroupBox):
         self._persist_selected_adaptor_pair()
         state = dict(get_run_selector_state(db_path))
         selected_preset_id = str(state.get("selected_sweep_preset", "") or "").strip() or "default"
-        full_probe_qc_engine = str(state.get("full_probe_qc_engine", "none") or "none").strip() or "none"
+        full_probe_qc_engine = str(state.get("full_probe_qc_engine", "viennarna") or "viennarna").strip() or "viennarna"
         set_run_selector_state(
             db_path,
             selected_genome_id=self._current_combo_data(self.resource_combo),
@@ -457,7 +457,7 @@ class RunConfigSelectorPanel(QGroupBox):
     def selector_state_summary(self) -> dict[str, str]:
         state = dict(get_run_selector_state(self._resolve_asset_db_path()))
         selected_preset_id = str(state.get("selected_sweep_preset", "") or "").strip() or "default"
-        full_probe_qc_engine = str(state.get("full_probe_qc_engine", "none") or "none").strip() or "none"
+        full_probe_qc_engine = str(state.get("full_probe_qc_engine", "viennarna") or "viennarna").strip() or "viennarna"
         return {
             "adaptor_pair": self.adaptor_pair_combo.currentText().strip(),
             "genome_resource": self.resource_combo.currentText().strip(),
@@ -473,7 +473,7 @@ class RunConfigSelectorPanel(QGroupBox):
         resource_id = self._current_combo_data(self.resource_combo)
         selected_adaptor_pair_id = self._current_combo_data(self.adaptor_pair_combo)
         selected_preset_id = str(state.get("selected_sweep_preset", "") or "").strip() or "default"
-        full_probe_qc_engine = str(state.get("full_probe_qc_engine", "none") or "none").strip() or "none"
+        full_probe_qc_engine = str(state.get("full_probe_qc_engine", "viennarna") or "viennarna").strip() or "viennarna"
 
         row = self._resource_rows.get(resource_id, {})
         source_ready = row.get("source_ready") == "1"

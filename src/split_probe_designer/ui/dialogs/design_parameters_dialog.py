@@ -127,8 +127,8 @@ class DesignParametersDialog(QDialog):
         self._ensure_builtin_presets()
         state = get_run_selector_state(self._db_path)
         self._loaded_full_probe_qc_engine = str(
-            state.get("full_probe_qc_engine", "none") or "none"
-        ).strip() or "none"
+            state.get("full_probe_qc_engine", "viennarna") or "viennarna"
+        ).strip() or "viennarna"
         if not self._loaded_preset_id:
             self._loaded_preset_id = str(state.get("selected_sweep_preset", "") or "").strip()
 
@@ -518,12 +518,8 @@ class DesignParametersDialog(QDialog):
         self.structure_alert_threshold.setRange(0.0, 100000.0)
         self.structure_alert_threshold.setDecimals(2)
 
-        # [P314-5] Renamed from "Reject threshold": audited and confirmed
-        # this value has never acted as a hard-reject boundary (the
-        # candidate that produced it was already selected into the subset
-        # before structure QC runs -- see _select_qc_candidate_subset's
-        # docstring) and per P314B never will. It is purely the quality
-        # ceiling structure_component_score is normalized against.
+        # The reference remains the quality-normalization ceiling and is
+        # also the R5 structure-aware selection reject boundary.
         self.structure_score_reference = QDoubleSpinBox(self)
         self.structure_score_reference.setRange(0.0, 100000.0)
         self.structure_score_reference.setDecimals(2)
@@ -545,7 +541,7 @@ class DesignParametersDialog(QDialog):
             [
                 ("Engine", self.full_probe_qc_engine_combo),
                 ("Alert threshold (self-structure |MFE|, kcal/mol)", self.structure_alert_threshold),
-                ("Structure score reference (quality ceiling, |MFE| kcal/mol)", self.structure_score_reference),
+                ("Structure score reference (R5 reject/quality, |MFE| kcal/mol)", self.structure_score_reference),
             ],
             footer_widget=self.structure_engine_note,
         )
@@ -979,6 +975,17 @@ class DesignParametersDialog(QDialog):
             )
             return False
 
+        if self._current_full_probe_qc_engine() != "none":
+            alert = float(self.structure_alert_threshold.value())
+            reference = float(self.structure_score_reference.value())
+            if reference <= 0 or alert > reference:
+                QMessageBox.warning(
+                    self,
+                    "Invalid design parameters",
+                    "Structure QC requires 0 <= alert threshold <= score reference and a positive score reference.",
+                )
+                return False
+
         return True
 
     def _collect_sections(self) -> dict[str, dict[str, object]]:
@@ -1033,9 +1040,8 @@ class DesignParametersDialog(QDialog):
                 "primer3_normalization_method": "fixed_reference",
                 "primer3_reference_basis": "empirical_multi_run_p95_v1",
                 "structure_alert_threshold": float(self.structure_alert_threshold.value()),
-                # [P314-5] public name for what was "structure_reject_threshold"
-                # -- it is a quality-normalization ceiling, not a hard-reject
-                # boundary (structure QC only ever runs post-selection).
+                # R5 uses this as both the rejection boundary and the
+                # structure-quality normalization reference.
                 "structure_score_reference": float(self.structure_score_reference.value()),
             },
         }
@@ -1253,8 +1259,8 @@ class DesignParametersDialog(QDialog):
             qc_summary = (
                 f"Alert >= {self.structure_alert_threshold.value():.2f}, "
                 f"score reference = {self.structure_score_reference.value():.2f} "
-                f"(|MFE|, kcal/mol; post-selection quality ceiling, not a "
-                f"selection-time reject boundary); structure quality weight = "
+                f"(|MFE|, kcal/mol; R5 rejection and quality reference); "
+                f"structure quality weight = "
                 f"{self.structure_quality_weight.value()!r}."
             )
         self.summary_label.setText(

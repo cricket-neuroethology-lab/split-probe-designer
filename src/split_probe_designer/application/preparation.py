@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import json
 from typing import Any
+from split_probe_designer.application.structure_qc_contract import normalize_r5_structure_qc_snapshot
 from split_probe_designer.io.fasta_io import TargetRecord
 from split_probe_designer.io._owned_directory import _validate_binding
 from split_probe_designer.db.history_db import create_design_run_skeleton
@@ -36,6 +37,11 @@ class PreparationRequest:
             value=getattr(self,name)
             if type(value) is not dict: raise ValueError('INVALID_REQUEST: '+name+' must be a dictionary')
             object.__setattr__(self,name,json.loads(json.dumps(value,ensure_ascii=False,allow_nan=False)))
+        object.__setattr__(
+            self,
+            'design_defaults',
+            normalize_r5_structure_qc_snapshot(self.design_defaults),
+        )
         for name in ('adaptor_records','sequence_assets','target_annotations'):
             value=json.loads(json.dumps(list(getattr(self,name)),ensure_ascii=False,allow_nan=False))
             object.__setattr__(self,name,tuple(value))
@@ -99,7 +105,7 @@ def prepare_run(request: PreparationRequest, output_dir: Path, *, run_id: str) -
             "primer3_profile_id": str(selector_state.get("selected_primer3_profile_id", "") or ""),
             "annotation_mode": str(selector_state.get("selected_annotation_mode", "") or ""),
             "sweep_preset": str(selector_state.get("selected_sweep_preset", "") or ""),
-            "full_probe_qc_engine": str((request.design_defaults.get("full_probe_qc_engine", "none") or "none")),
+            "full_probe_qc_engine": str((request.design_defaults.get("full_probe_qc_engine", "viennarna") or "viennarna")),
             "asset_db_path": str(asset_db_path or ""),
             "history_db_path": str(history_db_path or ""),
             "source_ready": bool(selector_state.get("source_ready")),
