@@ -16,7 +16,9 @@ from PyQt5.QtWidgets import (
     QTextEdit,
     QVBoxLayout,
     QWidget,
+    QSizePolicy,
 )
+from PyQt5.QtCore import Qt
 
 from split_probe_designer.ui.dialogs.run_design_parameters_model import (
     SECTION_NAMES,
@@ -77,8 +79,9 @@ class RunDesignParametersViewerDialog(QDialog):
         form.setContentsMargins(12, 12, 12, 12)
         form.setSpacing(8)
 
-        form.addRow("Run ID", QLabel(str(self._snapshot.get("run_id") or ""), self))
-        form.addRow("Target", QLabel(str(self._snapshot.get("target_display") or ""), self))
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        form.addRow("Run ID", self._summary_value_label(self._snapshot.get("run_id")))
+        form.addRow("Target", self._summary_value_label(self._snapshot.get("target_display")))
         form.addRow("Adapter", QLabel(str(self._snapshot.get("adapter_display") or ""), self))
         form.addRow("Preset ID", QLabel(str(self._snapshot.get("preset_id") or ""), self))
         form.addRow("Full-probe QC", QLabel(str(self._snapshot.get("full_probe_qc_engine") or "none"), self))
@@ -88,6 +91,16 @@ class RunDesignParametersViewerDialog(QDialog):
         )
         return group
 
+    def _summary_value_label(self, value: Any) -> QLabel:
+        text = str(value or "")
+        label = QLabel(text, self)
+        label.setWordWrap(True)
+        label.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
+        label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        label.setMinimumWidth(0)
+        label.setToolTip(text)
+        return label
+
     def _section_widget(self, values: dict[str, Any]) -> QWidget:
         widget = QWidget(self)
         layout = QVBoxLayout(widget)
@@ -96,11 +109,24 @@ class RunDesignParametersViewerDialog(QDialog):
 
         if values:
             form = QFormLayout()
+            form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
             form.setSpacing(8)
             for key in sorted(values):
-                label = QLabel(str(values.get(key)), widget)
-                label.setWordWrap(True)
-                form.addRow(str(key), label)
+                value = values.get(key)
+                if isinstance(value, (dict, list, tuple)):
+                    text = QTextEdit(widget)
+                    text.setReadOnly(True)
+                    text.setPlainText(self._structured_text(value))
+                    text.setMaximumHeight(132)
+                    text.setMinimumWidth(0)
+                    form.addRow(str(key), text)
+                else:
+                    label = QLabel(str(value), widget)
+                    label.setWordWrap(True)
+                    label.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
+                    label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+                    label.setMinimumWidth(0)
+                    form.addRow(str(key), label)
             layout.addLayout(form)
         else:
             label = QLabel("No values were saved for this section.", widget)
@@ -109,12 +135,25 @@ class RunDesignParametersViewerDialog(QDialog):
         layout.addStretch(1)
         return widget
 
+    @classmethod
+    def _structured_text(cls, value: Any) -> str:
+        def normalize(item: Any) -> Any:
+            if isinstance(item, dict):
+                return {str(key): normalize(child) for key, child in item.items()}
+            if isinstance(item, (list, tuple)):
+                return [normalize(child) for child in item]
+            if item is None or isinstance(item, (str, int, float, bool)):
+                return item
+            return repr(item)
+
+        return json.dumps(normalize(value), ensure_ascii=False, indent=2, sort_keys=True)
+
     def _raw_widget(self) -> QWidget:
         widget = QWidget(self)
         layout = QVBoxLayout(widget)
         text = QTextEdit(widget)
         text.setReadOnly(True)
-        text.setPlainText(json.dumps(self._snapshot, ensure_ascii=False, indent=2, sort_keys=True))
+        text.setPlainText(self._structured_text(self._snapshot))
         layout.addWidget(text)
         return widget
 

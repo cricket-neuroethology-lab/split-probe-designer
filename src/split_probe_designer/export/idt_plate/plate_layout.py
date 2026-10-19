@@ -1,4 +1,4 @@
-"""Pack ordered TargetGroups into IDT 96-well plate positions.
+"""Pack ordered TargetGroups into 96-well plate positions.
 
 [P326B-5/P326B-6] Fixed plate contract:
 

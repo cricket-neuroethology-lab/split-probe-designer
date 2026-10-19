@@ -1,5 +1,8 @@
 from __future__ import annotations
 import uuid
+from split_probe_designer.application.chemistry_control import (
+    normalize_gui_chemistry, chemistry_errors, chemistry_summary,
+)
 import json
 from split_probe_designer.utils.design_parameters_state import (
     load_design_parameters_working_json,
@@ -45,7 +48,7 @@ from split_probe_designer.db.asset_db import (
     list_adaptor_pairs,
     get_selected_adaptor_pair_id,
     get_selected_adaptor_records,
-    get_selected_sequence_asset_records,
+    get_sequence_asset_details,
     set_adaptor_pair_enabled,
     set_run_selector_state,
     set_selected_adaptor_ids,
@@ -62,6 +65,7 @@ from split_probe_designer.io.fasta_io import (
     build_target_record,
     load_fasta_file,
 )
+from split_probe_designer.source_identity import require_current_source_qualified
 from split_probe_designer.ui.dialogs.paste_sequence_dialog import PasteSequenceDialog
 from split_probe_designer.ui.widgets.fasta_drop_frame import FastaDropFrame
 from split_probe_designer.ui.widgets.run_config_selector_panel import RunConfigSelectorPanel
@@ -121,6 +125,9 @@ class RunSetupTab(QWidget):
         self._reload_adaptor_pair_selector()
         self.refresh_validation_summary()
         self._poll_run_status()
+
+    def on_tab_activated(self) -> None:
+        self.refresh_validation_summary()
 
     def stop_status_polling(self) -> None:
         self._status_polling_stopped = True
@@ -418,6 +425,7 @@ class RunSetupTab(QWidget):
             f"Active preset: {design_defaults_snapshot.get('design_parameter_preset_id') or 'working_snapshot'}",
             f"Full-probe QC engine: {engine}",
             f"Execution depth: {depth}",
+            "Chemistry: " + chemistry_summary(design_defaults_snapshot.get("primer3") or {}),
         ]
         if self._last_design_run_id:
             lines.append(f"Last design run: {self._last_design_run_id}")
@@ -536,11 +544,12 @@ class RunSetupTab(QWidget):
         if working_sections is None:
             default_sections = get_default_design_parameter_sections()
             snapshot["design_parameter_source"] = "legacy_defaults"
+            snapshot["scientific_selection_mode"] = "structure_aware_uncapped_v1"
             snapshot.setdefault("sweep", dict(default_sections["sweep"]))
             snapshot.setdefault("search", dict(default_sections["search"]))
             snapshot.setdefault("primer3", dict(default_sections["primer3"]))
             snapshot.setdefault("scoring", dict(default_sections["scoring"]))
-            snapshot.setdefault("full_probe_qc_engine", "none")
+            snapshot.setdefault("full_probe_qc_engine", "viennarna")
             snapshot["search"] = dict(snapshot["search"])
             snapshot["search"].pop("max_hsps", None)
             snapshot["search_defaults"] = self._merge_search_defaults_from_search_section(snapshot.get("search_defaults"), {})
@@ -570,6 +579,7 @@ class RunSetupTab(QWidget):
                                         ("bowtie2_sensitivity_preset", "sensitivity_preset"), ("bowtie2_no_unaligned", "no_unaligned")):
                 if effective in bowtie2:
                     snapshot["search"][recorded] = bowtie2[effective]
+            snapshot["primer3"] = normalize_gui_chemistry(snapshot["primer3"])
             return snapshot
 
         sweep_section = self._as_dict_section(working_sections.get("sweep"))
@@ -601,10 +611,12 @@ class RunSetupTab(QWidget):
         if search_defaults:
             snapshot["search_defaults"] = search_defaults
 
-        full_probe_qc_engine = str((working_payload or {}).get("full_probe_qc_engine", "none") or "none").strip().lower() or "none"
+        full_probe_qc_engine = str((working_payload or {}).get("full_probe_qc_engine", "viennarna") or "viennarna").strip().lower() or "viennarna"
         snapshot["full_probe_qc_engine"] = full_probe_qc_engine
+        snapshot["scientific_selection_mode"] = "structure_aware_uncapped_v1"
         snapshot["design_parameter_source"] = "working_snapshot"
         snapshot["design_parameter_preset_id"] = str((working_payload or {}).get("preset_id", "") or "").strip()
+        snapshot["primer3"] = normalize_gui_chemistry(snapshot["primer3"])
         return snapshot
 
     def _extract_design_parameter_sections(
@@ -901,7 +913,14 @@ class RunSetupTab(QWidget):
         if not asset_db_path:
             return []
         rows = get_selected_adaptor_records(asset_db_path)
-        return list(rows or [])
+        return [
+            {
+                "asset_id": str(row.get("asset_id") or row.get("record_id") or ""),
+                "probe_side": str(row.get("probe_side") or ""),
+                "sequence": str(row.get("sequence") or row.get("raw_sequence") or ""),
+            }
+            for row in (rows or [])
+        ]
 
     def _selected_sequence_asset_records(self) -> list[dict[str, object]]:
         runtime_context = self._runtime_context()
@@ -910,8 +929,27 @@ class RunSetupTab(QWidget):
         asset_db_path = getattr(runtime_context, "asset_db_path", None)
         if not asset_db_path:
             return []
-        rows = get_selected_sequence_asset_records(asset_db_path)
-        return list(rows or [])
+        selected_ids = self._selected_adaptor_ids()
+        rows: list[dict[str, object]] = []
+        for side, kind in (("5p", "adaptor_5p"), ("3p", "adaptor_3p")):
+            asset_id = str(selected_ids.get(side) or "").strip()
+            if not asset_id:
+                continue
+            details = get_sequence_asset_details(asset_db_path, asset_id)
+            rows.append(
+                {
+                    "asset_id": str(details.get("asset_id") or ""),
+                    "asset_kind": str(details.get("asset_kind") or kind),
+                    "raw_sequence": str(details.get("raw_sequence") or ""),
+                    "normalized_sequence": str(details.get("normalized_sequence") or ""),
+                    "spacer_seq": str(details.get("spacer_seq") or ""),
+                    "spacer_start_1based": details.get("spacer_start_1based"),
+                    "spacer_end_1based": details.get("spacer_end_1based"),
+                    "validation_status": str(details.get("validation_status") or ""),
+                    "is_enabled": details.get("is_enabled"),
+                }
+            )
+        return rows
 
     def _selected_adaptor_pair_id(self) -> str:
         runtime_context = self._runtime_context()
@@ -968,116 +1006,34 @@ class RunSetupTab(QWidget):
         if not history_store_path:
             raise RuntimeError("history_store_path is missing from runtime_context.")
         root = Path(history_store_path).expanduser().resolve() / "runs"
-        root.mkdir(parents=True, exist_ok=True)
+        root.mkdir(parents=True, mode=0o700, exist_ok=True)
         return root
 
-    def _write_design_run_files(
-        self,
-        output_dir: Path,
-        *,
-        run_id: str,
-        selector_state: dict[str, object],
-        targets: list[TargetRecord] | None = None,
-    ) -> None:
-        output_dir.mkdir(parents=True, exist_ok=False)
+    def _write_design_run_files(self, output_dir: Path, *, run_id: str,
+                                selector_state: dict[str, object],
+                                targets: list[TargetRecord] | None = None) -> None:
+        from split_probe_designer.application.preparation import PreparationRequest, prepare_run
         effective_targets = targets if targets is not None else self._targets
-
-        design_defaults = self._design_run_defaults_snapshot()
-        adaptor_pair_id = self._selected_adaptor_pair_id()
-        adaptor_pair = dict(self._selected_adaptor_pair_details() or {})
-        adaptor_records = list(self._selected_adaptor_records() or [])
-        adaptor_ids = self._selected_adaptor_ids()
-        selected_sequence_assets = list(self._selected_sequence_asset_records() or [])
-        runtime_context = self._runtime_context()
-        asset_db_path = str(getattr(runtime_context, "asset_db_path", "") or "") if runtime_context else ""
-        history_db_path = str(getattr(runtime_context, "history_db_path", "") or "") if runtime_context else ""
-
-        # [P312] Snapshot annotations (including exclude_design flags) into
-        # run_context.json at run-creation time so the design-run subprocess
-        # sees a fixed view, independent of later edits in the annotation
-        # editor. This preserves the run's reproducibility contract, the
-        # same way adaptor_records/design_defaults_snapshot are frozen here.
-        target_annotations: list[dict[str, object]] = []
-        if asset_db_path:
-            target_annotations = list_target_annotations(
-                asset_db_path,
-                target_ids=[str(record.target_id) for record in effective_targets],
-            )
-
-        run_context = {
-            "run_id": run_id,
-            "display_name": self._resource_snapshot_display_name("Design run", selector_state),
-            "genome_resource_id": str(selector_state.get("selected_genome_id", "") or ""),
-            "genome_fasta_path": str(selector_state.get("genome_fasta_path", "") or ""),
-            "genome_fasta_sha256": str(selector_state.get("genome_fasta_sha256", "") or ""),
-            "screening_reference_intent": "genomic_nucleotide",
-            "screening_reference_type_verification": "UNAVAILABLE",
-            "resolved_bowtie2_index_id": str(selector_state.get("resolved_bowtie2_index_id", "") or ""),
-            "resolved_blast_db_id": str(selector_state.get("resolved_blast_db_id", "") or ""),
-            "resolved_bowtie2_index_prefix": str(selector_state.get("resolved_bowtie2_index_prefix", "") or ""),
-            "resolved_blast_db_prefix": str(selector_state.get("resolved_blast_db_prefix", "") or ""),
-            "adapter_library_id": str(selector_state.get("selected_adapter_library_id", "") or ""),
-            "score_profile_id": str(selector_state.get("selected_score_profile_id", "") or ""),
-            "primer3_profile_id": str(selector_state.get("selected_primer3_profile_id", "") or ""),
-            "annotation_mode": str(selector_state.get("selected_annotation_mode", "") or ""),
-            "sweep_preset": str(selector_state.get("selected_sweep_preset", "") or ""),
-            "full_probe_qc_engine": str((self._design_run_defaults_snapshot().get("full_probe_qc_engine", "none") or "none")),
-            "asset_db_path": str(asset_db_path or ""),
-            "history_db_path": str(history_db_path or ""),
-            "source_ready": bool(selector_state.get("source_ready")),
-            "bowtie2_ready": bool(selector_state.get("bowtie2_ready")),
-            "blast_ready": bool(selector_state.get("blast_ready")),
-            "target_count": len(effective_targets),
-            "settings_origin": "app_level_defaults_snapshot",
-            "selected_adaptor_pair_id": adaptor_pair_id,
-            "selected_adaptor_pair_name": (
-                str(adaptor_pair.get("pair_name", "") or adaptor_pair_id).strip()
-                if adaptor_pair_id and adaptor_pair
-                else ""
-            ),
-            "selected_adaptor_pair": adaptor_pair,
-            "adaptor_5p_id": str(adaptor_ids.get("5p", "") or ""),
-            "adaptor_3p_id": str(adaptor_ids.get("3p", "") or ""),
-            "adaptor_records": adaptor_records,
-            "selected_sequence_assets": selected_sequence_assets,
-            "target_annotations": target_annotations,
-            "design_defaults_snapshot": design_defaults,
-            "created_at_utc": datetime.now(timezone.utc).isoformat(),
-            "status": "prepared",
-        }
-        (output_dir / "run_context.json").write_text(
-            json.dumps(run_context, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
+        runtime = self._runtime_context()
+        asset = str(getattr(runtime, "asset_db_path", "") or "") if runtime else ""
+        history = str(getattr(runtime, "history_db_path", "") or "") if runtime else ""
+        request = PreparationRequest(
+            targets=tuple(effective_targets), selector_state=selector_state,
+            design_defaults=self._design_run_defaults_snapshot(),
+            asset_db_path=asset, history_db_path=history,
+            adaptor_pair_id=self._selected_adaptor_pair_id(),
+            adaptor_pair=dict(self._selected_adaptor_pair_details() or {}),
+            adaptor_records=tuple(self._selected_adaptor_records() or []),
+            adaptor_ids=self._selected_adaptor_ids(),
+            sequence_assets=tuple(self._selected_sequence_asset_records() or []),
+            target_annotations=tuple(list_target_annotations(asset, target_ids=[str(t.target_id) for t in effective_targets]) if asset else []),
+            display_name=self._resource_snapshot_display_name("Design run", selector_state),
+            preview_text=self._collect_preview_text(),
+            expected_parent=getattr(self, "_preparation_parent_identity", None),
         )
-
-        lines = [
-            "target_id\ttarget_name\tlength\tstatus\tcanonical_count\tambiguous_count\tinvalid_count\tsequence"
-        ]
-        for record in effective_targets:
-            lines.append(
-                "\t".join(
-                    [
-                        str(record.target_id),
-                        str(record.target_name),
-                        str(record.length),
-                        str(record.status),
-                        str(record.canonical_count),
-                        str(record.ambiguous_count),
-                        str(record.invalid_count),
-                        str(record.sequence),
-                    ]
-                )
-            )
-        (output_dir / "targets.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-        fasta_lines: list[str] = []
-        for record in effective_targets:
-            fasta_lines.append(f">{record.target_id} {record.target_name}".rstrip())
-            fasta_lines.append(str(record.sequence))
-        (output_dir / "targets.fasta").write_text("\n".join(fasta_lines) + "\n", encoding="utf-8")
-
-        preview_text = self._collect_preview_text()
-        (output_dir / "setup_preview.txt").write_text(preview_text + "\n", encoding="utf-8")
+        prepared = prepare_run(request, output_dir, run_id=run_id)
+        self._prepared_directory_binding = prepared.binding
+        self._prepared_run = prepared
 
     def _design_run_stub_script_path(self) -> Path:
         return Path(__file__).resolve().parents[2] / "jobs" / "design_run_stub.py"
@@ -1115,6 +1071,14 @@ class RunSetupTab(QWidget):
                 f"Design Run active: {self._active_design_run_id} | last={lines[-1]}"
             )
 
+    def _on_design_run_error(self, error, process) -> None:
+        # FailedToStart emits no finished signal. Route only this owned failed
+        # launch through the existing durable failure/finalization path.
+        if process is not self._design_run_process or error != QProcess.FailedToStart:
+            return
+        self._design_run_output_buffer.append(f"Worker failed to start: {process.errorString()}\n")
+        self._on_design_run_finished(-1, QProcess.CrashExit)
+
     def _on_design_run_started(self) -> None:
         runtime_context = self._runtime_context()
         if runtime_context is None or not self._active_design_run_id:
@@ -1132,6 +1096,14 @@ class RunSetupTab(QWidget):
             )
             return
 
+        # Only the actual QProcess.started signal establishes running state.
+        targets_for_status = (
+            [self._batch_current_target]
+            if self._batch_active and self._batch_current_target is not None
+            else self._targets
+        )
+        self._set_runtime_status_for_records(targets_for_status, "running")
+        self._refresh_target_table()
         started_at = datetime.now(timezone.utc).isoformat()
         try:
             update_run_execution_status(
@@ -1316,18 +1288,18 @@ class RunSetupTab(QWidget):
 
         process = QProcess(self)
         env = QProcessEnvironment.systemEnvironment()
-        existing_pythonpath = env.value("PYTHONPATH", "")
-        pythonpath_entries = [str(src_root)]
-        if existing_pythonpath:
-            pythonpath_entries.append(existing_pythonpath)
-        env.insert("PYTHONPATH", os.pathsep.join(pythonpath_entries))
+        env.insert("SPLIT_PROBE_WORKER_OWNER_PID", str(os.getpid()))
+        # Select this package's parent for both checkout and installed wheels.
+        # Inherited PYTHONPATH can otherwise shadow the qualified package.
+        env.insert("PYTHONPATH", str(worker_script_path.parents[2]))
         process.setProcessEnvironment(env)
         process.setWorkingDirectory(str(repo_root))
 
         process.setProgram(sys.executable)
         process.setArguments(
             [
-                str(worker_script_path),
+                "-m",
+                "split_probe_designer.jobs.design_run_stub",
                 "--run-id",
                 str(run_id),
                 "--output-dir",
@@ -1337,6 +1309,7 @@ class RunSetupTab(QWidget):
         process.setProcessChannelMode(QProcess.MergedChannels)
         process.readyReadStandardOutput.connect(self._append_design_run_output)
         process.started.connect(self._on_design_run_started)
+        process.errorOccurred.connect(lambda error, owned=process: self._on_design_run_error(error, owned))
         process.finished.connect(self._on_design_run_finished)
 
         print(f"[WORKER-LAUNCH] worker_script_path={worker_script_path}")
@@ -1356,12 +1329,33 @@ class RunSetupTab(QWidget):
 
     # [P0040] begin
 
+    def _selected_engine_preflight_errors(self) -> list[str]:
+        snapshot = self._design_run_defaults_snapshot()
+        if str(snapshot.get("full_probe_qc_engine", "none") or "none").strip().lower() != "rnastructure":
+            return []
+        runtime_context = self._runtime_context()
+        asset_db_path = (runtime_context.get("asset_db_path") if isinstance(runtime_context, dict)
+                         else getattr(runtime_context, "asset_db_path", None))
+        if not asset_db_path:
+            return ["RNAstructure is selected but the asset DB is unavailable."]
+        try:
+            from split_probe_designer.full_probe_qc.rnastructure_adapter import resolve_execution_environment
+            # Reuse the worker's existing executable/DNA-table resolver; no
+            # scientific calculation or new equivalence rule is introduced.
+            resolve_execution_environment({"asset_db_path": str(asset_db_path)})
+        except Exception as exc:  # noqa: BLE001 - report before allocating a run.
+            return [f"RNAstructure is selected but its required environment is unavailable: {exc}"]
+        return []
+
     def _collect_preflight_errors(self) -> list[str]:
         errors: list[str] = []
 
         if not self._targets:
             errors.append("No targets are loaded.")
             return errors
+
+        errors.extend(chemistry_errors(self._design_run_defaults_snapshot().get("primer3") or {}))
+        errors.extend(RunSetupTab._selected_engine_preflight_errors(self))
 
         selector_state = self._selector_requirement_state()
 
@@ -1465,6 +1459,12 @@ class RunSetupTab(QWidget):
             )
             return
 
+        # Settings may have changed since the last Run Setup activation.
+        self.refresh_validation_summary()
+        if not self._can_run_design():
+            self._run_design()  # Present the existing validation warning, without queuing targets.
+            return
+
         checked_records = self._checked_target_records()
         if not checked_records:
             QMessageBox.information(
@@ -1501,13 +1501,33 @@ class RunSetupTab(QWidget):
         self._batch_current_target_name = str(
             getattr(current, "target_name", "") or getattr(current, "target_id", "")
         ).strip()
-        self._set_runtime_status_for_target_id(current.target_id, "running")
+        self._set_runtime_status_for_target_id(current.target_id, "queued")
         self._refresh_target_table()
 
         self._set_summary_text(
-            f"Run Design running {self._batch_index}/{self._batch_total}: {self._batch_current_target_name}"
+            f"Run Design preparing {self._batch_index}/{self._batch_total}: {self._batch_current_target_name}"
         )
-        self._run_design()
+        if self._run_design() is False:
+            self._set_runtime_status_for_target_id(current.target_id, "blocked")
+            self._set_runtime_status_for_records(self._batch_queue, "cancelled")
+            self._batch_failures.append(self._batch_current_target_name)
+            completed = len(self._batch_completed_run_ids)
+            failed = len(self._batch_failures)
+            cancelled = len(self._batch_queue)
+            self._batch_active = False
+            self._batch_queue = []
+            self._batch_current_target = None
+            self._batch_current_target_name = ""
+            self._batch_total = 0
+            self._batch_index = 0
+            self._batch_id = None
+            self._refresh_target_table()
+            self._update_stop_run_button_state()
+            self.refresh_validation_summary()
+            self._set_summary_text(
+                "Run Design blocked before worker launch; no new worker is running. "
+                f"Batch completed={completed}, failed={failed}, cancelled_remaining={cancelled}."
+            )
 
     def _finalize_batch_run(self) -> None:
         completed = len(self._batch_completed_run_ids)
@@ -1674,22 +1694,21 @@ class RunSetupTab(QWidget):
         self.request_abort_active_design_worker()
         self._update_stop_run_button_state()
 
-    def _run_design(self) -> None:
+    def _run_design(self) -> bool:
         self._update_stop_run_button_state()
         targets_for_run = (
             [self._batch_current_target]
             if self._batch_active and self._batch_current_target is not None
             else self._targets
         )
-        self._set_runtime_status_for_records(targets_for_run, "running")
-        self._refresh_target_table()
+        self.refresh_validation_summary()
         if not self._can_run_design():
             QMessageBox.warning(
                 self,
                 "Run Design Unavailable",
                 "Fix validation errors before running the design skeleton.",
             )
-            return
+            return False
 
         runtime_context = self._runtime_context()
         if isinstance(runtime_context, dict):
@@ -1705,7 +1724,7 @@ class RunSetupTab(QWidget):
                 "Runtime Context Missing",
                 "runtime_context is not available. Cannot start Design Run.",
             )
-            return
+            return False
 
         history_db_path = getattr(runtime_context, "history_db_path", None)
         if not history_db_path:
@@ -1714,7 +1733,7 @@ class RunSetupTab(QWidget):
                 "History DB Missing",
                 "history_db_path is missing from runtime_context.",
             )
-            return
+            return False
 
         self._reload_adaptor_pair_selector()
         selector_state = self._selector_requirement_state()
@@ -1729,10 +1748,27 @@ class RunSetupTab(QWidget):
             )
             self.refresh_validation_summary()
             self._poll_run_status()
-            return
+            return False
+
+        try:
+            require_current_source_qualified()
+        except Exception as exc:  # noqa: BLE001 - fail closed at the UI boundary.
+            self._set_runtime_status_for_records(targets_for_run, "blocked")
+            self._refresh_target_table()
+            self._set_summary_text("Design Run blocked: source qualification failed.")
+            QMessageBox.critical(
+                self,
+                "Source Qualification Failed",
+                "The imported application source is not qualified for execution.\n\n"
+                f"{type(exc).__name__}: {exc}",
+            )
+            return False
 
         run_id = self._make_design_run_id()
-        output_dir = self._run_output_root() / run_id
+        run_root = self._run_output_root()
+        parent_stat = run_root.lstat()
+        self._preparation_parent_identity = (parent_stat.st_dev, parent_stat.st_ino)
+        output_dir = run_root / run_id
         target_ids_for_run = [
             str(getattr(record, "target_id", "") or "").strip()
             for record in targets_for_run
@@ -1750,12 +1786,11 @@ class RunSetupTab(QWidget):
                 selector_state=selector_state,
                 targets=targets_for_run,
             )
-            create_design_run_skeleton(
-                history_db_path,
-                run_id=run_id,
-                output_dir=output_dir,
-                targets=targets_for_run,
-                selector_state=selector_state,
+            from split_probe_designer.io._owned_directory import _validate_binding
+            _validate_binding(output_dir, self._prepared_directory_binding)
+            from split_probe_designer.application.preparation import register_prepared_run
+            register_prepared_run(
+                self._prepared_run,
                 display_name=self._resource_snapshot_display_name("Design run", selector_state),
                 notes="Created from Run Design skeleton. " + self._resource_snapshot_notes(selector_state),
                 batch_id=self._batch_id if self._batch_active else None,
@@ -1764,18 +1799,23 @@ class RunSetupTab(QWidget):
                 annotation_rows=annotation_rows,
             )
         except Exception as exc:  # noqa: BLE001
-            shutil.rmtree(output_dir, ignore_errors=True)
+            # Preserve preparation evidence. mkdir(exist_ok=False) can fail on
+            # a pre-existing or concurrently allocated directory; this caller
+            # must never delete a path whose ownership it cannot prove.
+            # A failed preparation always needs a fresh run identity.
             QMessageBox.critical(
                 self,
                 "Run Design Failed",
                 f"Could not create Design Run skeleton.\n\n{type(exc).__name__}: {exc}",
             )
-            return
+            return False
 
         self._last_design_run_id = run_id
         self._last_design_output_dir = str(output_dir)
 
         try:
+            from split_probe_designer.io._owned_directory import _validate_binding
+            _validate_binding(output_dir, self._prepared_directory_binding)
             self._start_design_run_worker(
                 run_id=run_id,
                 output_dir=output_dir,
@@ -1798,7 +1838,7 @@ class RunSetupTab(QWidget):
             )
             self.refresh_validation_summary()
             self._poll_run_status()
-            return
+            return False
 
         self._set_summary_text(
             "Design Run skeleton created and worker launch requested: "
@@ -1806,6 +1846,7 @@ class RunSetupTab(QWidget):
         )
         self.refresh_validation_summary()
         self._poll_run_status()
+        return True
 
     def _target_status_counts(self) -> dict[str, int]:
         return {
@@ -2179,7 +2220,7 @@ class RunSetupTab(QWidget):
             selected_primer3_profile_id=str(selector_state["selected_primer3_profile_id"]),
             selected_annotation_mode=str(selector_state["selected_annotation_mode"]),
             selected_sweep_preset=str(selector_state["selected_sweep_preset"]),
-            full_probe_qc_engine=str((self._design_run_defaults_snapshot().get("full_probe_qc_engine", "none") or "none")),
+            full_probe_qc_engine=str((self._design_run_defaults_snapshot().get("full_probe_qc_engine", "viennarna") or "viennarna")),
         )
 
     def _status_output_dir_path(self) -> Path | None:
@@ -2314,21 +2355,43 @@ class RunSetupTab(QWidget):
         abort_warnings: list[str] = []
 
         try:
-            process.terminate()
-            if not process.waitForFinished(3000):
-                process.kill()
-                process.waitForFinished(2000)
+            if sys.platform == "linux" and int(process.processId()) > 0:
+                from split_probe_designer.process_ownership import terminate_tree
+                terminate_tree(int(process.processId()))
+                if not process.waitForFinished(2000):
+                    raise RuntimeError("Owned worker did not exit after process-tree cleanup")
+            elif sys.platform == "darwin" and int(process.processId()) > 0:
+                from split_probe_designer.process_ownership import (
+                    mac_process_identity_is_live,
+                    terminate_worker_descendants_macos,
+                )
+                worker_pid = int(process.processId())
+                cleanup = terminate_worker_descendants_macos(worker_pid)
+                worker_identity = next(
+                    item for item in cleanup["identities"] if item["pid"] == worker_pid
+                )
+                process.terminate()
+                if not process.waitForFinished(3000):
+                    process.kill()
+                    if not process.waitForFinished(2000):
+                        if mac_process_identity_is_live(worker_pid, worker_identity["start"]):
+                            raise RuntimeError("Owned worker did not exit after Darwin cleanup")
+                        # Qt can retain a stale Running state after an externally
+                        # verified child exit; close its channels before disposal.
+                        process.setProcessState(QProcess.NotRunning)
+                        process.close()
+            elif process.state() != QProcess.NotRunning:
+                process.terminate()
+                if not process.waitForFinished(3000):
+                    process.kill()
+                    if not process.waitForFinished(2000):
+                        raise RuntimeError("Worker did not exit after bounded cleanup")
         except Exception as exc:
             import logging
-            logging.warning("terminate/kill design worker failed for run_id=%s: %s", run_id, exc)
-            abort_warnings.append(f"worker terminate failed: {exc}")
-            try:
-                process.kill()
-                process.waitForFinished(2000)
-            except Exception as kill_exc:
-                import logging
-                logging.warning("force-kill design worker failed for run_id=%s: %s", run_id, kill_exc)
-                abort_warnings.append(f"worker force-kill failed: {kill_exc}")
+            logging.warning("Owned design worker cleanup failed for run_id=%s: %s", run_id, exc)
+            abort_warnings.append(f"owned worker cleanup failed: {exc}")
+            # A cleanup failure must not certify a successful Stop.
+            return False
 
         if runtime_context is not None and run_id:
             history_db_path = getattr(runtime_context, "history_db_path", None)

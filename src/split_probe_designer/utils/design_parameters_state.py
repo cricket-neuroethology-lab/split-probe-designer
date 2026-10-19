@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from split_probe_designer.paths import get_app_base_dir
+
 
 # [P0060b-r4f-1] begin
 def _utc_now_iso_z() -> str:
@@ -17,7 +19,7 @@ def _utc_now_iso_z() -> str:
 
 
 def get_design_parameters_state_dir() -> Path:
-    return Path.home() / ".split-probe-designer" / "state"
+    return get_app_base_dir() / "state"
 
 
 def get_design_parameters_working_json_path() -> Path:

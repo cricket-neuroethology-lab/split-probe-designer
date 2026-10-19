@@ -24,6 +24,8 @@ try:
     import tomllib
 except ModuleNotFoundError:  # Python 3.10 has no standard TOML parser.
     tomllib = None
+from split_probe_designer.process_ownership import run_owned, install_worker_signal_handlers
+from split_probe_designer.source_identity import require_current_source_qualified, runtime_source_identity
 from split_probe_designer.provenance import atomic_json, begin_finalization, finalize_run, run_recorded, TOOL_CAPTURE_ROOT
 from split_probe_designer.jobs.run_snapshot import validate_snapshot
 from split_probe_designer.scientific_contracts import (
@@ -124,7 +126,7 @@ def _repo_root() -> Path:
 
 def _git_capture(args: list[str]) -> tuple[str, str]:
     try:
-        completed = subprocess.run(
+        completed = run_owned(
             ["git", *args],
             cwd=str(_repo_root()),
             capture_output=True,
@@ -139,24 +141,59 @@ def _git_capture(args: list[str]) -> tuple[str, str]:
 
 
 def _runtime_source_identity() -> dict[str, object]:
-    top, error = _git_capture(["rev-parse", "--show-toplevel"])
-    if error or not top or Path(top).resolve() != _repo_root().resolve():
-        return {"git_commit": "", "git_tree": "", "git_dirty_state": "UNKNOWN",
-                "source_identity_status": "UNAVAILABLE",
-                "capture_errors": [error or "Source root is not the Git repository root"]}
-    commit, commit_error = _git_capture(["rev-parse", "HEAD"])
-    tree, tree_error = _git_capture(["rev-parse", "HEAD^{tree}"])
-    status, status_error = _git_capture(["status", "--porcelain=v1"])
-    dirty_state = "UNKNOWN"
-    if not status_error:
-        dirty_state = "DIRTY" if status.strip() else "CLEAN"
-    capture_errors = [err for err in (commit_error, tree_error, status_error) if err]
+    identity = runtime_source_identity()
+    identity["source_identity_scheme"] = identity.pop("schema")
     return {
-        "git_commit": commit,
-        "git_tree": tree,
-        "git_dirty_state": dirty_state,
-        "source_identity_status": "CAPTURED" if commit and tree and not capture_errors else "PARTIAL",
-        "capture_errors": capture_errors,
+        **identity,
+        "capture_errors": list(identity.get("git_capture_errors") or []),
+    }
+
+
+def _executed_source_digest() -> dict[str, object]:
+    """Hash the actual imported package bytes in checkout and installed modes."""
+    return dict(runtime_source_identity()["package_digest"])
+
+
+def _bool_from_config(value: object, *, default: bool) -> bool:
+    if value is None or value == "":
+        return default
+    raw = str(value).strip().lower()
+    if raw in {"1", "true", "yes", "on", "enabled"}:
+        return True
+    if raw in {"0", "false", "no", "off", "disabled"}:
+        return False
+    raise ValueError(f"Invalid boolean optimization flag: {value!r}")
+
+
+def _optimization_flags(run_context: dict[str, object] | None = None) -> dict[str, object]:
+    if os.environ.get("SPLIT_PROBE_EXPERIMENTAL_TM_FIRST") is not None or os.environ.get(
+        "SPLIT_PROBE_EXPERIMENTAL_BLAST_DEDUP"
+    ) is not None:
+        raise ValueError("Environment-variable optimization overrides are not supported")
+    return {
+        "schema": "SPD_OPTIMIZATION_CONTRACT_V2",
+        "contract": "PRODUCT_ALWAYS_ON_V1",
+        "product_default": "ALWAYS_ON",
+        "tm_first_preblast": True,
+        "blast_query_dedup": True,
+        "defaults": {"tm_first_preblast": True, "blast_query_dedup": True},
+        "sources": {
+            "run_context": False,
+            "env_tm_first": False,
+            "env_blast_dedup": False,
+        },
+    }
+
+
+def _development_baseline_optimization_flags() -> dict[str, object]:
+    return {
+        "schema": "SPD_OPTIMIZATION_CONTRACT_V2",
+        "contract": "DEVELOPMENT_BASELINE_ONLY",
+        "product_default": "ALWAYS_ON",
+        "tm_first_preblast": False,
+        "blast_query_dedup": False,
+        "defaults": {"tm_first_preblast": True, "blast_query_dedup": True},
+        "sources": {"isolated_test_harness": True, "env_tm_first": False, "env_blast_dedup": False},
     }
 
 
@@ -180,7 +217,7 @@ def _installed_package_version() -> str:
 def _tool_version_capture(executable: str, args: list[str]) -> dict[str, object]:
     command = [str(executable), *args]
     try:
-        completed = subprocess.run(
+        completed = run_owned(
             command,
             capture_output=True,
             text=True,
@@ -453,6 +490,7 @@ def _cleanup_success_intermediates(output_dir: Path) -> dict[str, list[str]]:
             "bowtie2_stderr.log",
             "blast_short_shortest_screen.fasta",
             "blast_short_shortest_raw.tsv",
+            "blast_short_shortest_expanded.tsv",
             "blast_short_shortest_stderr.log",
             "blast_short_longest_screen.fasta",
             "blast_short_longest_raw.tsv",
@@ -488,7 +526,6 @@ def _cleanup_success_intermediates(output_dir: Path) -> dict[str, list[str]]:
         "targets.fasta",
         "setup_preview.txt",
         "split_probe_anchor_groups.tsv",
-        "split_probe_children.tsv",
         "split_probe_candidates.fasta",
         "split_probe_candidate_summary.json",
         "bowtie2_tile_screen.fasta",
@@ -498,7 +535,6 @@ def _cleanup_success_intermediates(output_dir: Path) -> dict[str, list[str]]:
         "tile_bowtie_screen_summary.json",
         "bowtie2_result_summary.json",
         "bowtie2_stderr.log",
-        "blast_short_shortest_screen.fasta",
         "blast_short_shortest_raw.tsv",
         "blast_short_shortest_stderr.log",
         "blast_short_longest_screen.fasta",
@@ -512,7 +548,6 @@ def _cleanup_success_intermediates(output_dir: Path) -> dict[str, list[str]]:
         "half_blast_screen_summary.json",
         "blast_short_result_summary.json",
         "candidate_eval.tsv",
-        "candidate_eval_summary.json",
         "candidate_primer3_eval.tsv",
         "candidate_primer3_summary.json",
     ]
@@ -532,6 +567,13 @@ def _cleanup_success_intermediates(output_dir: Path) -> dict[str, list[str]]:
         "worker_phase.json",
         "worker_stdout.log",
         "result_stub.json",
+        "execution_contract.json",
+        "split_probe_children.tsv",
+        "preblast_tm_first.tsv",
+        "preblast_tm_first_summary.json",
+        "blast_short_shortest_screen.fasta",
+        "blast_short_shortest_expanded.tsv",
+        "candidate_eval_summary.json",
     ]:
         if (output_dir / name).exists():
             kept.append(name)
@@ -550,13 +592,24 @@ def _split_query_id(query_id: str) -> tuple[str, str]:
     return query, ""
 
 
+def _cigar_consumption(cigar: str) -> tuple[int, int]:
+    if not re.fullmatch(r'(?:[1-9][0-9]*[MIDNSHP=X])+', str(cigar)):
+        raise ValueError('Malformed mapped SAM CIGAR')
+    operations = [(int(n), op) for n, op in re.findall(r'([0-9]+)([MIDNSHP=X])', cigar)]
+    for i, (_n, op) in enumerate(operations):
+        if op == 'H' and i not in (0, len(operations)-1):
+            raise ValueError('SAM hard clipping must be terminal')
+        if op == 'S' and any(o not in {'H', 'S'} for _, o in operations[:i]) and any(o not in {'H', 'S'} for _, o in operations[i+1:]):
+            raise ValueError('SAM soft clipping must be terminal inside optional hard clipping')
+    query = sum(n for n, op in operations if op in 'MIS=X')
+    reference = sum(n for n, op in operations if op in 'MDN=X')
+    if query <= 0 or reference <= 0:
+        raise ValueError('Mapped SAM CIGAR must consume query and reference')
+    return query, reference
+
+
 def _cigar_query_consumed(cigar: str) -> int:
-    total = 0
-    for length_text, op in re.findall(r"(\d+)([MIDNSHP=X])", str(cigar)):
-        length = int(length_text)
-        if op in {"M", "I", "S", "=", "X"}:
-            total += length
-    return total
+    return _cigar_consumption(cigar)[0]
 
 
 def _sam_optional_nm(fields: list[str]) -> int | None:
@@ -728,6 +781,10 @@ def _initialize_run_db(db_path: Path) -> sqlite3.Connection:
             left_screen_pass INTEGER NOT NULL,
             right_screen_pass INTEGER NOT NULL,
             blast_screen_pass INTEGER NOT NULL,
+            stage_a_tm_eligible INTEGER NOT NULL DEFAULT 1,
+            blast_required INTEGER NOT NULL DEFAULT 1,
+            blast_executed INTEGER NOT NULL DEFAULT 1,
+            screening_state TEXT NOT NULL DEFAULT 'UNKNOWN_LEGACY',
             aggregate_hit_count INTEGER NOT NULL,
             min_mismatch_count INTEGER,
             off_target_risk_flag INTEGER NOT NULL
@@ -912,7 +969,23 @@ def _initialize_run_db(db_path: Path) -> sqlite3.Connection:
             ON search_hit_raw(tool);
         """
     )
+    _ensure_columns(conn, "candidate_eval", {
+        "stage_a_tm_eligible": "INTEGER NOT NULL DEFAULT 1",
+        "blast_required": "INTEGER NOT NULL DEFAULT 1",
+        "blast_executed": "INTEGER NOT NULL DEFAULT 1",
+        "screening_state": "TEXT NOT NULL DEFAULT 'UNKNOWN_LEGACY'",
+    })
+    _ensure_columns(conn, "candidate_primer3_eval", {
+        "screening_state": "TEXT NOT NULL DEFAULT 'UNKNOWN_LEGACY'",
+    })
     return conn
+
+
+def _ensure_columns(conn: sqlite3.Connection, table: str, columns: dict[str, str]) -> None:
+    existing = {str(row[1]) for row in conn.execute(f"PRAGMA table_info({table})")}
+    for name, ddl in columns.items():
+        if name not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
 
 
 def _seed_text(row: dict[str, object], key: str, *, allow_empty: bool = False) -> str:
@@ -1438,9 +1511,13 @@ def _record_run_identity_provenance(
     run_context: dict[str, object],
 ) -> None:
     source_identity = _runtime_source_identity()
+    source_digest = _executed_source_digest()
+    optimization_flags = _optimization_flags(run_context)
     notes = {
         "run_context_keys": sorted(str(key) for key in run_context.keys()),
         "source_identity_errors": source_identity.get("capture_errors", []),
+        "executed_source_digest": source_digest,
+        "optimization_flags": optimization_flags,
         "installed_metadata_matches_source": _installed_package_version() == _read_package_version(),
         "screening_reference_intent": "genomic_nucleotide",
         "locus_on_target_approx_policy": "AUTHOR_APPROVED_RETURNED_HSP_COUNT_ONLY",
@@ -1482,6 +1559,67 @@ def _record_run_identity_provenance(
             _json_text(notes),
         ),
     )
+
+
+def _write_execution_contract(
+    output_dir: Path,
+    *,
+    run_id: str,
+    run_context: dict[str, object],
+    candidate_eval_rows: list[dict[str, object]],
+) -> Path:
+    stage_state_counts: dict[str, int] = {}
+    for row in candidate_eval_rows:
+        state = str(row.get("screening_state") or row.get("blast_screen_status") or "UNKNOWN_LEGACY")
+        stage_state_counts[state] = stage_state_counts.get(state, 0) + 1
+    identity = json.loads((output_dir / "run_identity.json").read_text())
+    payload = {
+        "schema": "SPD_EXECUTION_CONTRACT_V2",
+        "run_id": run_id,
+        "trust_boundary": (
+            "Verifies consistency among manifest-bound execution artifacts; "
+            "does not authenticate an attacker who can rewrite all artifacts and trust anchors."
+        ),
+        "request_identity": _safe_file_identity(output_dir / "run_context.json"),
+        "optimization_contract": _optimization_flags(run_context),
+        "source_identity": {
+            "schema": identity.get("source_identity_scheme"),
+            "identity_scheme": identity.get("identity_scheme"),
+            "installation_mode": identity.get("installation_mode"),
+            "git_commit": identity.get("git_commit"),
+            "git_tree": identity.get("git_tree"),
+            "git_dirty_state": identity.get("git_dirty_state"),
+            "python_executable": identity.get("python_executable"),
+            "package_version": identity.get("package_version"),
+            "package_metadata": identity.get("package_metadata"),
+            "package_digest": identity.get("package_digest"),
+            "executed_source_digest": identity.get("executed_source_digest"),
+        },
+        "stage_a_input": _safe_file_identity(output_dir / "split_probe_children.tsv"),
+        "stage_a_output": {
+            "tsv": _safe_file_identity(output_dir / "preblast_tm_first.tsv"),
+            "summary": _safe_file_identity(output_dir / "preblast_tm_first_summary.json"),
+        },
+        "blast_query_ownership": {
+            "query_fasta": _safe_file_identity(output_dir / "blast_short_shortest_screen.fasta"),
+            "decisions": _safe_file_identity(output_dir / "blast_locus_decisions.json"),
+            "raw_search_evidence": _safe_file_identity(output_dir / "raw_search_evidence.json"),
+        },
+        "candidate_screening_state": {
+            "table": "candidate_eval",
+            "allowed_states": [
+                "NOT_SCREENED_TM_INELIGIBLE",
+                "SCREENED_PASS",
+                "SCREENED_REJECT",
+                "NOT_SCREENED_OTHER",
+                "UNKNOWN_LEGACY",
+            ],
+            "counts": stage_state_counts,
+        },
+    }
+    path = output_dir / "execution_contract.json"
+    atomic_json(path, payload)
+    return path
 
 
 def _record_tool_identity_provenance(
@@ -1808,6 +1946,20 @@ def _retain_raw_search_evidence(
             "decisions": phase_decisions,
             "interpretation": "conditional_on_returned_alignments",
         }
+        if tool_name == "blastn" and isinstance(decision_payload.get("query_deduplication"), dict):
+            entry["query_deduplication"] = decision_payload["query_deduplication"]
+            derived_name = str(decision_payload.get("derived_expanded_artifact") or "")
+            if derived_name:
+                derived_path = output_dir / derived_name
+                if not derived_path.is_file():
+                    raise ValueError(f"Derived expanded BLAST artifact missing: {derived_name}")
+                entry["derived_expanded_artifact"] = derived_name
+                entry["derived_expanded_identity"] = _safe_file_identity(derived_path)
+                _record_file_manifest(
+                    conn, run_id=run_id, output_dir=output_dir,
+                    artifact_role=f"derived_expanded:{derived_name}", path=derived_path,
+                    storage_class="derived_search_evidence", retention_policy="required",
+                )
         entries.append(entry)
         _record_file_manifest(
             conn, run_id=run_id, output_dir=output_dir,
@@ -1908,7 +2060,7 @@ def _completed_run_outcome(
         result_reason = "no_candidates_met_all_selection_requirements"
 
     if requested_structure_engine == "none":
-        structure_outcome = "not_requested"
+        structure_outcome = "skipped"
         structure_reason = "structure_qc_engine_none"
     elif selected_count == 0:
         structure_outcome = "not_run"
@@ -1990,9 +2142,12 @@ def _record_candidate_trace_provenance(
         subset = subset_by_candidate.get(candidate_id, {})
         filter_decision = "accepted_for_display" if subset else "not_selected_for_display"
         reasons = []
+        screening_state = str(row.get("screening_state") or row.get("blast_screen_status") or "UNKNOWN_LEGACY")
         if int(row.get("tile_screen_pass", 0) or 0) == 0:
             reasons.append("tile_screen_reject")
-        if int(row.get("blast_screen_pass", 0) or 0) == 0:
+        if screening_state == "NOT_SCREENED_TM_INELIGIBLE":
+            reasons.append("tm_first_ineligible_not_blast_screened")
+        elif int(row.get("blast_screen_pass", 0) or 0) == 0:
             reasons.append("blast_screen_reject")
         rows.append(
             (
@@ -2009,6 +2164,10 @@ def _record_candidate_trace_provenance(
                     "left_shortest_hit_count": row.get("left_shortest_hit_count"),
                     "right_shortest_hit_count": row.get("right_shortest_hit_count"),
                     "blast_screen_pass": row.get("blast_screen_pass"),
+                    "screening_state": screening_state,
+                    "stage_a_tm_eligible": row.get("stage_a_tm_eligible"),
+                    "blast_required": row.get("blast_required"),
+                    "blast_executed": row.get("blast_executed"),
                     "policy": F5_EXACT_COMPAT_POLICY_VERSION,
                     "on_target_attribution": "ON_TARGET_UNRESOLVED",
                     "on_target_required": False,
@@ -2054,7 +2213,9 @@ def _build_candidate_eval_rows(
     child_rows: list[dict[str, object]],
     tile_screen_rows: list[dict[str, object]],
     half_screen_rows: list[dict[str, object]],
+    tm_first_rejected_candidate_ids: set[str] | None = None,
 ) -> list[dict[str, object]]:
+    tm_first_rejected_candidate_ids = set(tm_first_rejected_candidate_ids or set())
     tile_screen_by_anchor = {
         str(row["anchor_id"]): row
         for row in tile_screen_rows
@@ -2076,13 +2237,23 @@ def _build_candidate_eval_rows(
         screening_eligible = int(int(child["pass_pair"]) == 1)
         tile_hit_count = int(tile_screen["tile_hit_count"]) if tile_screen is not None else -1
         tile_screen_pass = int(tile_screen["tile_pass"]) if tile_screen is not None else 0
+        tm_first_rejected = candidate_id in tm_first_rejected_candidate_ids
 
         if screening_eligible == 1 and tile_screen is not None:
-            screening_complete = int(tile_screen_pass == 0 or (left_screen is not None and right_screen is not None))
+            screening_complete = int(
+                tile_screen_pass == 0
+                or tm_first_rejected
+                or (left_screen is not None and right_screen is not None)
+            )
         else:
             screening_complete = 0
 
-        if left_screen is None:
+        if tm_first_rejected:
+            left_safe_max_len = 0
+            left_shortest_hit_count = -1
+            left_longest_hit_count = -1
+            left_screen_pass = 0
+        elif left_screen is None:
             left_safe_max_len = 0
             left_shortest_hit_count = -1
             left_longest_hit_count = -1
@@ -2098,7 +2269,12 @@ def _build_candidate_eval_rows(
                     raise ValueError(f"Missing left BLAST decision for {candidate_id}")
                 left_screen_pass = int(decision is not None and decision["decision"] == "PASS")
 
-        if right_screen is None:
+        if tm_first_rejected:
+            right_safe_max_len = 0
+            right_shortest_hit_count = -1
+            right_longest_hit_count = -1
+            right_screen_pass = 0
+        elif right_screen is None:
             right_safe_max_len = 0
             right_shortest_hit_count = -1
             right_longest_hit_count = -1
@@ -2123,7 +2299,19 @@ def _build_candidate_eval_rows(
 
         min_mismatch_count = None
 
-        if screening_complete == 1:
+        blast_screen_status = "NOT_SCREENED_TM_INELIGIBLE" if tm_first_rejected else (
+            "SCREENED_PASS" if blast_screen_pass == 1 else (
+                "SCREENED_REJECT" if screening_complete == 1 else "NOT_SCREENED_OTHER"
+            )
+        )
+        stage_a_tm_eligible = 0 if tm_first_rejected else 1
+        blast_required = 0 if tm_first_rejected else int(screening_eligible == 1 and tile_screen_pass == 1)
+        blast_executed = 0 if tm_first_rejected else int(screening_complete == 1)
+
+        if tm_first_rejected:
+            aggregate_hit_count = max(tile_hit_count, 0)
+            off_target_risk_flag = 0
+        elif screening_complete == 1:
             aggregate_hit_count = max(tile_hit_count, 0) + (0 if blast_screen_pass == 1 else 1)
             off_target_risk_flag = 1 if (tile_screen_pass == 0 or blast_screen_pass == 0) else 0
         else:
@@ -2153,6 +2341,11 @@ def _build_candidate_eval_rows(
                 "left_screen_pass": left_screen_pass,
                 "right_screen_pass": right_screen_pass,
                 "blast_screen_pass": blast_screen_pass,
+                "blast_screen_status": blast_screen_status,
+                "screening_state": blast_screen_status,
+                "stage_a_tm_eligible": stage_a_tm_eligible,
+                "blast_required": blast_required,
+                "blast_executed": blast_executed,
                 "aggregate_hit_count": aggregate_hit_count,
                 "min_mismatch_count": min_mismatch_count,
                 "off_target_risk_flag": off_target_risk_flag,
@@ -2179,14 +2372,33 @@ def _insert_candidate_eval_rows(
     *,
     standalone: bool = False,
 ) -> None:
-    for row in eval_rows:
+    normalized_rows = [dict(row) for row in eval_rows]
+    for row in normalized_rows:
+        if "screening_state" not in row:
+            if row.get("blast_screen_status") == "NOT_SCREENED_TM_INELIGIBLE":
+                row["screening_state"] = "NOT_SCREENED_TM_INELIGIBLE"
+            elif row.get("screening_complete") == 1:
+                row["screening_state"] = "SCREENED_PASS" if row.get("blast_screen_pass") == 1 else "SCREENED_REJECT"
+            elif row.get("screening_complete") == 0:
+                row["screening_state"] = "NOT_SCREENED_OTHER"
+            else:
+                row["screening_state"] = "UNKNOWN_LEGACY"
+        row.setdefault("blast_screen_status", row["screening_state"])
+        row.setdefault("stage_a_tm_eligible", 0 if row["screening_state"] == "NOT_SCREENED_TM_INELIGIBLE" else 1)
+        row.setdefault(
+            "blast_required",
+            0 if row["screening_state"] == "NOT_SCREENED_TM_INELIGIBLE"
+            else int(row.get("screening_eligible") == 1 and row.get("tile_screen_pass") == 1),
+        )
+        row.setdefault("blast_executed", 0 if row["screening_state"] == "NOT_SCREENED_TM_INELIGIBLE" else int(row.get("screening_complete") == 1))
         _writer_text(row, 'candidate_id', 'target_id', 'anchor_id')
         _writer_identity(conn, row, candidate=True, standalone=standalone)
         for key in ('left_len_nt', 'right_len_nt'):
             _writer_int(row, key, minimum=1)
         for key in ('pass_cheap', 'pass_pair', 'screening_eligible', 'screening_complete',
                     'tile_screen_pass', 'left_screen_pass', 'right_screen_pass',
-                    'blast_screen_pass', 'off_target_risk_flag'):
+                    'blast_screen_pass', 'stage_a_tm_eligible', 'blast_required',
+                    'blast_executed', 'off_target_risk_flag'):
             _writer_int(row, key, maximum=1)
         for key in ('bowtie_hit_count', 'bowtie_full_length_hit_count',
                     'left_safe_max_len_nt', 'right_safe_max_len_nt', 'aggregate_hit_count'):
@@ -2203,7 +2415,13 @@ def _insert_candidate_eval_rows(
             raise ValueError('Inconsistent candidate BLAST decision')
         aggregate = row['bowtie_hit_count']
         risk = 0
-        if row['screening_complete']:
+        state = str(row.get("screening_state") or row.get("blast_screen_status") or "UNKNOWN_LEGACY")
+        if state not in {"NOT_SCREENED_TM_INELIGIBLE", "SCREENED_PASS", "SCREENED_REJECT", "NOT_SCREENED_OTHER", "UNKNOWN_LEGACY"}:
+            raise ValueError(f"Invalid candidate screening state: {state}")
+        if row.get('blast_screen_status') == "NOT_SCREENED_TM_INELIGIBLE":
+            aggregate = row['bowtie_hit_count']
+            risk = 0
+        elif row['screening_complete']:
             aggregate += int(row['blast_screen_pass'] == 0)
             risk = int(row['tile_screen_pass'] == 0 or row['blast_screen_pass'] == 0)
         if (row['bowtie_full_length_hit_count'] != row['bowtie_hit_count']
@@ -2234,11 +2452,15 @@ def _insert_candidate_eval_rows(
             left_screen_pass,
             right_screen_pass,
             blast_screen_pass,
+            stage_a_tm_eligible,
+            blast_required,
+            blast_executed,
+            screening_state,
             aggregate_hit_count,
             min_mismatch_count,
             off_target_risk_flag
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
             (
@@ -2263,11 +2485,15 @@ def _insert_candidate_eval_rows(
                 row["left_screen_pass"],
                 row["right_screen_pass"],
                 row["blast_screen_pass"],
+                row["stage_a_tm_eligible"],
+                row["blast_required"],
+                row["blast_executed"],
+                row.get("screening_state", row.get("blast_screen_status", "UNKNOWN_LEGACY")),
                 row["aggregate_hit_count"],
                 row["min_mismatch_count"],
                 row["off_target_risk_flag"],
             )
-            for row in eval_rows
+            for row in normalized_rows
         ],
     )
 
@@ -2298,6 +2524,11 @@ def _write_candidate_eval_tsv(path: Path, eval_rows: list[dict[str, object]]) ->
                 "left_screen_pass",
                 "right_screen_pass",
                 "blast_screen_pass",
+                "blast_screen_status",
+                "stage_a_tm_eligible",
+                "blast_required",
+                "blast_executed",
+                "screening_state",
                 "aggregate_hit_count",
                 "min_mismatch_count",
                 "off_target_risk_flag",
@@ -2326,6 +2557,11 @@ def _write_candidate_eval_tsv(path: Path, eval_rows: list[dict[str, object]]) ->
                     row["left_screen_pass"],
                     row["right_screen_pass"],
                     row["blast_screen_pass"],
+                    row.get("blast_screen_status", "UNKNOWN_LEGACY"),
+                    row.get("stage_a_tm_eligible", ""),
+                    row.get("blast_required", ""),
+                    row.get("blast_executed", ""),
+                    row.get("screening_state", row.get("blast_screen_status", "UNKNOWN_LEGACY")),
                     row["aggregate_hit_count"],
                     row["min_mismatch_count"],
                     row["off_target_risk_flag"],
@@ -2444,6 +2680,7 @@ def _run_primer3_boulder_records(
     primer3_executable: str,
     records: list[dict[str, str]],
     chunk_size: int = 250,
+    capture: bool = True,
 ) -> dict[str, dict[str, str]]:
     results: dict[str, dict[str, str]] = {}
     if not records:
@@ -2457,13 +2694,8 @@ def _run_primer3_boulder_records(
                 payload_lines.append(f"{key}={value}")
             payload_lines.append("=")
         payload = "\n".join(payload_lines) + "\n"
-        completed = run_recorded(
-            [primer3_executable],
-            input=payload,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        runner = run_recorded if capture else run_owned
+        completed = runner([primer3_executable], input=payload, capture_output=True, text=True, check=False)
         if completed.returncode != 0:
             raise RuntimeError(
                 f"primer3_core failed with returncode={completed.returncode}: {str(completed.stderr or '').strip()}"
@@ -2560,8 +2792,14 @@ def _build_candidate_primer3_rows(
             "anchor_id": str(eval_row["anchor_id"]),
             "pair_scope": "within_candidate_only",
             "screen_pass": screen_pass,
+            "screening_state": str(eval_row.get("screening_state") or eval_row.get("blast_screen_status") or "UNKNOWN_LEGACY"),
             "eval_status": "skipped_screen_fail",
-            "eval_message": "Skipped Primer3 because candidate failed blast_screen_pass.",
+            "eval_message": (
+                "Skipped Primer3 because candidate was Tm-ineligible before BLAST screening."
+                if str(eval_row.get("screening_state") or eval_row.get("blast_screen_status") or "")
+                == "NOT_SCREENED_TM_INELIGIBLE"
+                else "Skipped Primer3 because candidate failed specificity screening."
+            ),
             "primer3_profile_id": primer3_profile_id,
             "adaptor_5p_asset_id": adaptor_5p_id,
             "adaptor_3p_asset_id": adaptor_3p_id,
@@ -2831,9 +3069,9 @@ def _insert_candidate_primer3_rows(conn: sqlite3.Connection, rows: list[dict[str
 
 
 def _insert_candidate_primer3_values(conn, rows):
-    conn.executemany(
-        """
-        INSERT INTO candidate_primer3_eval (
+    columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(candidate_primer3_eval)")}
+    has_screening_state = "screening_state" in columns
+    column_sql = """
             candidate_id,
             target_id,
             anchor_id,
@@ -2861,11 +3099,22 @@ def _insert_candidate_primer3_values(conn, rows):
             primer3_penalty,
             primer3_metrics_valid,
             primer3_tm_valid
+    """
+    placeholders = "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?"
+    if has_screening_state:
+        column_sql += ",\n            screening_state"
+        placeholders += ", ?"
+    conn.executemany(
+        f"""
+        INSERT INTO candidate_primer3_eval (
+            {column_sql}
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ({placeholders})
         """,
         [
-            (
+            tuple(
+                list(
+                    (
                 row["candidate_id"], row["target_id"], row["anchor_id"], row["pair_scope"], row["screen_pass"],
                 row["eval_status"], row["eval_message"], row["primer3_profile_id"], row["adaptor_5p_asset_id"], row["adaptor_3p_asset_id"],
                 row["left_probe_seq"], row["right_probe_seq"], row["left_augmented_seq"], row["right_augmented_seq"],
@@ -2874,6 +3123,9 @@ def _insert_candidate_primer3_values(conn, rows):
                 row["primer3_penalty"],
                 row.get("primer3_metrics_valid"),
                 row.get("primer3_tm_valid"),
+                    )
+                )
+                + ([row.get("screening_state", "UNKNOWN_LEGACY")] if has_screening_state else [])
             )
             for row in rows
         ],
@@ -2996,7 +3248,7 @@ def _update_candidate_score_structure_result(
 ) -> None:
     """[P314B/P314D/P317-2] Records the outcome of the post-selection
     structure QC attempt for one candidate. `structure_status` must be one
-    of "completed" or "engine_failed" (callers never call this for
+    of "completed", "engine_failed", or "skipped" (callers never call this for
     "not_requested" -- that's the row's value from insertion and is left
     alone). On engine_failed, structure_component_score/
     structure_adjusted_score are left NULL -- callers must NOT pass a
@@ -3010,7 +3262,7 @@ def _update_candidate_score_structure_result(
     """
     if not isinstance(candidate_id, str) or not candidate_id.strip():
         raise ScientificScoreError("Missing structure score candidate_id")
-    if structure_status not in ("completed", "engine_failed"):
+    if structure_status not in ("completed", "engine_failed", "skipped"):
         raise ScientificScoreError("Invalid structure update status")
     values = {"structure_component_score": structure_component_score,
               "structure_adjusted_score": structure_adjusted_score}
@@ -3018,7 +3270,7 @@ def _update_candidate_score_structure_result(
         if structure_status == "completed":
             _require_selected_number(values, key, minimum=0, maximum=maximum)
         elif values[key] is not None:
-            raise ScientificScoreError("Failed structure QC must have NULL structure scores")
+            raise ScientificScoreError("Unperformed structure QC must have NULL structure scores")
     if component_weights_json is not None:
         cursor = conn.execute(
             """
@@ -3209,6 +3461,290 @@ def _rank_tm_candidates(
         allowed_keys.add(candidate_key)
         rank_map[candidate_key] = rank_idx
     return allowed_keys, rank_map
+
+
+def _tm_first_reject_reason(
+    *,
+    left_tm: object,
+    right_tm: object,
+    tm_min: float | None,
+    tm_max: float | None,
+) -> str | None:
+    """Conservative pre-BLAST Tm predicate for experimental evaluation.
+
+    Only finite Primer3 Tm values outside an explicitly configured inclusive
+    range are prunable. Missing, non-numeric, or non-finite values return None
+    so the caller falls through to the existing full pipeline.
+    """
+    if tm_min is None or tm_max is None:
+        return None
+    try:
+        minimum = float(tm_min)
+        maximum = float(tm_max)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(minimum) or not math.isfinite(maximum) or minimum > maximum:
+        return None
+
+    values: list[tuple[str, float]] = []
+    for label, value in (("left", left_tm), ("right", right_tm)):
+        if not _is_valid_primer3_metric(value):
+            return None
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(numeric):
+            return None
+        values.append((label, numeric))
+
+    rejected = [label for label, value in values if value < minimum or value > maximum]
+    if not rejected:
+        return None
+    return "tm_first_" + "_".join(rejected) + "_out_of_range"
+
+
+def _experimental_tm_first_enabled(run_context: dict[str, object] | None = None) -> bool:
+    return bool(_optimization_flags(run_context)["tm_first_preblast"])
+
+
+def _primer3_direct_tm_settings(primer3_cfg: dict[str, float | None]) -> dict[str, object]:
+    tm_formula = primer3_cfg.get("tm_formula", PRIMER3_CHEMISTRY["tm_formula"])
+    salt_corrections = primer3_cfg.get("salt_corrections", PRIMER3_CHEMISTRY["salt_corrections"])
+    if int(tm_formula) != 1 or int(salt_corrections) != 1:
+        raise ValueError(
+            "Stage A direct Tm is only qualified for Primer3 tm_formula=1 and salt_corrections=1."
+        )
+    return {
+        "mv_conc": float(primer3_cfg.get("salt_monovalent_mM", PRIMER3_CHEMISTRY["salt_monovalent_mM"])),
+        "dv_conc": float(primer3_cfg.get("salt_divalent_mM", PRIMER3_CHEMISTRY["salt_divalent_mM"])),
+        "dntp_conc": float(primer3_cfg.get("dntp_mM", PRIMER3_CHEMISTRY["dntp_mM"])),
+        "dna_conc": float(primer3_cfg.get("dna_concentration_nM", PRIMER3_CHEMISTRY["dna_concentration_nM"])),
+        "tm_method": "santalucia",
+        "salt_corrections_method": "santalucia",
+    }
+
+
+def _primer3_python_version() -> str:
+    try:
+        return importlib.metadata.version("primer3-py")
+    except importlib.metadata.PackageNotFoundError:
+        return "UNKNOWN"
+
+
+def _calculate_direct_arm_tms(
+    sequences: set[str],
+    primer3_cfg: dict[str, float | None],
+) -> tuple[dict[str, float | None], dict[str, str], dict[str, object]]:
+    settings = _primer3_direct_tm_settings(primer3_cfg)
+    try:
+        import primer3  # type: ignore[import-not-found]
+    except Exception as exc:
+        raise RuntimeError(
+            "primer3-py is required in the active Split Probe Designer Python environment "
+            "for experimental Stage A direct Tm calculation. Install the declared "
+            "primer3-py>=2.3,<3 dependency or disable tm_first_preblast."
+        ) from exc
+
+    tms: dict[str, float | None] = {}
+    errors: dict[str, str] = {}
+    for seq in sorted(sequences):
+        try:
+            value = primer3.calc_tm(seq, **settings)
+        except Exception as exc:
+            tms[seq] = None
+            errors[seq] = f"{type(exc).__name__}: {exc}"
+            continue
+        tms[seq] = float(value)
+
+    metadata = {
+        "primer3_py_version": _primer3_python_version(),
+        "settings": settings,
+        "unique_arm_sequence_count": len(sequences),
+        "tm_error_count": len(errors),
+        "direct_tm_runner": sys.executable,
+    }
+    return tms, errors, metadata
+
+
+def _build_preblast_tm_first_rows(
+    *,
+    run_context: dict[str, object],
+    child_rows: list[dict[str, object]],
+    tile_pass_anchor_ids: set[str],
+    emit,
+) -> tuple[list[dict[str, object]], dict[str, object]]:
+    """Stage-A experimental direct target-arm Tm screen.
+
+    This gate uses Primer3's direct sequence Tm API on target-binding arm
+    sequences only. Full Primer3 pair/structure evaluation remains downstream
+    after BLAST. A candidate is rejected only when both arm Tm values are valid
+    finite numbers and at least one is definitely outside the configured
+    inclusive range; any calculation error or invalid value falls through.
+    """
+    enabled = _experimental_tm_first_enabled(run_context)
+    primer3_cfg = _primer3_cfg_from_run_context(run_context)
+    tm_min = primer3_cfg.get("tm_min")
+    tm_max = primer3_cfg.get("tm_max")
+    candidate_rows = [
+        row
+        for row in child_rows
+        if int(row.get("pass_pair", 0) or 0) == 1 and str(row.get("anchor_id") or "") in tile_pass_anchor_ids
+    ]
+    summary: dict[str, object] = {
+        "enabled": enabled,
+        "policy": "CONSERVATIVE_PRIMER3_ARM_TM_V1" if enabled else "DISABLED_EXPERIMENTAL_BASELINE",
+        "tm_min": tm_min,
+        "tm_max": tm_max,
+        "candidate_count": len(candidate_rows),
+        "primer3_record_count": 0,
+        "direct_tm_arm_sequence_count": 0,
+        "direct_tm_error_count": 0,
+        "rejected_count": 0,
+        "fallthrough_count": len(candidate_rows),
+        "ambiguous_count": 0,
+        "missing_result_count": 0,
+        "primer3_error_count": 0,
+        "invalid_or_missing_tm_count": 0,
+        "rejected_candidate_ids": [],
+    }
+    if not enabled or not candidate_rows:
+        return [], summary
+
+    arm_sequences = {
+        str(row.get(key) or "")
+        for row in candidate_rows
+        for key in ("left_seq", "right_seq")
+        if str(row.get(key) or "")
+    }
+    arm_tms, arm_errors, direct_tm_metadata = _calculate_direct_arm_tms(arm_sequences, primer3_cfg)
+    summary.update(direct_tm_metadata)
+    summary["direct_tm_arm_sequence_count"] = direct_tm_metadata["unique_arm_sequence_count"]
+    summary["direct_tm_error_count"] = direct_tm_metadata["tm_error_count"]
+    emit(
+        "[design-run][tm-first] "
+        f"direct_tm_arm_sequence_count={summary['direct_tm_arm_sequence_count']} "
+        f"direct_tm_error_count={summary['direct_tm_error_count']}"
+    )
+
+    rows: list[dict[str, object]] = []
+    rejected_ids: list[str] = []
+    ambiguous_count = 0
+    missing_result_count = 0
+    primer3_error_count = 0
+    invalid_or_missing_tm_count = 0
+
+    for child in candidate_rows:
+        candidate_id = str(child["candidate_id"])
+        left_tm: float | None = None
+        right_tm: float | None = None
+        decision = "FALLTHROUGH"
+        reason = "tm_first_not_rejected"
+        primer3_error = ""
+        warning = ""
+        left_seq = str(child.get("left_seq") or "")
+        right_seq = str(child.get("right_seq") or "")
+        left_tm = arm_tms.get(left_seq)
+        right_tm = arm_tms.get(right_seq)
+        left_error = arm_errors.get(left_seq, "")
+        right_error = arm_errors.get(right_seq, "")
+
+        if not left_seq or not right_seq:
+            decision = "FALLTHROUGH_AMBIGUOUS"
+            reason = "missing_arm_sequence"
+            missing_result_count += 1
+            ambiguous_count += 1
+        elif left_error or right_error:
+            decision = "FALLTHROUGH_AMBIGUOUS"
+            reason = "direct_tm_error"
+            primer3_error = "; ".join(part for part in (left_error, right_error) if part)
+            primer3_error_count += 1
+            ambiguous_count += 1
+        elif not (_is_valid_primer3_metric(left_tm) and _is_valid_primer3_metric(right_tm)):
+            decision = "FALLTHROUGH_AMBIGUOUS"
+            reason = "invalid_or_missing_direct_tm"
+            invalid_or_missing_tm_count += 1
+            ambiguous_count += 1
+        else:
+            reject_reason = _tm_first_reject_reason(
+                left_tm=left_tm,
+                right_tm=right_tm,
+                tm_min=tm_min,
+                tm_max=tm_max,
+            )
+            if reject_reason is not None:
+                decision = "REJECT"
+                reason = reject_reason
+                rejected_ids.append(candidate_id)
+
+        rows.append(
+            {
+                "candidate_id": candidate_id,
+                "target_id": str(child["target_id"]),
+                "anchor_id": str(child["anchor_id"]),
+                "left_len_nt": int(child["left_len_nt"]),
+                "right_len_nt": int(child["right_len_nt"]),
+                "left_tm": left_tm,
+                "right_tm": right_tm,
+                "decision": decision,
+                "reason": reason,
+                "primer3_error": primer3_error,
+                "primer3_warning": warning,
+            }
+        )
+
+    summary.update(
+        {
+            "rejected_count": len(rejected_ids),
+            "fallthrough_count": len(candidate_rows) - len(rejected_ids),
+            "ambiguous_count": ambiguous_count,
+            "missing_result_count": missing_result_count,
+            "primer3_error_count": primer3_error_count,
+            "invalid_or_missing_tm_count": invalid_or_missing_tm_count,
+            "rejected_candidate_ids": rejected_ids,
+        }
+    )
+    emit(
+        f"[design-run][tm-first] rejected_count={len(rejected_ids)} "
+        f"fallthrough_count={summary['fallthrough_count']} ambiguous_count={ambiguous_count}"
+    )
+    return rows, summary
+
+
+def _write_preblast_tm_first_tsv(path: Path, rows: list[dict[str, object]]) -> None:
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh, delimiter="\t")
+        writer.writerow(
+            [
+                "candidate_id",
+                "target_id",
+                "anchor_id",
+                "left_len_nt",
+                "right_len_nt",
+                "left_tm",
+                "right_tm",
+                "decision",
+                "reason",
+                "primer3_error",
+                "primer3_warning",
+            ]
+        )
+        for row in rows:
+            writer.writerow(
+                [
+                    row["candidate_id"],
+                    row["target_id"],
+                    row["anchor_id"],
+                    row["left_len_nt"],
+                    row["right_len_nt"],
+                    row["left_tm"],
+                    row["right_tm"],
+                    row["decision"],
+                    row["reason"],
+                    row["primer3_error"],
+                    row["primer3_warning"],
+                ]
+            )
 
 
 def _apply_tm_filters_and_preference(
@@ -3426,7 +3962,8 @@ def _select_qc_candidate_subset(
     their rank_index/Rank.
     """
     child_by_id = {str(row["candidate_id"]): row for row in child_rows}
-    subset_limit = _resolve_subset_candidate_limit(run_context)
+    from .structure_selection import enabled as structure_aware_enabled
+    subset_limit = None if structure_aware_enabled(run_context) else _resolve_subset_candidate_limit(run_context)
     score_cfg = _score_contract_config(run_context)
     primer3_cfg = _primer3_cfg_from_run_context(run_context)
     candidate_gen_cfg = _candidate_generation_config(run_context)
@@ -3558,7 +4095,7 @@ def _select_qc_candidate_subset(
         )
     )
 
-    if subset_limit > 0:
+    if subset_limit is not None and subset_limit > 0:
         selected_rows = dp_selected_rows[:subset_limit]
     else:
         selected_rows = dp_selected_rows
@@ -3852,6 +4389,96 @@ def _write_fasta_records(path: Path, records: list[tuple[str, str]]) -> None:
             fh.write(f">{record_id}\n{seq}\n")
 
 
+def _deduplicate_exact_blast_query_records(
+    records: list[tuple[str, str]],
+) -> tuple[list[tuple[str, str]], dict[str, str], dict[str, object]]:
+    """Return exact-sequence representatives while preserving query identities.
+
+    This is intentionally sequence-exact only. It does not collapse reverse
+    complements, prefixes, or percentage-equivalent queries, because BLAST locus
+    decisions are assessed per query under the configured returned-HSP policy.
+    """
+    unique_records: list[tuple[str, str]] = []
+    representative_by_sequence: dict[str, str] = {}
+    representative_by_query: dict[str, str] = {}
+    duplicate_query_count = 0
+
+    for query_id, sequence in records:
+        query = str(query_id)
+        seq = str(sequence)
+        representative = representative_by_sequence.get(seq)
+        if representative is None:
+            representative_by_sequence[seq] = query
+            representative = query
+            unique_records.append((query, seq))
+        else:
+            duplicate_query_count += 1
+        representative_by_query[query] = representative
+
+    summary = {
+        "policy": "EXACT_SEQUENCE_ONLY_V1",
+        "input_query_count": len(records),
+        "unique_query_count": len(unique_records),
+        "duplicate_query_count": duplicate_query_count,
+        "deduplicated": duplicate_query_count > 0,
+        "sequence_by_query": {str(query): str(sequence) for query, sequence in records},
+    }
+    return unique_records, representative_by_query, summary
+
+
+def _experimental_blast_dedup_enabled(
+    run_context: dict[str, object] | None = None,
+    *,
+    isolated_development_baseline: bool = False,
+) -> bool:
+    flags = _development_baseline_optimization_flags() if isolated_development_baseline else _optimization_flags(run_context)
+    return bool(flags["blast_query_dedup"])
+
+
+def _expand_blast_hits_to_deduplicated_queries(
+    hits: list[dict[str, object]],
+    representative_by_query: dict[str, str],
+) -> list[dict[str, object]]:
+    aliases_by_representative: dict[str, list[str]] = {}
+    for query, representative in representative_by_query.items():
+        aliases_by_representative.setdefault(str(representative), []).append(str(query))
+
+    expanded: list[dict[str, object]] = []
+    for hit in hits:
+        representative = str(hit["target_id"])
+        aliases = aliases_by_representative.get(representative)
+        if aliases is None:
+            raise ValueError(f"Unexpected BLAST representative query: {representative}")
+        for query in aliases:
+            clone = dict(hit)
+            clone["target_id"] = query
+            expanded.append(clone)
+    return expanded
+
+
+def _write_blast_hits_raw_tsv(path: Path, hits: list[dict[str, object]]) -> None:
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
+        for row in hits:
+            writer.writerow(
+                [
+                    row["target_id"],
+                    row["reference_name"],
+                    row["start_1based"],
+                    row["end_1based"],
+                    row["strand"],
+                    row["alignment_length"],
+                    row["percent_identity"],
+                    row["mismatch_count"],
+                    row["gapopen_count"],
+                    row["query_start_1based"],
+                    row["query_end_1based"],
+                    row["evalue"],
+                    row["bitscore"],
+                ]
+            )
+
+
 # [P0051] begin
 def _is_full_length_exact_half_screen_hit(row: dict[str, object]) -> bool:
     query_id = str(row.get("target_id", "") or "")
@@ -4087,6 +4714,8 @@ def _representative_blast_screen(
     blast_defaults: dict[str, object],
     output_dir: Path,
     half_screen_rows: list[dict[str, object]],
+    run_context: dict[str, object] | None = None,
+    isolated_development_baseline: bool = False,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]], dict[str, object]]:
     # Every nested arm length is assessed directly; percentage gates are not monotone.
     records = [
@@ -4094,12 +4723,30 @@ def _representative_blast_screen(
         for row in half_screen_rows
         for length, sequence in sorted(row["length_to_seq"].items())
     ]
+    unique_records, representative_by_query, dedup_summary = _deduplicate_exact_blast_query_records(records)
+    if not _experimental_blast_dedup_enabled(
+        run_context,
+        isolated_development_baseline=isolated_development_baseline,
+    ):
+        unique_records = list(records)
+        representative_by_query = {query: query for query, _sequence in records}
+        dedup_summary = {
+            "policy": "DISABLED_EXPERIMENTAL_BASELINE",
+            "input_query_count": len(records),
+            "unique_query_count": len(records),
+            "duplicate_query_count": 0,
+            "deduplicated": False,
+            "sequence_by_query": {str(query): str(sequence) for query, sequence in records},
+        }
     query_path = output_dir / "blast_short_shortest_screen.fasta"
     raw_path = output_dir / "blast_short_shortest_raw.tsv"
+    expanded_path = output_dir / "blast_short_shortest_expanded.tsv"
     stderr_path = output_dir / "blast_short_shortest_stderr.log"
-    _write_fasta_records(query_path, records)
+    _write_fasta_records(query_path, unique_records)
     command = []
-    if records:
+    derived_expanded_artifact = ""
+    representative_parse_summary: dict[str, object] | None = None
+    if unique_records:
         completed = _run_blast_short(
             blastn_executable=blastn_executable, blast_db_prefix=blast_db_prefix,
             targets_fasta=query_path, out_path=raw_path, stderr_path=stderr_path,
@@ -4111,9 +4758,23 @@ def _representative_blast_screen(
         hits, parse_summary = _parse_blast_hits_tsv(raw_path)
     else:
         _write_text(raw_path, "")
+        _write_text(expanded_path, "")
         _write_text(stderr_path, "")
         hits, parse_summary = [], {"total_hits": 0}
-    decisions = assess_blast_loci(hits, {query: len(seq) for query, seq in records}, blast_defaults)
+    expanded_hits = _expand_blast_hits_to_deduplicated_queries(hits, representative_by_query)
+    if dedup_summary["deduplicated"]:
+        representative_parse_summary = parse_summary
+        derived_expanded_artifact = expanded_path.name
+        _write_blast_hits_raw_tsv(expanded_path, expanded_hits)
+        parse_summary = {
+            **parse_summary,
+            "total_hits": len(expanded_hits),
+            "representative_total_hits": len(hits),
+            "parser_policy": parse_summary.get("parser_policy", "strict_13_field_outfmt6_v1"),
+        }
+    elif not expanded_path.exists():
+        _write_blast_hits_raw_tsv(expanded_path, expanded_hits)
+    decisions = assess_blast_loci(expanded_hits, {query: len(seq) for query, seq in records}, blast_defaults)
     evidence = {
         "policy_version": BLAST_LOCUS_POLICY_VERSION,
         "effective_settings": blast_locus_settings(blast_defaults),
@@ -4121,6 +4782,12 @@ def _representative_blast_screen(
         "tool_identity": _tool_version_capture(blastn_executable, ["-version"]),
         "raw_artifact": raw_path.name, "raw_sha256": _file_sha256(raw_path),
         "raw_retention_status": "PERSISTED", "queries": decisions,
+        "query_deduplication": {
+            **dedup_summary,
+            "representative_by_query": representative_by_query,
+        },
+        "derived_expanded_artifact": derived_expanded_artifact,
+        "derived_expanded_sha256": _file_sha256(expanded_path) if derived_expanded_artifact else "",
         "legacy_max_hsps_ignored": blast_defaults.get("max_hsps", 1),
         "subject_report_limit": BLAST_SUBJECT_REPORT_LIMIT,
         "on_target_assigned": False,
@@ -4143,19 +4810,26 @@ def _representative_blast_screen(
         row["backoff_test_count"] = 0
         row["screening_stage"] = "direct_all_lengths"
         row["screening_status"] = "direct_assessed"
-    combined = _build_half_screen_blast_hit_rows(hits=hits, screen_stage="direct_all_lengths")
+    combined = _build_half_screen_blast_hit_rows(hits=expanded_hits, screen_stage="direct_all_lengths")
     _write_half_screen_blast_hits_tsv(output_dir / "blast_short_hits.tsv", combined)
     _write_half_blast_screen_tsv(output_dir / "half_blast_screen.tsv", half_screen_rows)
     summary = {
         "half_group_count": len(half_screen_rows), "query_count": len(decisions),
+        "unique_blast_query_count": len(unique_records),
+        "duplicate_blast_query_count": int(dedup_summary["duplicate_query_count"]),
         "combined_hit_row_count": len(combined), "f5_policy_version": BLAST_LOCUS_POLICY_VERSION,
         "effective_settings": blast_locus_settings(blast_defaults),
         "on_target_attribution": "NOT_REQUIRED_NOT_ASSIGNED",
+        "query_deduplication": dedup_summary,
         "decision_evidence": "blast_locus_decisions.json",
         "stage_evidence": [{"stage": "direct_all_lengths", "command": command,
                             "raw_artifact": raw_path.name, "parsed_row_count": len(hits),
+                            "parsed_replay_row_count": len(expanded_hits),
+                            "derived_expanded_artifact": derived_expanded_artifact,
+                            "derived_expanded_sha256": _file_sha256(expanded_path) if derived_expanded_artifact else "",
+                            "representative_parse_summary": representative_parse_summary,
                             "parse_summary": parse_summary}],
-        "artifacts": [query_path.name, raw_path.name, stderr_path.name, "blast_short_hits.tsv",
+        "artifacts": [query_path.name, raw_path.name, stderr_path.name, expanded_path.name, "blast_short_hits.tsv",
                       "half_blast_screen.tsv", "blast_locus_decisions.json"],
     }
     return half_screen_rows, combined, summary
@@ -4481,15 +5155,9 @@ def _score_contract_config(run_context: dict) -> dict[str, object]:
         or "empirical_multi_run_p95_v1"
     )
 
-    # [P314A-5] structure_score_reference replaces the confusing
-    # "reject_threshold" framing: this value has never been a hard-reject
-    # boundary (confirmed by audit -- is_rejected_by_self_structure is
-    # write-only) and, per P314B, structure quality only ever runs on
-    # already-selected candidates, so it cannot act as a selection-time
-    # reject boundary even in principle. It is purely the quality-ceiling
-    # used to normalize structure_component_score. The legacy
-    # "structure_reject_threshold" key is still honored as a fallback so
-    # old run_context.json / presets keep working.
+    # structure_score_reference remains the legacy post-selection quality
+    # ceiling, and is also the R5 structure-aware selection reject boundary.
+    # The legacy key is still honored so old snapshots retain their value.
     structure_score_reference = scoring.get("structure_score_reference")
     if structure_score_reference is None:
         structure_score_reference = scoring.get("structure_reject_threshold", 8.0)
@@ -4545,7 +5213,7 @@ def _validate_candidate_score(row):
         if eligible or row.get(key) is not None:
             _require_selected_number(row, key, minimum=0, maximum=1)
     status = row.get("structure_status", "not_requested")
-    if status not in ("not_requested", "completed", "engine_failed"):
+    if status not in ("not_requested", "completed", "engine_failed", "skipped"):
         raise ScientificScoreError("Invalid structure_status")
     for key, maximum in (("structure_component_score", 1), ("structure_adjusted_score", 100)):
         if row.get(key) is not None:
@@ -5282,7 +5950,7 @@ def _execute_search(command: list[str], raw_path: Path, stderr_path: Path) -> su
                "run_context": "run_context.json", "reference_source": "command"}
     atomic_json(journal, payload)
     try:
-        completed = subprocess.run(command, capture_output=True, text=True, check=False)
+        completed = run_owned(command, capture_output=True, text=True, check=False)
     except OSError as exc:
         payload.update(status="UNAVAILABLE", error=str(exc))
         atomic_json(journal, payload)
@@ -5502,15 +6170,40 @@ def _parse_bowtie2_sam(sam_path: Path) -> tuple[list[dict[str, object]], dict[st
             cigar = fields[5]
             seq = fields[9] if len(fields) > 9 else ""
             query_length = len(seq) if seq != "*" else 0
-            query_consumed_length = _cigar_query_consumed(cigar)
             mismatch_count = _sam_optional_nm(fields)
 
-            if rname == "*" or (flag & 4):
+            # SAM v1.6 section 1.4: validate mandatory field domains before
+            # interpreting 0x4. Reserved FLAG bits are ignored, not rejected.
+            # An unmapped read may retain its mate's reference/coordinate.
+            reference_name = r'[0-9A-Za-z!#$%&+./:;?@^_|~-][0-9A-Za-z!#$%&*+./:;=?@^_|~-]*'
+            if (not re.fullmatch(r'[!-?A-~]{1,254}', qname)
+                    or not 0 <= flag <= 65535
+                    or not 0 <= pos_1based <= 2147483647
+                    or not 0 <= mapq <= 255
+                    or not 0 <= int(fields[7]) <= 2147483647
+                    or not -2147483647 <= int(fields[8]) <= 2147483647
+                    or not re.fullmatch(r'\*|' + reference_name, rname)
+                    or not re.fullmatch(r'\*|=|' + reference_name, fields[6])
+                    or not re.fullmatch(r'\*|(?:[0-9]+[MIDNSHP=X])+', cigar)
+                    or not re.fullmatch(r'\*|[A-Za-z=.]+', seq)
+                    or not re.fullmatch(r'[!-~]+', fields[10])
+                    or (fields[10] != '*' and (seq == '*' or len(fields[10]) != query_length))):
+                raise ValueError(f'Malformed SAM mandatory field at line {line_number}')
+            if flag & 4:
                 continue
-
+            # Bowtie2 hit evidence needs a usable location when 0x4 is unset.
+            if rname == '*' or pos_1based == 0:
+                raise ValueError(f'Mapped Bowtie2 SAM row lacks a location at line {line_number}')
+            query_consumed_length, reference_consumed_length = _cigar_consumption(cigar)
+            if seq != '*' and query_length != query_consumed_length:
+                raise ValueError(f'SAM sequence/CIGAR query length mismatch at line {line_number}')
+            if fields[10] != '*' and len(fields[10]) != query_length:
+                raise ValueError(f'SAM quality/sequence length mismatch at line {line_number}')
             candidate_id, query_side = _split_query_id(qname)
             strand = "-" if (flag & 16) else "+"
-            end_1based = pos_1based + max(query_consumed_length, 1) - 1
+            end_1based = pos_1based + reference_consumed_length - 1
+            if end_1based > 2147483647:
+                raise ValueError('SAM reference endpoint out of range')
             row = {
                 "target_id": qname,
                 "candidate_id": candidate_id,
@@ -5570,6 +6263,7 @@ def _write_hits_tsv(path: Path, hits: list[dict[str, object]]) -> None:
 
 
 def main() -> int:
+    install_worker_signal_handlers()
     parser = argparse.ArgumentParser(description="split-probe-designer async Design Run stub")
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--output-dir", required=True)
@@ -5577,7 +6271,12 @@ def main() -> int:
 
     run_id = str(args.run_id).strip()
     output_dir = Path(args.output_dir).expanduser().resolve()
+    require_current_source_qualified()
     output_dir.mkdir(parents=True, exist_ok=True)
+    from .structure_selection import existing_run_guard
+    replay = existing_run_guard(output_dir, run_id)
+    if replay is not None:
+        return replay
 
     status_path = output_dir / "worker_status.json"
     phase_path = output_dir / "worker_phase.json"
@@ -5593,6 +6292,8 @@ def main() -> int:
     candidate_eval_tsv_path = output_dir / "candidate_eval.tsv"
     candidate_primer3_tsv_path = output_dir / "candidate_primer3_eval.tsv"
     candidate_primer3_summary_path = output_dir / "candidate_primer3_summary.json"
+    preblast_tm_first_tsv_path = output_dir / "preblast_tm_first.tsv"
+    preblast_tm_first_summary_path = output_dir / "preblast_tm_first_summary.json"
     bowtie2_summary_path = output_dir / "bowtie2_result_summary.json"
     tile_bowtie_summary_path = output_dir / "tile_bowtie_screen_summary.json"
     tile_fasta_path = output_dir / "bowtie2_tile_screen.fasta"
@@ -5639,6 +6340,7 @@ def main() -> int:
 
     conn: sqlite3.Connection | None = None
     run_context: dict = {}
+    candidate_eval_rows: list[dict[str, object]] = []
     removed_artifacts: set[str] = set()
     begin_finalization(output_dir)
     capture_token = TOOL_CAPTURE_ROOT.set(output_dir)
@@ -5652,6 +6354,8 @@ def main() -> int:
             "f5_raw_evidence_contract": F5_RAW_EVIDENCE_CONTRACT,
             "app_version": _read_package_version(), "package_version": _installed_package_version(),
             "python_version": sys.version, "platform": platform.platform(),
+            "executed_source_digest": _executed_source_digest(),
+            "optimization_flags": _optimization_flags(),
             "f5_policy_status": "AUTHOR_APPROVED_RETURNED_HSP_COUNT_ONLY", "search_evidence_status": "NOT_COLLECTED",
             "tools": {name: {"resolved_path": shutil.which(name), "capture_status": "NOT_RUN_PREFLIGHT"}
                       for name in ("bowtie2", "blastn", "primer3_core")},
@@ -5662,9 +6366,16 @@ def main() -> int:
         run_context = _load_run_context(output_dir)
         identity_path = output_dir / "run_identity.json"
         identity = json.loads(identity_path.read_text())
+        identity["optimization_flags"] = _optimization_flags(run_context)
         identity["reference_snapshot"] = _capture_reference_snapshot(run_context, output_dir)
         atomic_json(identity_path, identity)
         _validate_run_context_preflight(run_context)
+        from .structure_selection import enabled as r5_enabled
+        if r5_enabled(run_context):
+            from .scientific_identity import capture
+            scientific_input = capture(output_dir, run_context, run_id)
+            identity['scientific_identity_contract'] = scientific_input['schema']
+            atomic_json(identity_path, identity)
         targets_fasta = output_dir / "targets.fasta"
         if not targets_fasta.exists():
             raise FileNotFoundError(f"targets.fasta is missing: {targets_fasta}")
@@ -5948,11 +6659,35 @@ def main() -> int:
             if int(row["tile_pass"]) == 1
         }
 
+        tm_first_started_at = time.perf_counter()
+        write_phase("preblast_tm_first", "Running experimental pre-BLAST Primer3 Tm assessment.")
+        emit("[design-run][timing] preblast_tm_first start")
+        preblast_tm_first_rows, preblast_tm_first_summary = _build_preblast_tm_first_rows(
+            run_context=run_context,
+            child_rows=child_rows,
+            tile_pass_anchor_ids=tile_pass_anchor_ids,
+            emit=emit,
+        )
+        _write_preblast_tm_first_tsv(preblast_tm_first_tsv_path, preblast_tm_first_rows)
+        _write_json(preblast_tm_first_summary_path, preblast_tm_first_summary)
+        tm_first_rejected_candidate_ids = {
+            str(candidate_id)
+            for candidate_id in list(preblast_tm_first_summary.get("rejected_candidate_ids", []))
+        }
+        emit(
+            f"[design-run][timing] preblast_tm_first done "
+            f"rejected_count={preblast_tm_first_summary.get('rejected_count', 0)} "
+            f"elapsed_sec={time.perf_counter() - tm_first_started_at:.3f}"
+        )
+
         blast_screen_started_at = time.perf_counter()
         write_phase("blast_screen", "Running direct BLAST half-probe screening.")
         emit("[design-run][timing] blast_screen start")
+        blast_child_rows = [
+            row for row in child_rows if str(row.get("candidate_id") or "") not in tm_first_rejected_candidate_ids
+        ]
         half_screen_rows = [
-            row for row in _collect_half_screen_groups(child_rows)
+            row for row in _collect_half_screen_groups(blast_child_rows)
             if str(row["anchor_id"]) in tile_pass_anchor_ids
         ]
         half_screen_rows, half_blast_hit_rows, half_blast_screen_summary = _representative_blast_screen(
@@ -5961,6 +6696,7 @@ def main() -> int:
             blast_defaults=blast_defaults,
             output_dir=output_dir,
             half_screen_rows=half_screen_rows,
+            run_context=run_context,
         )
         _insert_half_blast_screen_rows(conn, half_screen_rows)
         for stage_info in list(half_blast_screen_summary.get("stage_evidence", [])):
@@ -6024,6 +6760,7 @@ def main() -> int:
                 "split_probe_candidate_summary.json",
                 "blast_short_shortest_screen.fasta",
                 "blast_short_shortest_raw.tsv",
+                "blast_short_shortest_expanded.tsv",
                 "blast_short_shortest_stderr.log",
                 "blast_short_longest_screen.fasta",
                 "blast_short_longest_raw.tsv",
@@ -6046,6 +6783,7 @@ def main() -> int:
             child_rows=child_rows,
             tile_screen_rows=tile_screen_rows,
             half_screen_rows=half_screen_rows,
+            tm_first_rejected_candidate_ids=tm_first_rejected_candidate_ids,
         )
         _insert_candidate_eval_rows(conn, candidate_eval_rows)
         conn.commit()
@@ -6059,6 +6797,10 @@ def main() -> int:
             "tile_screen_pass_count": sum(int(row["tile_screen_pass"]) for row in candidate_eval_rows),
             "screen_pass_count": sum(int(row["blast_screen_pass"]) for row in candidate_eval_rows),
             "off_target_risk_count": sum(int(row["off_target_risk_flag"]) for row in candidate_eval_rows),
+            "preblast_tm_first_reject_count": len(tm_first_rejected_candidate_ids),
+            "not_screened_tm_ineligible_count": sum(
+                1 for row in candidate_eval_rows if row.get("blast_screen_status") == "NOT_SCREENED_TM_INELIGIBLE"
+            ),
             "top_candidate_id": candidate_eval_rows[0]["candidate_id"] if candidate_eval_rows else "",
         }
         _write_json(candidate_eval_summary_path, candidate_eval_summary)
@@ -6101,276 +6843,311 @@ def main() -> int:
                 candidate_primer3_rows=tm_filtered_candidate_rows,
             )
         )
-        _insert_display_candidate_subset_rows(conn, subset_table_rows)
-        _insert_candidate_score_rows(conn, scored_candidate_rows)  # [P313]
-        _record_candidate_trace_provenance(
-            conn,
-            run_id=run_id,
-            candidate_eval_rows=candidate_eval_rows,
-            subset_table_rows=subset_table_rows,
-            design_defaults=design_defaults,
-        )
-        conn.commit()
-        _write_json(output_dir / "display_candidate_subset_summary.json", subset_candidate_summary)
-        emit(
-            f"[design-run][timing] subset_qc_pipeline done "
-            f"subset_candidate_count={subset_candidate_summary.get('subset_candidate_count', 0)} "
-            f"subset_target_count={subset_candidate_summary.get('subset_target_count', 0)}"
-        )
-
-        # [P0060b-r5b-2] begin
-        full_probe_qc_summary_path = output_dir / "full_probe_qc_summary.json"
-
-        requested_full_probe_qc_engine, executed_full_probe_qc_engines = (
-            _resolve_requested_full_probe_qc_engines(run_context)
-        )
-
-        history_db_path = ""
-        for key in (
-            "history_db_path",
-            "history_db",
-            "history_db_file",
-            "history_store_db_path",
-        ):
-            value = str(run_context.get(key, "") or "").strip()
-            if value:
-                history_db_path = value
-                break
-
-        asset_db_path = str(run_context.get("asset_db_path", "") or "").strip()
-
-        saved_full_probe_stub_rows = 0
-        full_probe_qc_engine_results = []
-
-        if executed_full_probe_qc_engines and history_db_path:
-            import hashlib
-            from split_probe_designer.db.history_db import (
-                delete_full_probe_single_structure_qc,
-                upsert_full_probe_single_structure_qc,
+        from .structure_selection import enabled as structure_aware_enabled, production_select
+        structure_aware = structure_aware_enabled(run_context)
+        if structure_aware:
+            _insert_candidate_score_rows(conn, scored_candidate_rows)
+            conn.commit()
+            subset_candidate_rows, subset_table_rows, subset_candidate_summary, saved_full_probe_stub_rows = production_select(
+                conn=conn, context=run_context, ranked=scored_candidate_rows,
+                output_dir=output_dir, run_id=run_id, emit=emit,
+            )
+            _record_candidate_trace_provenance(conn, run_id=run_id,
+                candidate_eval_rows=candidate_eval_rows, subset_table_rows=subset_table_rows,
+                design_defaults=design_defaults)
+            _write_json(output_dir / "display_candidate_subset_summary.json", subset_candidate_summary)
+            full_probe_qc_summary_path = output_dir / "full_probe_qc_summary.json"
+            from split_probe_designer.application.structure_qc_contract import (
+                effective_r5_structure_qc_settings,
+            )
+            requested_full_probe_qc_engine = str(
+                effective_r5_structure_qc_settings(run_context)["engine"]
+            )
+            executed_full_probe_qc_engines = (
+                [] if requested_full_probe_qc_engine == "none" else [requested_full_probe_qc_engine]
+            )
+            history_db_path = run_context["history_db_path"]
+            asset_db_path = str(run_context.get("asset_db_path", ""))
+            full_probe_qc_engine_results = ([{
+                "engine": "none", "status": "SKIPPED", "saved_row_count": 0,
+                "error_count": 0,
+                "message": "R5 Structure QC, MFE calculation, rejection, and reselection were skipped.",
+            }] if requested_full_probe_qc_engine == "none" else [{
+                "engine":requested_full_probe_qc_engine, "status":"saved_to_history_db",
+                "saved_row_count":saved_full_probe_stub_rows, "error_count":0,
+                "message":"R5 candidate-local eligibility QC with uncapped reselection"
+            }])
+        else:
+            _insert_display_candidate_subset_rows(conn, subset_table_rows)
+            _insert_candidate_score_rows(conn, scored_candidate_rows)  # [P313]
+            _record_candidate_trace_provenance(
+                conn,
+                run_id=run_id,
+                candidate_eval_rows=candidate_eval_rows,
+                subset_table_rows=subset_table_rows,
+                design_defaults=design_defaults,
+            )
+            conn.commit()
+            _write_json(output_dir / "display_candidate_subset_summary.json", subset_candidate_summary)
+            emit(
+                f"[design-run][timing] subset_qc_pipeline done "
+                f"subset_candidate_count={subset_candidate_summary.get('subset_candidate_count', 0)} "
+                f"subset_target_count={subset_candidate_summary.get('subset_target_count', 0)}"
             )
 
-            score_cfg = _score_contract_config(run_context)  # [P313]
-            structure_score_reference = float(score_cfg["structure_score_reference"])  # [P314-5]
+            # [P0060b-r5b-2] begin
+            full_probe_qc_summary_path = output_dir / "full_probe_qc_summary.json"
 
-            for engine_name in executed_full_probe_qc_engines:
-                delete_full_probe_single_structure_qc(
-                    history_db_path,
-                    run_id=run_id,
-                    engine=engine_name,
+            requested_full_probe_qc_engine, executed_full_probe_qc_engines = (
+                _resolve_requested_full_probe_qc_engines(run_context)
+            )
+
+            history_db_path = ""
+            for key in (
+                "history_db_path",
+                "history_db",
+                "history_db_file",
+                "history_store_db_path",
+            ):
+                value = str(run_context.get(key, "") or "").strip()
+                if value:
+                    history_db_path = value
+                    break
+
+            asset_db_path = str(run_context.get("asset_db_path", "") or "").strip()
+
+            saved_full_probe_stub_rows = 0
+            full_probe_qc_engine_results = []
+
+            if executed_full_probe_qc_engines and history_db_path:
+                import hashlib
+                from split_probe_designer.db.history_db import (
+                    delete_full_probe_single_structure_qc,
+                    upsert_full_probe_single_structure_qc,
                 )
 
-                engine_saved_rows = 0
-                engine_errors = []
-                for row in subset_candidate_rows:
-                    target_id = str(row.get("target_id", "") or "").strip()
-                    candidate_id = str(row.get("candidate_id", "") or "").strip()
-                    score_before = float(row.get("primer3_penalty", 0.0) or 0.0)
-                    # [P314D] Track expected vs. succeeded strand outcomes
-                    # explicitly so a partial/total failure can never be
-                    # silently reinterpreted as "structure not requested".
-                    strand_score_raws: list[float] = []
-                    strand_any_failure = False
+                score_cfg = _score_contract_config(run_context)  # [P313]
+                structure_score_reference = float(score_cfg["structure_score_reference"])  # [P314-5]
 
-                    strand_rows = [
-                        ("P1", str(row.get("left_augmented_seq", "") or "").strip()),
-                        ("P2", str(row.get("right_augmented_seq", "") or "").strip()),
-                    ]
-                    expected_strand_count = sum(1 for _name, seq in strand_rows if seq)
-                    for strand_name, probe_seq_full in strand_rows:
-                        if not probe_seq_full:
-                            continue
+                for engine_name in executed_full_probe_qc_engines:
+                    delete_full_probe_single_structure_qc(
+                        history_db_path,
+                        run_id=run_id,
+                        engine=engine_name,
+                    )
 
-                        from split_probe_designer.full_probe_qc.adapter_dispatch import (
-                            evaluate_full_probe_single_structure,
-                        )
+                    engine_saved_rows = 0
+                    engine_errors = []
+                    for row in subset_candidate_rows:
+                        target_id = str(row.get("target_id", "") or "").strip()
+                        candidate_id = str(row.get("candidate_id", "") or "").strip()
+                        score_before = float(row.get("primer3_penalty", 0.0) or 0.0)
+                        # [P314D] Track expected vs. succeeded strand outcomes
+                        # explicitly so a partial/total failure can never be
+                        # silently reinterpreted as "structure not requested".
+                        strand_score_raws: list[float] = []
+                        strand_any_failure = False
 
-                        probe_id = f"{candidate_id}::{strand_name}"
-                        probe_seq_full_sha256 = hashlib.sha256(
-                            probe_seq_full.encode("utf-8")
-                        ).hexdigest()
+                        strand_rows = [
+                            ("P1", str(row.get("left_augmented_seq", "") or "").strip()),
+                            ("P2", str(row.get("right_augmented_seq", "") or "").strip()),
+                        ]
+                        expected_strand_count = sum(1 for _name, seq in strand_rows if seq)
+                        for strand_name, probe_seq_full in strand_rows:
+                            if not probe_seq_full:
+                                continue
 
-                        try:
-                            single_result = evaluate_full_probe_single_structure(
-                                engine=engine_name,
-                                probe_id=probe_id,
-                                probe_seq_full=probe_seq_full,
-                                work_dir=output_dir / "tmp" / "full_probe_qc",
-                                config={
-                                    "asset_db_path": str(asset_db_path),
-                                    # [P313] previously hardcoded inside the adapter
-                                    # and unreachable from run_context; now sourced
-                                    # from design_defaults_snapshot.scoring.
-                                    "single_warn_threshold": float(score_cfg["structure_alert_threshold"]),
-                                    "single_reject_threshold": structure_score_reference,
-                                },
+                            from split_probe_designer.full_probe_qc.adapter_dispatch import (
+                                evaluate_full_probe_single_structure,
                             )
-                            score_after = score_before + float(single_result["penalty"])
-                            _require_finite_scores(
-                                structure_raw=float(single_result['score_raw']),
-                                structure_penalty=float(single_result['penalty']),
-                                score_before=score_before, score_after=score_after)
-                            alert_level = str(single_result["alert_level"])
-                            strand_score_raws.append(float(single_result["score_raw"]))
-                            upsert_full_probe_single_structure_qc(
-                                history_db_path,
-                                run_id=run_id,
-                                probe_id=probe_id,
-                                engine=engine_name,
-                                target_id=target_id,
-                                probe_seq_full_sha256=probe_seq_full_sha256,
-                                self_structure_score_raw=float(single_result["score_raw"]),
-                                self_structure_penalty=float(single_result["penalty"]),
-                                self_structure_alert_level=alert_level,
-                                self_structure_summary=str(single_result["summary"]),
-                                score_before_self_structure=score_before,
-                                score_after_self_structure=score_after,
-                                mfe_kcal_mol=single_result.get("mfe_kcal_mol"),
-                                structure_dot_bracket=str(single_result.get("structure_dot_bracket", "") or ""),
-                                paired_count=int(single_result.get("paired_count", 0) or 0),
-                                unpaired_count=int(single_result.get("unpaired_count", 0) or 0),
-                                paired_fraction=single_result.get("paired_fraction"),
-                                max_stem_bp=int(single_result.get("max_stem_bp", 0) or 0),
-                                max_loop_nt=int(single_result.get("max_loop_nt", 0) or 0),
-                                is_rejected_by_self_structure=(alert_level in {"fail", "reject", "error"}),
-                                detail_json=dict(single_result["detail_json"]),
-                            )
-                            engine_saved_rows += 1
-                            saved_full_probe_stub_rows += 1
-                        except ScientificScoreError:
-                            raise
-                        except Exception as exc:
-                            strand_any_failure = True
-                            engine_errors.append(f"{probe_id}: {exc}")
+
+                            probe_id = f"{candidate_id}::{strand_name}"
+                            probe_seq_full_sha256 = hashlib.sha256(
+                                probe_seq_full.encode("utf-8")
+                            ).hexdigest()
+
+                            try:
+                                single_result = evaluate_full_probe_single_structure(
+                                    engine=engine_name,
+                                    probe_id=probe_id,
+                                    probe_seq_full=probe_seq_full,
+                                    work_dir=output_dir / "tmp" / "full_probe_qc",
+                                    config={
+                                        "asset_db_path": str(asset_db_path),
+                                        # [P313] previously hardcoded inside the adapter
+                                        # and unreachable from run_context; now sourced
+                                        # from design_defaults_snapshot.scoring.
+                                        "single_warn_threshold": float(score_cfg["structure_alert_threshold"]),
+                                        "single_reject_threshold": structure_score_reference,
+                                    },
+                                )
+                                score_after = score_before + float(single_result["penalty"])
+                                _require_finite_scores(
+                                    structure_raw=float(single_result['score_raw']),
+                                    structure_penalty=float(single_result['penalty']),
+                                    score_before=score_before, score_after=score_after)
+                                alert_level = str(single_result["alert_level"])
+                                strand_score_raws.append(float(single_result["score_raw"]))
+                                upsert_full_probe_single_structure_qc(
+                                    history_db_path,
+                                    run_id=run_id,
+                                    probe_id=probe_id,
+                                    engine=engine_name,
+                                    target_id=target_id,
+                                    probe_seq_full_sha256=probe_seq_full_sha256,
+                                    self_structure_score_raw=float(single_result["score_raw"]),
+                                    self_structure_penalty=float(single_result["penalty"]),
+                                    self_structure_alert_level=alert_level,
+                                    self_structure_summary=str(single_result["summary"]),
+                                    score_before_self_structure=score_before,
+                                    score_after_self_structure=score_after,
+                                    mfe_kcal_mol=single_result.get("mfe_kcal_mol"),
+                                    structure_dot_bracket=str(single_result.get("structure_dot_bracket", "") or ""),
+                                    paired_count=int(single_result.get("paired_count", 0) or 0),
+                                    unpaired_count=int(single_result.get("unpaired_count", 0) or 0),
+                                    paired_fraction=single_result.get("paired_fraction"),
+                                    max_stem_bp=int(single_result.get("max_stem_bp", 0) or 0),
+                                    max_loop_nt=int(single_result.get("max_loop_nt", 0) or 0),
+                                    is_rejected_by_self_structure=(alert_level in {"fail", "reject", "error"}),
+                                    detail_json=dict(single_result["detail_json"]),
+                                )
+                                engine_saved_rows += 1
+                                saved_full_probe_stub_rows += 1
+                            except ScientificScoreError:
+                                raise
+                            except Exception as exc:
+                                strand_any_failure = True
+                                engine_errors.append(f"{probe_id}: {exc}")
+                                emit(
+                                    f"[design-run][full-probe-qc] engine={engine_name} probe_id={probe_id} failed: {exc}"
+                                )
+
+                        # [P314B/P314D] Stage-2: fold structure quality into a
+                        # separate structure_adjusted_score now that it's known,
+                        # without altering which candidates were selected into
+                        # the subset or their rank_index (that was already
+                        # decided using only Tm+Primer3+Repeat -- see
+                        # _select_qc_candidate_subset's docstring). Three
+                        # distinct, explicit outcomes -- never a silent
+                        # fallback:
+                        if expected_strand_count == 0:
+                            # Nothing to evaluate for this candidate (e.g. no
+                            # augmented sequence); leave the row's inserted
+                            # default of structure_status="not_requested" alone.
+                            pass
+                        elif strand_any_failure or len(strand_score_raws) < expected_strand_count:
+                            # [P314D] requested but failed: explicit engine_failed
+                            # state, structure_adjusted_score stays NULL. This
+                            # must NOT be computed as a Tm+Primer3+Repeat-only
+                            # score under the "structure_adjusted" name -- that
+                            # would misrepresent a failure as a real result.
                             emit(
-                                f"[design-run][full-probe-qc] engine={engine_name} probe_id={probe_id} failed: {exc}"
+                                f"[design-run][full-probe-qc][P314D] candidate={candidate_id} "
+                                f"engine={engine_name} structure_status=engine_failed "
+                                f"({len(strand_score_raws)}/{expected_strand_count} strands succeeded)"
+                            )
+                            _update_candidate_score_structure_result(
+                                conn,
+                                candidate_id=candidate_id,
+                                structure_status="engine_failed",
+                            )
+                        else:
+                            structure_quality = _structure_component_quality(
+                                round(sum(strand_score_raws) / len(strand_score_raws), 4),
+                                reject_threshold=structure_score_reference,
+                            )
+                            component_qualities = {
+                                "tm": row.get("tm_component_score"),
+                                "primer3": row.get("primer3_component_score"),
+                                "repeat": row.get("repeat_component_score"),
+                                "structure": structure_quality,
+                            }
+                            component_weights = {
+                                "tm": float(score_cfg["tm_quality_weight"]),
+                                "primer3": float(score_cfg["primer3_quality_weight"]),
+                                "repeat": float(score_cfg["repeat_quality_weight"]),
+                                "structure": float(score_cfg["structure_quality_weight"]),
+                            }
+                            _still_eligible, structure_adjusted_score, active_weights = _weighted_final_score(
+                                component_qualities,
+                                component_weights,
+                                mandatory_components=("tm", "primer3", "repeat"),
+                            )
+                            _update_candidate_score_structure_result(
+                                conn,
+                                candidate_id=candidate_id,
+                                structure_status="completed",
+                                structure_component_score=structure_quality,
+                                structure_adjusted_score=structure_adjusted_score,
+                                component_weights_json=json.dumps(active_weights, sort_keys=True),
                             )
 
-                    # [P314B/P314D] Stage-2: fold structure quality into a
-                    # separate structure_adjusted_score now that it's known,
-                    # without altering which candidates were selected into
-                    # the subset or their rank_index (that was already
-                    # decided using only Tm+Primer3+Repeat -- see
-                    # _select_qc_candidate_subset's docstring). Three
-                    # distinct, explicit outcomes -- never a silent
-                    # fallback:
-                    if expected_strand_count == 0:
-                        # Nothing to evaluate for this candidate (e.g. no
-                        # augmented sequence); leave the row's inserted
-                        # default of structure_status="not_requested" alone.
-                        pass
-                    elif strand_any_failure or len(strand_score_raws) < expected_strand_count:
-                        # [P314D] requested but failed: explicit engine_failed
-                        # state, structure_adjusted_score stays NULL. This
-                        # must NOT be computed as a Tm+Primer3+Repeat-only
-                        # score under the "structure_adjusted" name -- that
-                        # would misrepresent a failure as a real result.
-                        emit(
-                            f"[design-run][full-probe-qc][P314D] candidate={candidate_id} "
-                            f"engine={engine_name} structure_status=engine_failed "
-                            f"({len(strand_score_raws)}/{expected_strand_count} strands succeeded)"
+                    if engine_errors and engine_saved_rows == 0:
+                        engine_status = "engine_failed"
+                        engine_message = (
+                            f"{engine_name} single-structure QC failed before any rows were saved."
                         )
-                        _update_candidate_score_structure_result(
-                            conn,
-                            candidate_id=candidate_id,
-                            structure_status="engine_failed",
+                    elif engine_errors:
+                        engine_status = "partial_save"
+                        engine_message = (
+                            f"{engine_name} single-structure QC saved some rows with errors."
                         )
                     else:
-                        structure_quality = _structure_component_quality(
-                            round(sum(strand_score_raws) / len(strand_score_raws), 4),
-                            reject_threshold=structure_score_reference,
-                        )
-                        component_qualities = {
-                            "tm": row.get("tm_component_score"),
-                            "primer3": row.get("primer3_component_score"),
-                            "repeat": row.get("repeat_component_score"),
-                            "structure": structure_quality,
-                        }
-                        component_weights = {
-                            "tm": float(score_cfg["tm_quality_weight"]),
-                            "primer3": float(score_cfg["primer3_quality_weight"]),
-                            "repeat": float(score_cfg["repeat_quality_weight"]),
-                            "structure": float(score_cfg["structure_quality_weight"]),
-                        }
-                        _still_eligible, structure_adjusted_score, active_weights = _weighted_final_score(
-                            component_qualities,
-                            component_weights,
-                            mandatory_components=("tm", "primer3", "repeat"),
-                        )
-                        _update_candidate_score_structure_result(
-                            conn,
-                            candidate_id=candidate_id,
-                            structure_status="completed",
-                            structure_component_score=structure_quality,
-                            structure_adjusted_score=structure_adjusted_score,
-                            component_weights_json=json.dumps(active_weights, sort_keys=True),
+                        engine_status = "saved_to_history_db"
+                        engine_message = (
+                            f"{engine_name} single-structure QC rows were saved to history_db."
                         )
 
-                if engine_errors and engine_saved_rows == 0:
-                    engine_status = "engine_failed"
-                    engine_message = (
-                        f"{engine_name} single-structure QC failed before any rows were saved."
+                    full_probe_qc_engine_results.append(
+                        {
+                            "engine": engine_name,
+                            "status": engine_status,
+                            "saved_row_count": engine_saved_rows,
+                            "error_count": len(engine_errors),
+                            "message": engine_message,
+                            "errors": engine_errors[:20],
+                        }
                     )
-                elif engine_errors:
-                    engine_status = "partial_save"
-                    engine_message = (
-                        f"{engine_name} single-structure QC saved some rows with errors."
+            elif executed_full_probe_qc_engines:
+                for engine_name in executed_full_probe_qc_engines:
+                    full_probe_qc_engine_results.append(
+                        {
+                            "engine": engine_name,
+                            "status": "history_db_path_missing",
+                            "saved_row_count": 0,
+                            "error_count": 0,
+                            "message": "history_db_path was missing; single-structure QC results were not saved.",
+                        }
                     )
-                else:
-                    engine_status = "saved_to_history_db"
-                    engine_message = (
-                        f"{engine_name} single-structure QC rows were saved to history_db."
+                # [P317-2] A requested engine that never ran because
+                # history_db_path was missing/invalid is a runtime/configuration
+                # failure, not a per-candidate biological outcome -- it must not
+                # be left indistinguishable from "structure QC was never
+                # requested" (candidate_score rows are inserted with
+                # structure_status="not_requested" by default). Mark every
+                # selected-subset candidate explicitly as engine_failed with a
+                # machine-readable reason. selection_score/rank_index/subset
+                # membership are untouched -- only structure_status(_reason)/
+                # structure_component_score/structure_adjusted_score are
+                # updated, via the same helper the normal per-candidate
+                # engine_failed path uses.
+                emit(
+                    "[design-run][full-probe-qc][P317-2] full_probe_qc_engine requested "
+                    f"({','.join(executed_full_probe_qc_engines)}) but history_db_path is "
+                    "missing/invalid -- recording structure_status=engine_failed "
+                    "(reason=history_db_unavailable) for the selected subset instead of "
+                    "leaving it as not_requested."
+                )
+                for row in subset_candidate_rows:
+                    candidate_id = str(row.get("candidate_id", "") or "").strip()
+                    if not candidate_id:
+                        continue
+                    _update_candidate_score_structure_result(
+                        conn,
+                        candidate_id=candidate_id,
+                        structure_status="engine_failed",
+                        structure_status_reason="history_db_unavailable",
                     )
-
-                full_probe_qc_engine_results.append(
-                    {
-                        "engine": engine_name,
-                        "status": engine_status,
-                        "saved_row_count": engine_saved_rows,
-                        "error_count": len(engine_errors),
-                        "message": engine_message,
-                        "errors": engine_errors[:20],
-                    }
-                )
-        elif executed_full_probe_qc_engines:
-            for engine_name in executed_full_probe_qc_engines:
-                full_probe_qc_engine_results.append(
-                    {
-                        "engine": engine_name,
-                        "status": "history_db_path_missing",
-                        "saved_row_count": 0,
-                        "error_count": 0,
-                        "message": "history_db_path was missing; single-structure QC results were not saved.",
-                    }
-                )
-            # [P317-2] A requested engine that never ran because
-            # history_db_path was missing/invalid is a runtime/configuration
-            # failure, not a per-candidate biological outcome -- it must not
-            # be left indistinguishable from "structure QC was never
-            # requested" (candidate_score rows are inserted with
-            # structure_status="not_requested" by default). Mark every
-            # selected-subset candidate explicitly as engine_failed with a
-            # machine-readable reason. selection_score/rank_index/subset
-            # membership are untouched -- only structure_status(_reason)/
-            # structure_component_score/structure_adjusted_score are
-            # updated, via the same helper the normal per-candidate
-            # engine_failed path uses.
-            emit(
-                "[design-run][full-probe-qc][P317-2] full_probe_qc_engine requested "
-                f"({','.join(executed_full_probe_qc_engines)}) but history_db_path is "
-                "missing/invalid -- recording structure_status=engine_failed "
-                "(reason=history_db_unavailable) for the selected subset instead of "
-                "leaving it as not_requested."
-            )
-            for row in subset_candidate_rows:
-                candidate_id = str(row.get("candidate_id", "") or "").strip()
-                if not candidate_id:
-                    continue
-                _update_candidate_score_structure_result(
-                    conn,
-                    candidate_id=candidate_id,
-                    structure_status="engine_failed",
-                    structure_status_reason="history_db_unavailable",
-                )
 
         conn.commit()  # [P313] persist stage-2 candidate_score structure-component updates
 
@@ -6380,6 +7157,9 @@ def main() -> int:
         elif not history_db_path:
             full_probe_qc_status = "history_db_path_missing"
             full_probe_qc_message = "Full-probe QC engines were requested, but history_db_path was missing."
+        elif structure_aware:
+            full_probe_qc_status = "completed_single_structure_qc"
+            full_probe_qc_message = "R5 converged; zero final pairs is a legitimate completed outcome."
         elif saved_full_probe_stub_rows > 0:
             full_probe_qc_status = "completed_single_structure_qc"
             full_probe_qc_message = "Full-probe single-structure QC rows were saved to history_db."
@@ -6417,6 +7197,7 @@ def main() -> int:
             "half_blast_screen_summary": half_blast_screen_summary,
             "candidate_eval_summary": candidate_eval_summary,
             "candidate_primer3_summary": candidate_primer3_summary,
+            "preblast_tm_first_summary": preblast_tm_first_summary,
             "tm_filter_summary": tm_filter_summary,
             "display_candidate_subset_summary": subset_candidate_summary,
             "full_probe_qc_engine_mode": requested_full_probe_qc_engine,
@@ -6497,6 +7278,12 @@ def main() -> int:
             identity = json.loads(identity_path.read_text())
             identity["failure"] = {"stage": current_phase, "status": "FAILED", "reason": f"{type(exc).__name__}: {exc}"}
             atomic_json(identity_path, identity)
+        if conn is not None and run_context.get("design_defaults_snapshot", {}).get("scientific_selection_mode") == "structure_aware_uncapped_v1":
+            conn.rollback()
+            conn.execute("DELETE FROM display_candidate_subset")
+            if conn.execute("SELECT count(*) FROM sqlite_master WHERE name='r5_selection_contract'").fetchone()[0]:
+                conn.execute("UPDATE r5_selection_contract SET completed=0")
+            conn.commit()
         emit(f"[design-run] failed: {type(exc).__name__}: {exc}")
         _write_text(error_traceback_path, trace_text)
         write_phase(
@@ -6547,31 +7334,56 @@ def main() -> int:
         _write_json(result_stub_path, result_payload)
         return 1
     finally:
-        TOOL_CAPTURE_ROOT.reset(capture_token)
-        _finalize_capture_metadata(output_dir, run_context, current_phase, removed_artifacts)
-        if conn is not None:
-            try:
-                _retain_raw_search_evidence(conn, run_id=run_id, output_dir=output_dir)
-                if (output_dir / "blast_locus_decisions.json").exists():
-                    _record_file_manifest(
-                        conn, run_id=run_id, output_dir=output_dir,
-                        artifact_role="blast_locus_decisions", path=output_dir / "blast_locus_decisions.json",
-                    )
-                _reconcile_retained_evidence(conn, output_dir, removed_artifacts)
-                _checkpoint_run_db(conn)
-            finally:
-                conn.close()
         try:
+            try:
+                TOOL_CAPTURE_ROOT.reset(capture_token)
+                _finalize_capture_metadata(output_dir, run_context, current_phase, removed_artifacts)
+                if conn is not None:
+                    _retain_raw_search_evidence(conn, run_id=run_id, output_dir=output_dir)
+                    if (output_dir / "blast_locus_decisions.json").exists():
+                        _record_file_manifest(
+                            conn, run_id=run_id, output_dir=output_dir,
+                            artifact_role="blast_locus_decisions", path=output_dir / "blast_locus_decisions.json",
+                        )
+                    _reconcile_retained_evidence(conn, output_dir, removed_artifacts)
+                    if current_phase == "completed" and run_context and candidate_eval_rows:
+                        execution_contract_path = _write_execution_contract(
+                            output_dir,
+                            run_id=run_id,
+                            run_context=run_context,
+                            candidate_eval_rows=candidate_eval_rows,
+                        )
+                        _record_file_manifest(
+                            conn, run_id=run_id, output_dir=output_dir,
+                            artifact_role="execution_contract", path=execution_contract_path,
+                            storage_class="verification_contract", retention_policy="required",
+                        )
+                    _checkpoint_run_db(conn)
+            finally:
+                if conn is not None:
+                    primary_error = sys.exc_info()[1]
+                    try:
+                        conn.close()
+                    except BaseException as close_error:
+                        if primary_error is not None:
+                            raise primary_error from close_error
+                        raise
             finalize_run(output_dir, run_id=run_id, status=current_phase)
-        except Exception as exc:
-            begin_finalization(output_dir)
-            write_phase('failed', f'Provenance finalization failed: {exc}', status='failed')
-            identity_path = output_dir / 'run_identity.json'
-            identity = json.loads(identity_path.read_text())
-            identity.update(run_status='failed', failure=f'Provenance finalization failed: {exc}')
-            atomic_json(identity_path, identity)
-            _write_text(error_traceback_path, traceback.format_exc())
-            _write_json(result_stub_path, {'run_id': run_id, 'status': 'failed', 'message': str(exc)})
+        except BaseException as exc:
+            try:
+                begin_finalization(output_dir)
+                write_phase('failed', f'Provenance finalization failed: {exc}', status='failed')
+                identity_path = output_dir / 'run_identity.json'
+                identity = json.loads(identity_path.read_text())
+                identity.update(run_status='failed', failure=f'Provenance finalization failed: {exc}')
+                atomic_json(identity_path, identity)
+                _write_text(error_traceback_path, traceback.format_exc())
+                _write_json(result_stub_path, {'run_id': run_id, 'status': 'failed', 'message': str(exc)})
+            except BaseException as diagnostic_error:
+                # Keep the primary failure (including its close-error chain)
+                # visible even when the failure-reporting storage is unusable.
+                traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
+                raise exc from diagnostic_error
             raise
 
 

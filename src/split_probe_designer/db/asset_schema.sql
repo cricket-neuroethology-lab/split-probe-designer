@@ -18,6 +18,12 @@ CREATE TABLE IF NOT EXISTS environment_config (
     last_test_status TEXT,
     last_test_message TEXT,
     last_detected_tools_json TEXT,
+    profile_schema_version INTEGER,
+    config_fingerprint TEXT,
+    profile_json TEXT,
+    verified_fingerprint TEXT,
+    last_verified_at TEXT,
+    validation_method TEXT,
     updated_at TEXT NOT NULL
 );
 

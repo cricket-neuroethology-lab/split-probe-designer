@@ -10,6 +10,7 @@ from split_probe_designer.constants import (
 )
 from split_probe_designer.db.asset_db import get_app_setting, initialize_asset_db
 from split_probe_designer.db.history_db import initialize_history_db
+from split_probe_designer.isolation import require_path_within_isolation
 from split_probe_designer.paths import (
     get_default_asset_store_path,
     get_default_history_store_path,
@@ -68,8 +69,8 @@ def _read_persisted_store_paths(default_context: RuntimeContext) -> tuple[Path, 
         default=str(default_context.history_store_path),
     )
 
-    asset_store_path = normalize_user_path(saved_asset_store)
-    history_store_path = normalize_user_path(saved_history_store)
+    asset_store_path = require_path_within_isolation(normalize_user_path(saved_asset_store))
+    history_store_path = require_path_within_isolation(normalize_user_path(saved_history_store))
 
     asset_store_path.mkdir(parents=True, exist_ok=True)
     history_store_path.mkdir(parents=True, exist_ok=True)

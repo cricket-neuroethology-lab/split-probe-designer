@@ -1,4 +1,5 @@
 from __future__ import annotations
+import logging
 from PyQt5.QtSvg import QSvgGenerator
 from PyQt5.QtCore import QSize
 from PyQt5.QtGui import QPainter, QBrush, QColor
@@ -30,6 +31,8 @@ from PyQt5.QtWidgets import (
     QMessageBox,
     QFileDialog,
     QSplitter,
+    QScrollArea,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -57,6 +60,7 @@ from split_probe_designer.ui.tabs.table_sorting import (
 )
 from split_probe_designer.ui.widgets.results_base_viewer_widget import ResultsBaseViewerWidget
 from split_probe_designer.ui.widgets.results_minimap_widget import ResultsMinimapWidget
+from split_probe_designer.ui.widgets.results_minimap_contract import candidate_summary_text
 
 from split_probe_designer.db.history_db import (
     delete_run_history_records,
@@ -69,8 +73,51 @@ from split_probe_designer.db.history_db import (
 from split_probe_designer.paths import default_run_history_store_dir
 
 
+def _native_service_for_gui(controller):
+    from split_probe_designer.application.native_export import NativeExportService
+    state=controller.__dict__ if controller is not None else {}
+    context=state.get('_run_context',{}) or {}
+    service=NativeExportService(state.get('_run_id','') or str(context.get('run_id','')),
+                               state.get('_history_db_path','') or str(context.get('history_db_path','')),context)
+    # Same GUI DB/provenance dependencies, including existing test seams.
+    service._lookup_output=get_run_output_dir
+    service._verify_run=verify_run
+    service._independent_export=True
+    return service
+
+
 _SORT_KEY_ROLE = int(Qt.UserRole) + 100
 _ROW_RECORD_ROLE = int(Qt.UserRole) + 101
+
+
+def candidate_rows_with_run_adaptor_metadata(
+    rows: list[dict[str, Any]], run_context: dict[str, Any] | None
+) -> list[dict[str, Any]]:
+    """Add persisted run-level adaptor identity to display rows when absent."""
+
+    context = run_context if isinstance(run_context, dict) else {}
+    selected_pair = context.get("selected_adaptor_pair")
+    selected_pair = selected_pair if isinstance(selected_pair, dict) else {}
+    metadata = {
+        "selected_adaptor_pair_name": (
+            str(context.get("selected_adaptor_pair_name") or "").strip()
+            or str(selected_pair.get("pair_name") or "").strip()
+        ),
+        "selected_adaptor_pair_id": (
+            str(context.get("selected_adaptor_pair_id") or "").strip()
+            or str(selected_pair.get("pair_id") or "").strip()
+        ),
+        "adapter_library_id": str(context.get("adapter_library_id") or "").strip(),
+        "selected_adaptor_pair": dict(selected_pair) if selected_pair else {},
+    }
+    enriched_rows: list[dict[str, Any]] = []
+    for row in rows:
+        enriched = dict(row)
+        for key, value in metadata.items():
+            if value and not enriched.get(key):
+                enriched[key] = value
+        enriched_rows.append(enriched)
+    return enriched_rows
 
 
 class SortableTableWidgetItem(QTableWidgetItem):
@@ -84,6 +131,20 @@ class SortableTableWidgetItem(QTableWidgetItem):
         if result == 0:
             return self.text().casefold() < other.text().casefold()
         return result < 0
+
+
+class CandidateResultsTable(QTableWidget):
+    """Keep export checkboxes independent from the displayed row selection."""
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        index = self.indexAt(event.pos())
+        if event.button() == Qt.LeftButton and index.isValid() and index.column() == 0:
+            item = self.item(index.row(), 0)
+            if item is not None and bool(item.flags() & Qt.ItemIsUserCheckable):
+                item.setCheckState(Qt.Unchecked if item.checkState() == Qt.Checked else Qt.Checked)
+                event.accept()
+                return
+        super().mousePressEvent(event)
 
 
 class SavedRunsDialog(QDialog):
@@ -642,11 +703,11 @@ class ResultsTab(QWidget):
         root_layout.setContentsMargins(12, 12, 12, 12)
         root_layout.setSpacing(8)
 
-        splitter = QSplitter(Qt.Vertical, self)
-        splitter.setChildrenCollapsible(False)
-        root_layout.addWidget(splitter, 1)
+        self._results_splitter = QSplitter(Qt.Vertical, self)
+        self._results_splitter.setChildrenCollapsible(False)
+        root_layout.addWidget(self._results_splitter, 1)
 
-        top_panel = QWidget(splitter)
+        top_panel = QWidget(self._results_splitter)
         top_layout = QVBoxLayout(top_panel)
         top_layout.setContentsMargins(0, 0, 0, 0)
         top_layout.setSpacing(8)
@@ -662,13 +723,18 @@ class ResultsTab(QWidget):
         self._history_db_path_edit = QLineEdit(results_group)
         self._history_db_path_edit.setReadOnly(True)
         self._history_db_path_edit.setPlaceholderText("History DB path (auto)")
-        controls_layout.addWidget(QLabel("History DB:", results_group))
-        controls_layout.addWidget(self._history_db_path_edit, 3)
+        self._history_db_path_edit.setMinimumWidth(160)
+        self._history_db_path_edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        controls_layout.addWidget(QLabel("History:", results_group))
+        controls_layout.addWidget(self._history_db_path_edit, 1)
 
         self._run_id_edit = QLineEdit(results_group)
         self._run_id_edit.setPlaceholderText("Run ID")
+        self._run_id_edit.setFixedWidth(288)
+        self._run_id_edit.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self._run_id_edit.textChanged.connect(self._run_id_edit.setToolTip)
         controls_layout.addWidget(QLabel("Run ID:", results_group))
-        controls_layout.addWidget(self._run_id_edit, 2)
+        controls_layout.addWidget(self._run_id_edit, 0)
 
 
         self._refresh_button = QPushButton("Refresh", results_group)
@@ -716,7 +782,7 @@ class ResultsTab(QWidget):
         self._checked_summary_row.addWidget(self._select_top_x_button)
         results_layout.addLayout(self._checked_summary_row)
 
-        self._table = QTableWidget(results_group)
+        self._table = CandidateResultsTable(results_group)
         self._apply_table_columns()
         self._table.setAlternatingRowColors(True)
         self._table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -740,7 +806,7 @@ class ResultsTab(QWidget):
 
         top_layout.addWidget(results_group, 1)
 
-        bottom_panel = QWidget(splitter)
+        bottom_panel = QWidget(self._results_splitter)
         bottom_layout = QVBoxLayout(bottom_panel)
         bottom_layout.setContentsMargins(0, 0, 0, 0)
         bottom_layout.setSpacing(8)
@@ -754,8 +820,7 @@ class ResultsTab(QWidget):
             "Select a result row to inspect the target minimap and DNA/RNA hybridization view.",
             viewer_group,
         )
-        self._viewer_summary.setWordWrap(True)
-        viewer_layout.addWidget(self._viewer_summary)
+        self._viewer_summary.hide()
 
         self._viewer_splitter = QSplitter(Qt.Vertical, viewer_group)
         self._viewer_splitter.setChildrenCollapsible(False)
@@ -763,19 +828,25 @@ class ResultsTab(QWidget):
         self._minimap_widget = ResultsMinimapWidget(self._viewer_splitter)
         self._minimap_widget.candidateClicked.connect(self._select_row_from_minimap_candidate)
         self._base_viewer_widget = ResultsBaseViewerWidget(self._viewer_splitter)
+        self._base_viewer_scroll = QScrollArea(self._viewer_splitter)
+        self._base_viewer_scroll.setWidgetResizable(True)
+        self._base_viewer_scroll.setWidget(self._base_viewer_widget)
+        self._base_viewer_scroll.setAccessibleName("Complete DNA/RNA hybridization view")
 
         self._viewer_splitter.addWidget(self._minimap_widget)
-        self._viewer_splitter.addWidget(self._base_viewer_widget)
-        # [P1B_VIEWER_SPACING] begin: reduce excessive initial height below the legend
-        self._viewer_splitter.setSizes([92, 208])
-        # [P1B_VIEWER_SPACING] end
+        self._viewer_splitter.addWidget(self._base_viewer_scroll)
+        self._viewer_splitter.setStretchFactor(0, 0)
+        self._viewer_splitter.setStretchFactor(1, 1)
+        self._viewer_splitter.setSizes([92, 300])
 
         viewer_layout.addWidget(self._viewer_splitter, 1)
         bottom_layout.addWidget(viewer_group, 1)
 
-        splitter.addWidget(top_panel)
-        splitter.addWidget(bottom_panel)
-        splitter.setSizes([420, 320])
+        self._results_splitter.addWidget(top_panel)
+        self._results_splitter.addWidget(bottom_panel)
+        self._results_splitter.setStretchFactor(0, 1)
+        self._results_splitter.setStretchFactor(1, 3)
+        self._results_splitter.setSizes([350, 450])
 
 
     def _apply_table_columns(self) -> None:
@@ -783,92 +854,7 @@ class ResultsTab(QWidget):
         self._table.setHorizontalHeaderLabels([label for _, label in self._TABLE_COLUMNS])
 
     def _read_primer3_rows(self, history_db_path: str, run_id: str) -> list[dict[str, Any]]:
-        output_dir = get_run_output_dir(history_db_path, run_id=run_id)
-        if not output_dir:
-            return []
-
-        def decorate_probe_pair_sequences(record: dict[str, Any]) -> None:
-            left_probe = str(record.get("left_probe_seq") or "")
-            right_probe = str(record.get("right_probe_seq") or "")
-            left_aug = str(record.get("left_augmented_seq") or "")
-            right_aug = str(record.get("right_augmented_seq") or "")
-
-            p1_full = left_aug or left_probe
-            p2_full = right_aug or right_probe
-            spacer_len = 2
-
-            if left_probe and left_aug.startswith(left_probe):
-                suffix = left_aug[len(left_probe):]
-                p1_full = left_probe + (suffix[:spacer_len].lower() + suffix[spacer_len:] if len(suffix) >= spacer_len else suffix.lower())
-
-            if right_probe and right_aug.endswith(right_probe):
-                prefix = right_aug[: len(right_aug) - len(right_probe)]
-                p2_full = ((prefix[:-spacer_len] + prefix[-spacer_len:].lower()) if len(prefix) >= spacer_len else prefix.lower()) + right_probe
-
-            record["p1_display_full"] = p1_full
-            record["p2_display_full"] = p2_full
-            record["probe_pair_display"] = f"P1: {p1_full}\nP2: {p2_full}"
-
-        run_db_path = Path(output_dir) / "run_db.sqlite3"
-        if run_db_path.exists():
-            connection = sqlite3.connect(str(run_db_path))
-            connection.row_factory = sqlite3.Row
-            try:
-                table_row = connection.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='candidate_primer3_eval'"
-                ).fetchone()
-                if table_row is not None:
-                    rows = connection.execute(
-                        """
-                        SELECT
-                            e.candidate_id,
-                            e.target_id,
-                            t.target_name AS target_name,
-                            e.pair_scope,
-                            e.primer3_penalty,
-                            e.eval_status,
-                            e.eval_message,
-                            e.screen_pass,
-                            e.primer3_profile_id,
-                            e.left_probe_seq,
-                            e.right_probe_seq,
-                            e.left_augmented_seq,
-                            e.right_augmented_seq,
-                            e.base_left_tm,
-                            e.base_right_tm,
-                            c.left_start_1based,
-                            c.left_end_1based,
-                            c.right_start_1based,
-                            c.right_end_1based,
-                            c.gap_start_1based,
-                            c.gap_end_1based,
-                            c.left_len_nt,
-                            c.right_len_nt,
-                            c.left_gc_fraction,
-                            c.right_gc_fraction
-                        FROM candidate_primer3_eval AS e
-                        LEFT JOIN child_candidate AS c
-                          ON c.candidate_id = e.candidate_id
-                        LEFT JOIN target_input AS t
-                          ON t.target_id = e.target_id
-                        ORDER BY
-                            CAST(COALESCE(e.primer3_penalty, 0) AS REAL) ASC,
-                            e.candidate_id ASC
-                        """
-                    ).fetchall()
-                    normalized: list[dict[str, Any]] = []
-                    for row in rows:
-                        record = dict(row)
-                        record["run_id"] = run_id
-                        record["source_file"] = str(run_db_path)
-                        record["output_dir"] = str(output_dir)
-                        decorate_probe_pair_sequences(record)
-                        normalized.append(record)
-                    return normalized
-            finally:
-                connection.close()
-
-        return []
+        return _native_service_for_gui(self)._read_primer3_rows(history_db_path, run_id)
 
     def _read_run_context_payload(self, history_db_path: str, run_id: str) -> dict[str, object]:
         output_dir = get_run_output_dir(history_db_path, run_id=run_id)
@@ -889,115 +875,10 @@ class ResultsTab(QWidget):
     def _read_candidate_scores(
         self, history_db_path: str, run_id: str
     ) -> tuple[dict[str, dict[str, Any]], bool]:
-        """[P313/P314] Reads the weighted_score_v1 results computed by
-        design_run_stub.py's _select_qc_candidate_subset /
-        _update_candidate_score_structure_result and persisted to the
-        run-specific candidate_score table. This replaces the old
-        UI-side-only, never-persisted _compute_final_penalty system.
-
-        Returns (rows_by_candidate_id, table_exists). table_exists
-        distinguishes "this is a legacy (pre-P313) run with no
-        candidate_score table at all" from "this is a weighted_score_v1 run
-        that happens to have zero eligible candidates" -- callers must not
-        conflate the two (see P314C: legacy runs must still display their
-        candidates via the pre-P313 primer3_penalty ranking path, not be
-        shown as having 0 candidates).
-        """
-        output_dir = get_run_output_dir(history_db_path, run_id=run_id)
-        if not output_dir:
-            return {}, False
-
-        run_db_path = Path(output_dir) / "run_db.sqlite3"
-        if not run_db_path.exists():
-            return {}, False
-
-        connection = sqlite3.connect(str(run_db_path))
-        connection.row_factory = sqlite3.Row
-        try:
-            exists = connection.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='candidate_score'"
-            ).fetchone()
-            if exists is None:
-                return {}, False
-
-            rows = connection.execute(
-                """
-                SELECT
-                    candidate_id,
-                    target_id,
-                    eligible_for_ranking,
-                    selection_score,
-                    structure_adjusted_score,
-                    structure_status,
-                    tm_component_score,
-                    primer3_component_score,
-                    repeat_component_score,
-                    structure_component_score,
-                    component_weights_json,
-                    normalization_params_json,
-                    score_contract_version
-                FROM candidate_score
-                """
-            ).fetchall()
-            result: dict[str, dict[str, Any]] = {}
-            for row in rows:
-                candidate_id = str(row["candidate_id"] or "").strip()
-                if not candidate_id:
-                    continue
-                record = dict(row)
-                try:
-                    record["component_weights"] = json.loads(record.get("component_weights_json") or "{}")
-                except Exception:
-                    record["component_weights"] = {}
-                result[candidate_id] = record
-            return result, True
-        finally:
-            connection.close()
+        return _native_service_for_gui(self)._read_candidate_scores(history_db_path, run_id)
 
     def _read_display_subset_index(self, history_db_path: str, run_id: str) -> dict[str, dict[str, Any]]:
-        output_dir = get_run_output_dir(history_db_path, run_id=run_id)
-        if not output_dir:
-            return {}
-
-        run_db_path = Path(output_dir) / "run_db.sqlite3"
-        if not run_db_path.exists():
-            return {}
-
-        connection = sqlite3.connect(str(run_db_path))
-        connection.row_factory = sqlite3.Row
-        try:
-            exists = connection.execute(
-                """
-                SELECT 1
-                FROM sqlite_master
-                WHERE type='table' AND name='display_candidate_subset'
-                """
-            ).fetchone()
-            if exists is None:
-                return {}
-
-            rows = connection.execute(
-                """
-                SELECT
-                    candidate_id,
-                    target_id,
-                    rank_index,
-                    tile_start_1based,
-                    tile_end_1based,
-                    selection_reason
-                FROM display_candidate_subset
-                ORDER BY
-                    CAST(COALESCE(rank_index, 0) AS INTEGER) ASC,
-                    candidate_id ASC
-                """
-            ).fetchall()
-            return {
-                str(row["candidate_id"] or "").strip(): dict(row)
-                for row in rows
-                if str(row["candidate_id"] or "").strip()
-            }
-        finally:
-            connection.close()
+        return _native_service_for_gui(self)._read_display_subset_index(history_db_path, run_id)
 
     # [P313] _compute_structure_qc_penalty / _compute_final_penalty /
     # _compute_penalty_breakdown were removed: this UI-side-only scoring
@@ -1051,6 +932,11 @@ class ResultsTab(QWidget):
 
     def _default_history_db_path(self) -> str:
         return str((default_run_history_store_dir() / "run_history.sqlite3").expanduser().resolve(strict=False))
+
+    def _set_history_db_path_display(self, path_value: str) -> None:
+        full_path = str(path_value or "").strip()
+        self._history_db_path_edit.setText(full_path)
+        self._history_db_path_edit.setToolTip(full_path or "History DB path is not resolved.")
 
     def _read_target_sequence_map(self, history_db_path: str, run_id: str) -> dict[str, str]:
         def _history_run_target_sequences() -> dict[str, str]:
@@ -1139,7 +1025,8 @@ class ResultsTab(QWidget):
 
     def _build_viewer_payload(self, record: dict[str, Any]) -> dict[str, Any]:
         target_id = str(record.get("target_id") or "").strip()
-        target_full = str(self._target_sequence_map.get(target_id) or "").upper().replace("T", "U")
+        target_sequence_map = getattr(self, "_target_sequence_map", {})
+        target_full = str(target_sequence_map.get(target_id) or "").upper().replace("T", "U")
 
         tile_start = self._coerce_int(record.get("tile_start_1based")) or 1
         tile_end = self._coerce_int(record.get("tile_end_1based")) or tile_start
@@ -1241,62 +1128,27 @@ class ResultsTab(QWidget):
         return payload
 
     def _coerce_int(self, value: Any) -> int | None:
-        try:
-            if value is None or value == "":
-                return None
-            return int(value)
-        except Exception:
-            return None
+        return _native_service_for_gui(self)._coerce_int(value)
 
     def _optional_float(self, value: Any) -> float | None:
-        try:
-            if value is None or value == "":
-                return None
-            return float(value)
-        except Exception:
-            return None
+        return _native_service_for_gui(self)._optional_float(value)
 
     def _fmt_opt(self, value: float | None, digits: int = 1) -> str:
-        if value is None:
-            return "N/A"
-        return f"{value:.{digits}f}"
+        return _native_service_for_gui(self)._fmt_opt(value, digits)
 
     def _subset_rank_order_is_valid(
         self,
         ranked_rows: list[dict[str, Any]],
         subset_index: dict[str, dict[str, Any]],
     ) -> bool:
-        """Return True only when persisted display subset ranks are a safe
-        ordering source for the exact rows being displayed.
-
-        Older runs may lack rank_index, contain duplicate/gapped rank_index
-        values, or may have been manually/partially edited. In that case
-        Results falls back to the historical deterministic ordering instead of
-        inventing or relabeling ranks.
-        """
-        if not ranked_rows:
-            return False
-
-        seen: set[int] = set()
-        for row in ranked_rows:
-            candidate_id = str(row.get("candidate_id") or "").strip()
-            subset_meta = subset_index.get(candidate_id)
-            if not subset_meta:
-                return False
-            rank_index = self._coerce_int(subset_meta.get("rank_index"))
-            if rank_index is None or rank_index <= 0 or rank_index in seen:
-                return False
-            seen.add(rank_index)
-        return seen == set(range(1, len(ranked_rows) + 1))
+        return _native_service_for_gui(self)._subset_rank_order_is_valid(ranked_rows, subset_index)
 
     def _subset_rank_sort_key(
         self,
         row: dict[str, Any],
         subset_index: dict[str, dict[str, Any]],
     ) -> tuple[int, str]:
-        candidate_id = str(row.get("candidate_id") or "").strip()
-        rank_index = self._coerce_int(subset_index.get(candidate_id, {}).get("rank_index"))
-        return (int(rank_index or 0), candidate_id)
+        return _native_service_for_gui(self)._subset_rank_sort_key(row, subset_index)
 
     def _prepare_unified_rows(
         self,
@@ -1306,186 +1158,7 @@ class ResultsTab(QWidget):
         candidate_scores: dict[str, dict[str, Any]] | None = None,
         candidate_score_table_exists: bool = False,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        """[P314C] `candidate_score_table_exists=False` means this run
-        predates P313 (no weighted_score_v1 data exists for it at all) --
-        such runs must still show their candidates, ranked the way they
-        always were (ascending primer3_penalty), with the Score column
-        marked "Legacy" rather than silently returning zero rows. Past runs
-        are never retroactively scored under weighted_score_v1 -- their
-        original design_defaults_snapshot.scoring did not necessarily even
-        contain the parameters the v1 contract needs.
-        """
-        candidate_scores = candidate_scores or {}
-        completed_rows = [dict(row) for row in primer3_rows if str(row.get("eval_status") or "") == "completed"]
-
-        ranked: list[dict[str, Any]] = []
-        for row in completed_rows:
-            left_start = self._coerce_int(row.get("left_start_1based"))
-            left_end = self._coerce_int(row.get("left_end_1based"))
-            right_start = self._coerce_int(row.get("right_start_1based"))
-            right_end = self._coerce_int(row.get("right_end_1based"))
-            starts = [v for v in (left_start, right_start) if v is not None]
-            ends = [v for v in (left_end, right_end) if v is not None]
-            tile_start = min(starts) if starts else None
-            tile_end = max(ends) if ends else None
-            row["tile_start_1based"] = tile_start
-            row["tile_end_1based"] = tile_end
-
-            # [P1A_TARGET_RANK] begin: preserve full target display name without token truncation
-            target_display = str(row.get("target_name") or row.get("target_id") or "").strip()
-            row["target_display"] = target_display or str(row.get("target_id") or "")
-            # [P1A_TARGET_RANK] end
-
-            left_tm = self._optional_float(row.get("base_left_tm"))
-            right_tm = self._optional_float(row.get("base_right_tm"))
-            left_gc = self._optional_float(row.get("left_gc_fraction"))
-            right_gc = self._optional_float(row.get("right_gc_fraction"))
-            left_len = self._optional_float(row.get("left_len_nt"))
-            right_len = self._optional_float(row.get("right_len_nt"))
-
-            dtm = abs(left_tm - right_tm) if left_tm is not None and right_tm is not None else None
-            row["tile_display"] = (
-                f"{tile_start}-{tile_end}\ndTm: {self._fmt_opt(dtm, 2)}"
-                if tile_start is not None and tile_end is not None
-                else f"N/A\ndTm: {self._fmt_opt(dtm, 2)}"
-            )
-            row["metrics_display"] = (
-                f"P1: Len: {self._fmt_opt(left_len, 0)} / Tm: {self._fmt_opt(left_tm)} / GC%: {self._fmt_opt(None if left_gc is None else left_gc*100.0, 0)}\n"
-                f"P2: Len: {self._fmt_opt(right_len, 0)} / Tm: {self._fmt_opt(right_tm)} / GC%: {self._fmt_opt(None if right_gc is None else right_gc*100.0, 0)}"
-            )
-
-            qc_entry = qc_map.get(str(row.get("candidate_id") or ""), {})
-            def qc_line(side: str) -> str:
-                rec = qc_entry.get(side, {})
-                if not rec:
-                    return f"{side}: N/A"
-                detail = rec.get("detail_json") or {}
-                mfe = rec.get("mfe_kcal_mol")
-                if mfe is None:
-                    mfe = detail.get("energy_kcal_mol")
-                paired_fraction = rec.get("paired_fraction")
-                structure = str(rec.get("structure_dot_bracket") or detail.get("structure_dot_bracket") or "")
-                if paired_fraction is None and structure:
-                    paired = sum(1 for ch in structure if ch in "()")
-                    paired_fraction = paired / float(len(structure)) if structure else None
-                stem = rec.get("max_stem_bp")
-                if (stem is None or stem == 0) and structure:
-                    current = 0
-                    maxstem = 0
-                    for ch in structure:
-                        if ch in "()":
-                            current += 1
-                            maxstem = max(maxstem, current)
-                        else:
-                            current = 0
-                    stem = maxstem
-                return (
-                    f"{side}: MFE {self._fmt_opt(self._optional_float(mfe))} / "
-                    f"Paired {self._fmt_opt(None if paired_fraction is None else float(paired_fraction)*100.0, 0)}% / "
-                    f"Stem {int(stem or 0)}"
-                )
-
-            row["structure_qc_display"] = f"{qc_line('P1')}\n{qc_line('P2')}" if qc_entry else ""
-
-            candidate_id = str(row.get("candidate_id") or "").strip()
-            subset_meta = subset_index.get(candidate_id)
-            if subset_meta is None:
-                continue
-
-            if candidate_score_table_exists:
-                # [P313/P314] New run: selection_score (design_run_stub.py's
-                # weighted_score_v1, Tm+Primer3+Repeat only) is the sole
-                # source of truth for Rank/default order -- it's exactly
-                # what determined this candidate's subset membership.
-                # structure_adjusted_score (if structure_status=="completed")
-                # is supplementary only; it never reorders anything here.
-                score_entry = candidate_scores.get(candidate_id)
-                if score_entry is None or int(score_entry.get("eligible_for_ranking") or 0) != 1:
-                    continue
-                selection_score = self._optional_float(score_entry.get("selection_score"))
-                if selection_score is None:
-                    continue
-
-                row["is_legacy_score"] = False
-                row["selection_reason"] = str(subset_meta.get("selection_reason") or "")
-                row["tile_start_1based"] = self._coerce_int(subset_meta.get("tile_start_1based")) or row.get("tile_start_1based")
-                row["tile_end_1based"] = self._coerce_int(subset_meta.get("tile_end_1based")) or row.get("tile_end_1based")
-                row["selection_score"] = round(selection_score, 4)
-                row["structure_adjusted_score"] = self._optional_float(score_entry.get("structure_adjusted_score"))
-                row["structure_status"] = str(score_entry.get("structure_status") or "not_requested")
-                row["score_contract_version"] = str(score_entry.get("score_contract_version") or "")
-                row["tm_component_score"] = self._optional_float(score_entry.get("tm_component_score"))
-                row["primer3_component_score"] = self._optional_float(score_entry.get("primer3_component_score"))
-                row["repeat_component_score"] = self._optional_float(score_entry.get("repeat_component_score"))
-                row["structure_component_score"] = self._optional_float(score_entry.get("structure_component_score"))
-                row["component_weights"] = dict(score_entry.get("component_weights") or {})
-            else:
-                # [P314C] Legacy (pre-P313) run: no candidate_score data
-                # exists and none is computed retroactively (the original
-                # design_defaults_snapshot.scoring for this run may not even
-                # contain the parameters weighted_score_v1 needs). Fall back
-                # to the pre-P313 ranking population/ordering: gated only by
-                # subset_index membership, ordered by raw primer3_penalty.
-                row["is_legacy_score"] = True
-                row["selection_reason"] = str(subset_meta.get("selection_reason") or "")
-                row["tile_start_1based"] = self._coerce_int(subset_meta.get("tile_start_1based")) or row.get("tile_start_1based")
-                row["tile_end_1based"] = self._coerce_int(subset_meta.get("tile_end_1based")) or row.get("tile_end_1based")
-                row["selection_score"] = None
-                row["structure_adjusted_score"] = None
-                row["structure_status"] = "legacy_run"
-                row["score_contract_version"] = ""
-
-            ranked.append(row)
-
-        rank_order_source = ""
-        if self._subset_rank_order_is_valid(ranked, subset_index):
-            # C2-FIX: display_candidate_subset.rank_index is the persisted
-            # final display/selection rank for both historical and modern
-            # runs. Preserve it exactly whenever it is complete, positive,
-            # and unique for the displayed row set.
-            ranked.sort(key=lambda r: self._subset_rank_sort_key(r, subset_index))
-            rank_order_source = "display_candidate_subset.rank_index"
-        elif candidate_score_table_exists:
-            # [P313/P314] Default sort contract: eligible_for_ranking is
-            # already enforced by the `continue` above, so this is
-            # selection_score DESC, candidate_id ASC -- identical to the
-            # criteria that actually produced the subset in
-            # design_run_stub.py's _select_qc_candidate_subset.
-            ranked.sort(
-                key=lambda r: (
-                    -(float(r.get("selection_score") or 0.0)),
-                    str(r.get("candidate_id") or ""),
-                )
-            )
-            rank_order_source = "selection_score_desc_fallback"
-        else:
-            # [P314C] Pre-P313 behavior: ascending primer3_penalty.
-            ranked.sort(
-                key=lambda r: (
-                    float(r.get("primer3_penalty") or 0.0),
-                    str(r.get("candidate_id") or ""),
-                )
-            )
-            rank_order_source = "legacy_primer3_penalty_fallback"
-
-        for final_rank, row in enumerate(ranked, start=1):
-            row["final_rank"] = final_rank
-            row["final_rank_display"] = str(final_rank)
-            if row.get("is_legacy_score"):
-                row["selection_score_display"] = "Legacy"
-            elif row.get("selection_score") is None:
-                row["selection_score_display"] = "N/A"
-            else:
-                row["selection_score_display"] = self._fmt_opt(row.get("selection_score"), 2)
-
-        return ranked, {
-            "raw_count_all_statuses": len(primer3_rows),
-            "raw_count": len(completed_rows),
-            "group_count": len(ranked),
-            "display_count": len(ranked),
-            "is_legacy_run": not candidate_score_table_exists,
-            "rank_order_source": rank_order_source,
-        }
+        return _native_service_for_gui(self)._prepare_unified_rows(primer3_rows, subset_index, qc_map, candidate_scores, candidate_score_table_exists)
 
     def _resolve_run_setup_tab(self):
         candidate = self.parent()
@@ -1518,12 +1191,12 @@ class ResultsTab(QWidget):
         # doesn't fight it.
         self._explicit_history_db_path = ""
         self._history_db_path = self._default_history_db_path()
-        self._history_db_path_edit.setText(self._history_db_path)
+        self._set_history_db_path_display(self._history_db_path)
 
     def _apply_auto_context(self) -> None:
         self._explicit_history_db_path = ""
         self._history_db_path = self._default_history_db_path()
-        self._history_db_path_edit.setText(self._history_db_path)
+        self._set_history_db_path_display(self._history_db_path)
         auto_run_id = self._resolve_auto_run_id()
         if auto_run_id:
             self._run_id = auto_run_id
@@ -1648,7 +1321,7 @@ class ResultsTab(QWidget):
         self._explicit_history_db_path = self._history_db_path
         self._run_id = str(run_id or "").strip()
         self._engine_filter = str(engine or "").strip()
-        self._history_db_path_edit.setText(self._history_db_path)
+        self._set_history_db_path_display(self._history_db_path)
         self._run_id_edit.setText(self._run_id)
         self.refresh_results()
 
@@ -1689,7 +1362,9 @@ class ResultsTab(QWidget):
         else:
             notice = ""
         structure_outcome = payload.get("structure_qc_outcome")
-        if structure_outcome == "not_requested":
+        if structure_outcome == "skipped":
+            notice += "Structure QC was explicitly skipped (mode: none). "
+        elif structure_outcome == "not_requested":
             notice += "Structure QC was not requested. "
         elif structure_outcome == "not_run" and payload.get("structure_qc_outcome_reason") == "no_selected_candidates":
             notice += "Structure QC was not run because no probes were selected. "
@@ -1726,7 +1401,7 @@ class ResultsTab(QWidget):
         # which never sets an explicit path.
         if self._explicit_history_db_path:
             self._history_db_path = self._explicit_history_db_path
-            self._history_db_path_edit.setText(self._history_db_path)
+            self._set_history_db_path_display(self._history_db_path)
         else:
             self._apply_auto_history_db_path()
         self._history_db_path = self._history_db_path_edit.text().strip()
@@ -1751,6 +1426,17 @@ class ResultsTab(QWidget):
             run_id = str(run_id or "").strip()
             if not run_id:
                 return None
+            run_context = self._read_run_context_payload(self._history_db_path, run_id)
+            from split_probe_designer.jobs.structure_selection import enabled
+            output = get_run_output_dir(self._history_db_path, run_id=run_id)
+            result_path = Path(output) / 'result_stub.json' if output else None
+            if enabled(run_context) and result_path is not None and result_path.is_file():
+                result = json.loads(result_path.read_text())
+                if result.get('status') == 'completed':
+                    from split_probe_designer.provenance import verify_saved_result
+                    proof = verify_saved_result(Path(output))
+                    if proof.get('scientific_database') != 'VERIFIED_R5_STRUCTURE_AWARE_UNCAPPED_V1':
+                        raise ProvenanceError('Saved scientific result is not qualified')
             primer3_rows = self._read_primer3_rows(self._history_db_path, run_id)
             subset_index = self._read_display_subset_index(self._history_db_path, run_id)
             qc_map = self._read_single_structure_map(self._history_db_path, run_id)
@@ -1817,7 +1503,9 @@ class ResultsTab(QWidget):
         self._target_sequence_map = dict(active_result["target_sequence_map"] or {})
         self._run_context = dict(active_result.get("run_context") or {})
         self._annotation_rows_by_target = dict(active_result.get("annotation_rows_by_target") or {})
-        self._rows = list(active_result["rows"] or [])
+        self._rows = candidate_rows_with_run_adaptor_metadata(
+            list(active_result["rows"] or []), self._run_context
+        )
         stats = dict(active_result["stats"] or {})
 
         self._populate_table()
@@ -1935,6 +1623,12 @@ class ResultsTab(QWidget):
     def _sort_results_by_column(self, column: int) -> None:
         if column == 0:
             return
+        selected_candidate_id = ""
+        selected_ranges = self._table.selectedRanges()
+        if selected_ranges:
+            selected_candidate_id = str(
+                self._record_for_table_row(selected_ranges[0].topRow()).get("candidate_id") or ""
+            ).strip()
         if column == self._last_sort_column and self._last_sort_order == Qt.AscendingOrder:
             order = Qt.DescendingOrder
         else:
@@ -1942,6 +1636,8 @@ class ResultsTab(QWidget):
         self._last_sort_column = column
         self._last_sort_order = order
         self._table.sortItems(column, order)
+        if selected_candidate_id:
+            self._select_row_from_minimap_candidate(selected_candidate_id)
         self._update_checked_summary()
         self._update_viewer_from_selection()
 
@@ -1975,12 +1671,14 @@ class ResultsTab(QWidget):
         right_aligned_fields = {"final_rank_display", "selection_score_display"}
 
         for row_index, record in enumerate(self._rows):
+            tooltip = candidate_summary_text(record)
             check_item = SortableTableWidgetItem("")
             check_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
             check_item.setCheckState(Qt.Unchecked)
             check_item.setTextAlignment(int(Qt.AlignCenter | Qt.AlignVCenter))
             check_item.setData(_ROW_RECORD_ROLE, dict(record))
             check_item.setData(_SORT_KEY_ROLE, table_sort_key(row_index, SORT_NUMBER))
+            check_item.setToolTip(tooltip)
             self._table.setItem(row_index, 0, check_item)
 
             for col_index, (field, _label) in enumerate(columns[1:], start=1):
@@ -2034,6 +1732,7 @@ class ResultsTab(QWidget):
                 self._TABLE_SORT_KINDS.get(field, SORT_TEXT),
             ),
         )
+        item.setToolTip(candidate_summary_text(record))
         self._table.setItem(row, column, item)
 
     def _format_numeric(self, value: Any) -> str:
@@ -2050,9 +1749,6 @@ class ResultsTab(QWidget):
             return
         self._update_checked_summary()
         self._update_viewer_from_selection()
-        # [P2_MINIMAP_STATE] begin: checkbox changes must repaint minimap using table-owned state
-        self._update_viewer_from_selection()
-        # [P2_MINIMAP_STATE] end
 
 
     def _sync_top_x_spin_limit(self) -> None:
@@ -2243,6 +1939,8 @@ class ResultsTab(QWidget):
                 lines.append("  Structure-adjusted Score: N/A (structure QC engine failed)")
             elif structure_status == "not_requested":
                 lines.append("  Structure-adjusted Score: N/A (structure QC not requested)")
+            elif structure_status == "skipped":
+                lines.append("  Structure-adjusted Score: N/A (structure QC skipped)")
         if target:
             lines.append(f"  Target      : {target}")
         if tile:
@@ -2359,12 +2057,25 @@ class ResultsTab(QWidget):
         elif self._rows:
             sample_record = dict(self._rows[0] or {})
 
+        adapter_source_record = dict(sample_record)
+        if sample_record:
+            # The result-table record stores the persisted probe fields, while
+            # the viewer payload resolves the full P1/P2 sequences used by the
+            # native display.  Give the preview the same resolved sequences so
+            # it cannot fall back to a placeholder for a populated result.
+            viewer_payload = self._build_viewer_payload(sample_record)
+            sample_record = dict(sample_record)
+            for sequence_key in ("p1_full_seq_dna", "p2_full_seq_dna"):
+                sequence = str(viewer_payload.get(sequence_key) or "").strip()
+                if sequence:
+                    sample_record[sequence_key] = sequence
+
         dialog = ExportDialog(
             self,
             sample_record=sample_record,
             displayed_count=len(self._rows),
             checked_count=len(self.get_checked_candidate_ids()),
-            adapter_display=self._resolve_adapter_display_value(sample_record),
+            adapter_display=self._resolve_adapter_display_value(adapter_source_record),
         )
         if dialog.exec_() != dialog.Accepted:
             return
@@ -2392,7 +2103,13 @@ class ResultsTab(QWidget):
             if not out_path:
                 return
 
-            self._export_rows_to_stacked_svg(rows, settings, Path(out_path))
+            try:
+                # Use the same retained-science/selected-row checks as FASTA.
+                self._build_fasta_export_text(rows, settings)
+                self._export_rows_to_stacked_svg(rows, settings, Path(out_path))
+            except (OSError, ValueError, sqlite3.Error, RuntimeError) as exc:
+                QMessageBox.critical(self, "Export", f"SVG export validation failed: {exc}")
+                return
             QMessageBox.information(
                 self,
                 "Export",
@@ -2402,11 +2119,10 @@ class ResultsTab(QWidget):
 
         rows = self._resolve_export_rows(settings)
         if not rows:
-            QMessageBox.information(
-                self,
-                "Export",
-                "No rows matched the selected export scope.",
-            )
+            zero = self._verified_zero_no_export()
+            message = ("VERIFIED_ZERO_NO_EXPORT: completed zero-pair run; no native FASTA or Plate Export is produced."
+                       if zero else "No rows matched the selected export scope.")
+            QMessageBox.information(self, "Export", message)
             return
 
         out_path, _ = QFileDialog.getSaveFileName(
@@ -2418,7 +2134,11 @@ class ResultsTab(QWidget):
         if not out_path:
             return
 
-        fasta_text = self._build_fasta_export_text(rows, settings)
+        try:
+            fasta_text = self._build_fasta_export_text(rows, settings)
+        except (OSError, ValueError, ProvenanceError, sqlite3.Error, RuntimeError) as exc:
+            QMessageBox.critical(self, "Export", f"Export validation failed: {exc}")
+            return
         if not fasta_text.strip():
             QMessageBox.information(
                 self,
@@ -2429,7 +2149,10 @@ class ResultsTab(QWidget):
 
         out_file = Path(out_path)
         try:
-            out_file.write_text(fasta_text, encoding="utf-8")
+            from split_probe_designer.jobs.structure_selection import enabled
+            if not enabled(self._run_context):
+                with out_file.open("x", encoding="utf-8") as stream:
+                    stream.write(fasta_text)
             self._write_fasta_export_provenance(out_file, rows, settings, fasta_text)
         except (OSError, ProvenanceError, sqlite3.Error, RuntimeError) as exc:
             QMessageBox.critical(self, "Export", f"Export provenance failed: {exc}")
@@ -2440,44 +2163,23 @@ class ResultsTab(QWidget):
             f"FASTA exported: {out_file}",
         )
 
-    def _write_fasta_export_provenance(
+    def _verified_zero_no_export(self) -> dict[str, Any] | None:
+        return _native_service_for_gui(self)._verified_zero_no_export()
+
+    def _write_fasta_export_provenance(self, out_file, rows, settings, fasta_text):
+        return _native_service_for_gui(self)._write_fasta_export_provenance(out_file, rows, settings, fasta_text)
+
+    def _recover_fasta_export_publications(self):
+        return _native_service_for_gui(self)._recover_fasta_export_publications()
+
+    def _register_fasta_export_provenance(
         self,
         out_file: Path,
         rows: list[dict[str, Any]],
         settings: dict[str, Any],
         fasta_text: str,
     ) -> Path:
-        identity = file_identity(out_file)
-        export_sha256 = identity["sha256"]
-        if export_sha256 != hashlib.sha256(fasta_text.encode("utf-8")).hexdigest():
-            raise ProvenanceError("Written FASTA differs from the selected export")
-        candidate_ids = [
-            str(row.get("candidate_id") or "").strip()
-            for row in rows
-            if str(row.get("candidate_id") or "").strip()
-        ]
-        unique_candidate_ids = sorted(set(candidate_ids))
-        sidecar_path = out_file.with_suffix(out_file.suffix + ".provenance.json")
-        payload = {
-            "schema_version": "F6_EXPORT_PROVENANCE_V1",
-            "export_type": "FASTA",
-            "run_id": str(self._run_id or "").strip(),
-            "history_db_path": str(self._history_db_path or "").strip(),
-            "export_path": str(out_file),
-            "export_sha256": export_sha256,
-            "export_size_bytes": identity["size_bytes"],
-            "source_candidate_ids": unique_candidate_ids,
-            "row_count": len(rows),
-            "settings": dict(settings or {}),
-            "adaptor_identity": {
-                "selected_adaptor_pair_id": str(self._run_context.get("selected_adaptor_pair_id") or "").strip(),
-                "selected_adaptor_pair_name": str(self._run_context.get("selected_adaptor_pair_name") or "").strip(),
-                "adapter_library_id": str(self._run_context.get("adapter_library_id") or "").strip(),
-            },
-        }
-        record_export(sidecar_path, payload)
-        self._record_fasta_export_trace(out_file, export_sha256, unique_candidate_ids, payload)
-        return sidecar_path
+        return _native_service_for_gui(self)._register_fasta_export_provenance(out_file, rows, settings, fasta_text)
 
     def _record_fasta_export_trace(
         self,
@@ -2486,58 +2188,7 @@ class ResultsTab(QWidget):
         candidate_ids: list[str],
         payload: dict[str, Any],
     ) -> None:
-        if not self._history_db_path or not self._run_id:
-            return
-        output_dir = get_run_output_dir(self._history_db_path, run_id=self._run_id)
-        if not output_dir:
-            return
-        run_db_path = Path(output_dir) / "run_db.sqlite3"
-        if not run_db_path.exists():
-            return
-        with closing(sqlite3.connect(str(run_db_path))) as conn:
-            table_exists = conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='provenance_export_trace'"
-            ).fetchone()
-            if not table_exists:
-                return
-            verification = verify_run(Path(output_dir))
-            has_manifest = verification["status"] == "VERIFIED"
-            if has_manifest:
-                begin_finalization(Path(output_dir))
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO provenance_export_trace (
-                    run_id,
-                    export_id,
-                    export_type,
-                    export_path,
-                    export_sha256,
-                    source_candidate_ids_json,
-                    transform_contract_version,
-                    adaptor_identity_json,
-                    plate_manifest_sha256,
-                    created_at_utc
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-                """,
-                (
-                    self._run_id,
-                    str(out_file),
-                    "FASTA",
-                    str(out_file),
-                    export_sha256,
-                    json.dumps(candidate_ids, sort_keys=True),
-                    str(payload.get("schema_version") or "F6_EXPORT_PROVENANCE_V1"),
-                    json.dumps(payload.get("adaptor_identity") or {}, sort_keys=True),
-                    "",
-                ),
-            )
-            conn.commit()
-            busy, _, _ = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
-            if busy:
-                raise RuntimeError("Export provenance checkpoint is busy")
-        if has_manifest:
-            finalize_run(Path(output_dir), run_id=self._run_id, status=verification["run_status"])
+        return _native_service_for_gui(self)._record_fasta_export_trace(out_file, export_sha256, candidate_ids, payload)
 
 
 
@@ -2569,6 +2220,43 @@ class ResultsTab(QWidget):
         return self._sanitize_export_filename_component(base) + ".svg"
 
     def _export_rows_to_stacked_svg(self, rows: list[dict[str, Any]], settings: dict[str, Any], out_path: Path) -> None:
+        import os
+        import tempfile
+        import xml.etree.ElementTree as ET
+        out_path = Path(out_path)
+        if out_path.exists() or out_path.is_symlink():
+            raise FileExistsError("SVG destination exists; choose a new filename")
+        fd, name = tempfile.mkstemp(prefix=".spd-svg-", suffix=".svg", dir=out_path.parent)
+        os.close(fd)
+        temporary = Path(name)
+        try:
+            self._render_rows_to_stacked_svg(rows, settings, temporary)
+            try:
+                svg_tag = ET.parse(temporary).getroot().tag
+            except ET.ParseError as exc:
+                raise ValueError('Invalid SVG output') from exc
+            if svg_tag != '{http://www.w3.org/2000/svg}svg':
+                raise ValueError('Invalid SVG output')
+            with temporary.open('rb') as stream:
+                os.fsync(stream.fileno())
+            # Reuse the existing exclusive-create transaction and inode-checked
+            # rollback for SVG + its own provenance; no historical receipt repair.
+            from split_probe_designer.export.plate_transaction import publish_bytes
+            import hashlib
+            data = temporary.read_bytes()
+            sidecar = out_path.with_suffix(out_path.suffix + '.provenance.json')
+            payload = dict(schema='SPD_SAVED_RESULT_SVG_V1', export_type='SVG',
+                           export_path=str(out_path.absolute()),
+                           export_sha256=hashlib.sha256(data).hexdigest(),
+                           export_size_bytes=len(data), run_id=str(self._run_id or ''),
+                           source_candidate_ids=[str(row.get('candidate_id') or '') for row in rows],
+                           settings=dict(settings),
+                           verification_scope='VISUAL_EXPORT_FROM_SAVED_RESULTS_NOT_STRICT_RN02')
+            publish_bytes({out_path: data, sidecar: (json.dumps(payload, sort_keys=True, indent=2)+'\n').encode()})
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def _render_rows_to_stacked_svg(self, rows: list[dict[str, Any]], settings: dict[str, Any], out_path: Path) -> None:
         panel_spacing = 16
         panel_width = max(1, self._base_viewer_widget.width())
         panel_height = max(1, self._base_viewer_widget.height())
@@ -2613,133 +2301,16 @@ class ResultsTab(QWidget):
         return [dict(row or {}) for row in self._rows]
 
     def _export_header_target_name(self, row: dict[str, Any], settings: dict[str, Any]) -> str:
-        if bool(settings.get("use_normalized_target_name")):
-            normalized = str(settings.get("normalized_target_name") or "").strip()
-            if normalized:
-                prefix = str(settings.get("prefix") or "").strip()
-                return f"{prefix}{normalized}" if prefix else normalized
-
-        target_name = str(
-            row.get("target_display")
-            or row.get("target_name")
-            or row.get("target_id")
-            or "target"
-        ).strip()
-        prefix = str(settings.get("prefix") or "").strip()
-        return f"{prefix}{target_name}" if prefix else target_name
+        return _native_service_for_gui(self)._export_header_target_name(row, settings)
 
     def _resolve_adapter_display_value(self, row: dict[str, Any]) -> str:
-        record_selected_pair = (row or {}).get("selected_adaptor_pair") or {}
-        run_context_selected_pair = self._run_context.get("selected_adaptor_pair") or {}
-        return (
-            str((row or {}).get("selected_adaptor_pair_name") or "").strip()
-            or (
-                str(record_selected_pair.get("pair_name") or "").strip()
-                if isinstance(record_selected_pair, dict)
-                else ""
-            )
-            or str((row or {}).get("selected_adaptor_pair_id") or "").strip()
-            or str((row or {}).get("adapter_library_id") or "").strip()
-            or str(self._run_context.get("selected_adaptor_pair_name") or "").strip()
-            or (
-                str(run_context_selected_pair.get("pair_name") or "").strip()
-                if isinstance(run_context_selected_pair, dict)
-                else ""
-            )
-            or str(self._run_context.get("selected_adaptor_pair_id") or "").strip()
-            or str(self._run_context.get("adapter_library_id") or "").strip()
-            or "Unknown"
-        )
+        return _native_service_for_gui(self)._resolve_adapter_display_value(row)
 
     def _build_export_header(self, row: dict[str, Any], settings: dict[str, Any], arm_suffix: str) -> str:
-        parts: list[str] = []
-
-        if bool(settings.get("include_target")):
-            target_name = self._export_header_target_name(row, settings)
-            if target_name:
-                parts.append(target_name)
-
-        if bool(settings.get("include_rank")):
-            rank = str(row.get("final_rank_display") or row.get("final_rank") or row.get("rank") or "").strip()
-            if rank:
-                parts.append(f"rank={rank}")
-
-        if bool(settings.get("include_candidate_id")):
-            candidate_id = str(row.get("candidate_id") or "").strip()
-            if candidate_id:
-                parts.append(f"candidate={candidate_id}")
-
-        if bool(settings.get("include_tile")):
-            start = str(row.get("tile_start_1based") or "").strip()
-            end = str(row.get("tile_end_1based") or "").strip()
-            if start and end:
-                parts.append(f"tile={start}-{end}")
-
-        if bool(settings.get("include_penalty")):
-            penalty = str(
-                row.get("primer3_penalty")
-                or row.get("total_penalty")
-                or row.get("base_total_penalty")
-                or row.get("penalty")
-                or ""
-            ).strip()
-            if penalty:
-                parts.append(f"penalty={penalty}")
-
-        if bool(settings.get("include_adapter")):
-            adapter_display = self._resolve_adapter_display_value(row)
-            if adapter_display:
-                parts.append(f"adapter={adapter_display}")
-
-        parts.append(arm_suffix)
-        return ">" + "|".join([p for p in parts if p])
+        return _native_service_for_gui(self)._build_export_header(row, settings, arm_suffix)
 
     def _build_fasta_export_text(self, rows: list[dict[str, Any]], settings: dict[str, Any]) -> str:
-        records: list[str] = []
-
-        arm_specs = [
-            (
-                "P1",
-                [
-                    "p1_display_full",
-                    "left_augmented_seq",
-                    "left_probe_seq",
-                    "p1_arm_sequence",
-                    "left_probe_seq_dna",
-                    "probe_left_seq",
-                ],
-            ),
-            (
-                "P2",
-                [
-                    "p2_display_full",
-                    "right_augmented_seq",
-                    "right_probe_seq",
-                    "p2_arm_sequence",
-                    "right_probe_seq_dna",
-                    "probe_right_seq",
-                ],
-            ),
-        ]
-
-        for row in rows:
-            for arm_suffix, candidate_keys in arm_specs:
-                seq = ""
-                for key in candidate_keys:
-                    value = row.get(key)
-                    if value is None:
-                        continue
-                    seq = str(value).strip()
-                    if seq:
-                        break
-                if not seq:
-                    continue
-
-                header = self._build_export_header(row, settings, arm_suffix)
-                records.append(header)
-                records.append(seq)
-
-        return "\n".join(records) + ("\n" if records else "")
+        return _native_service_for_gui(self)._build_fasta_export_text(rows, settings)
 
     def _update_viewer_from_selection(self) -> None:
         selected_ranges = self._table.selectedRanges()

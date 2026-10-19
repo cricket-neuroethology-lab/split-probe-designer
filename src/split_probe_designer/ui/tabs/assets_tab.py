@@ -135,6 +135,7 @@ class AssetsTab(QWidget):
         storage_layout.setSpacing(10)
 
         form_layout = QFormLayout()
+        form_layout.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         form_layout.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
         form_layout.setFormAlignment(Qt.AlignLeft | Qt.AlignTop)
         form_layout.setHorizontalSpacing(12)
@@ -181,6 +182,7 @@ class AssetsTab(QWidget):
         genome_layout.setSpacing(10)
 
         genome_form = QFormLayout()
+        genome_form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         genome_form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
         genome_form.setFormAlignment(Qt.AlignLeft | Qt.AlignTop)
         genome_form.setHorizontalSpacing(12)

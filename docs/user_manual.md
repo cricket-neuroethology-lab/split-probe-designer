@@ -38,7 +38,7 @@ filters, scores the remaining candidates, and chooses a non-overlapping set.
   design settings. A multi-target batch creates one run per target.
 
 The GUI displays results and exports probe sequences as FASTA or SVG. A bundled
-command-line converter turns exported FASTA into IDT 96-well ordering files.
+command-line converter turns exported FASTA into Plate Export 96-well ordering files.
 
 ## 2. Before Installation
 
@@ -66,7 +66,8 @@ Prepare:
 The supplied conda environment provides Python 3.11, PyQt 5.15, SQLite,
 Bowtie2 2.5.5, BLAST+, Primer3 2.6.1, primer3-py 2.3.0, ViennaRNA, and
 openpyxl. RNAstructure is optional and must be supplied separately when that
-structure engine is selected.
+structure engine is selected. Follow the external installation and `DATAPATH`
+procedure in [Environment Setup](environment_setup.md#install-rnastructure-for-structure-qc).
 
 ### Tool purposes
 
@@ -145,6 +146,11 @@ Expected confirmation: the configured tools report a usable status. If they do
 not, correct the executable, environment name, or tool paths; do not proceed to
 a scientific run with missing required tools.
 
+Validation results are tied to the resolution mode in which they were run.
+After changing between Conda and explicit-path mode, `Not tested for this mode`
+means that `Test All` must be run again for the newly selected mode. Full paths,
+versions, and diagnostics remain available through the fields and tooltips.
+
 ### 3.5 Optional launchers
 
 These commands first check the environment and may ask before creating or
@@ -158,8 +164,10 @@ bash scripts/install_ubuntu_launcher.sh
 The macOS script supports Apple Silicon only and defaults to
 `~/Applications/Split Probe Designer.app`. The Ubuntu script installs the
 desktop entry in the current user's XDG data directories. Neither script uses
-`sudo`. Real native-desktop acceptance remains pending; source launch is the
-fallback if an installed launcher does not start.
+`sudo`. The published macOS prerelease is built with `--bundle-wheel`, so it
+does not depend on the build checkout. It remains dependent on the documented
+Conda environment and external scientific tools. Source launch is the fallback
+if an installed launcher does not start.
 
 ## 4. Initial Setup
 
@@ -263,6 +271,9 @@ again.
 cancelling the dialog does not apply the edits. If a validation message
 appears, correct the displayed values and click `Apply` again.
 
+Each scoring weight shows its complete numeric value. The display correction
+does not change defaults, validation, normalization, or score calculation.
+
 ### 5.3 Run and monitor
 
 1. Confirm at least one target is checked.
@@ -290,16 +301,23 @@ A completed run with zero selected probes is a valid outcome and is labeled
 A failed run is labeled `FAILED / incomplete`; any retained rows are diagnostic
 evidence, not a finalized successful set.
 
+At a narrow supported window size, the graphical DNA/RNA view provides scroll
+bars so the P1, mRNA, P2, validation, and legend regions remain reachable.
+Long target identifiers wrap or elide in dialog controls; hover the target
+control or select wrapped text to inspect the full stored identifier.
+
 ### 5.5 Export
 
 1. Check result rows, or leave them unchecked to export all displayed rows.
 2. Click `Export...`.
 3. Choose `All displayed` or `Checked only`.
-4. Choose `FASTA` or `SVG`, review the preview, and click `Export`.
+4. Choose `FASTA` or `SVG`, review the preview, and click `Export`. FASTA
+   preview uses the selected row's retained probe sequences when available.
 5. Choose a writable destination.
 
 FASTA export writes both the FASTA and a `.provenance.json` sidecar. Keep them
-together. SVG export produces a stacked SVG for the selected scope.
+together. SVG export produces a stacked SVG for the selected scope. Export is
+disabled when the selected scope contains no rows.
 
 ## 6. Design Parameter Reference
 
@@ -354,9 +372,12 @@ must be greater than zero. A structure-only configuration is rejected for a
 new run.
 
 Candidates are selected by score while enforcing non-overlap between their
-1-based inclusive target intervals. Full-probe structure QC is supplementary:
-it runs after selection, can add a separate structure-adjusted score and alert,
-and does not change the selected set, selection score, or rank.
+1-based inclusive target intervals. With ViennaRNA or RNAstructure enabled,
+R5 evaluates the currently scheduled candidates, rejects a pair when either
+arm reaches the inclusive structure reference boundary, and reruns the same
+non-overlap scheduler until all final pairs pass. The original non-structure
+selection score is unchanged. `none` skips structure measurement and this
+structure-aware reselection.
 
 ## 7. Results and Output
 
@@ -377,14 +398,14 @@ include rank, candidate, target, tile, penalty, and adaptor information. Arm
 suffixes `P1` and `P2` are always appended. Re-exporting a saved run uses its
 stored rows; it does not recalculate rank or sequence.
 
-### IDT ordering files
+### Plate Export ordering files
 
 Convert one or more exported FASTA files from the repository root:
 
 ```bash
-python3 scripts/split_probe_fasta_to_idt_plate.py \
+python3 scripts/split_probe_fasta_to_plate.py \
   target_a.fasta target_b.fasta \
-  --format xlsx --output HCR_IDT
+  --format xlsx --output HCR_Plate
 ```
 
 Use `--format csv` or `--format tsv` for one delimited file per plate. Every
@@ -441,7 +462,7 @@ created the files, prove scientific correctness, or turn a failed run into a
 successful one.
 
 The GUI creates the `.provenance.json` record automatically when it exports
-FASTA. The IDT converter checks that record when available and records
+FASTA. The Plate Export converter checks that record when available and records
 checksums for its own outputs. Keep each run directory intact so that its saved
 evidence and checksums remain available for review.
 
@@ -507,15 +528,15 @@ Changing storage settings does not move old data automatically.
 Activate the conda environment and run `python3 scripts/launch_app.py` from the
 repository root. On macOS, the installer supports only `arm64`. On Ubuntu,
 verify the current user's XDG data directory and environment registration.
-Native desktop acceptance is still pending for this prerelease.
+For rc3, check `~/Library/Logs/SplitProbeDesigner/launcher.log` for the exact
+environment audit and launch failure.
 
 ## 11. Limitations, Citation, and Support
 
 - Genomic screening is heuristic and conditional on returned alignments/HSPs.
 - There is no exact on-target attribution or self-hit subtraction.
 - Computational rank is not an experimental performance guarantee.
-- Real native-desktop acceptance and installed-package metadata checks are
-  deferred until after prerelease publication.
+- The macOS application is unsigned and not notarized.
 - Windows is unsupported.
 - RNAstructure is optional and not supplied by `environment.yml`.
 - Checksums detect byte changes but do not provide authorship authentication.
@@ -526,3 +547,16 @@ used.
 
 The software is distributed under the [MIT License](../LICENSE). Report issues
 through the repository's GitHub issue tracker.
+
+
+## Saved Results: export to a new destination (RC4 recovery candidate)
+
+Open the saved run, choose Export, then use the standard Qt save dialog to select the final destination and a new filename. macOS uses its native save dialog when available; Ubuntu uses the desktop-supported native or Qt dialog. Native Mac desktop acceptance is pending; Ubuntu is not qualified for this candidate. Automated offscreen tests with mocked save responses do not establish native desktop acceptance. Cancel leaves no new export. Existing destinations or sidecars are refused; choose another unused name. The native dialog's overwrite confirmation does not authorize replacing existing provenance.
+
+Previous exported files may be moved, deleted, or invalid without blocking a new export. The saved run folder, retained scientific inputs and history mapping must still be available and scientifically valid. Corrupt scientific data is rejected. A new FASTA receives its own publication/sidecar and validates retained sequence eligibility, full oligos and persisted rank order. A new SVG uses the existing Qt renderer and receives visual-export provenance; this is not a Strict RN02 claim. Both use exclusive-create/rollback publication.
+
+Old receipts are never repaired or resealed. Strict RN02 verification of the whole run can still fail for an old missing/moved export, even when a newly exported FASTA and its Plate Export verify correctly. Historical receipt verification, scientific saved-result verification, new-file publication and Plate Export provenance are separate checks. Keep a new FASTA at its exported path with its sidecars/revision when using its receipt; if relocating again, export another new independent copy from Saved Results.
+
+If a new save is interrupted or reports a publication failure, it may leave a `.spd-export-*.stage`, `.publication.json`, or unverified partial file set. Keep these as failure evidence; do not use them as successful exports or manually edit their receipts. Choose a new unused filename for the next save. The strict/legacy recovery entry point explicitly refuses to complete an interrupted independent GUI save; it will not silently create or repair files at that abandoned destination. This release does not add an automatic cleanup/abandon UI. Re-saving to the same existing path, even identical content, is refused; choose a new name. This conservative no-overwrite rule also protects sidecars.
+
+A run with an abandoned independent-save journal also blocks the legacy/strict recovery and export path until its evidence is explicitly handled; independent GUI saves to new unused names remain available. No automatic cleanup or historical receipt repair is performed.

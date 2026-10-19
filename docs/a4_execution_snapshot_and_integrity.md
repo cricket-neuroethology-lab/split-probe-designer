@@ -28,8 +28,8 @@ Finalization and immutable local revisions provide byte-integrity evidence, not
 cryptographic authenticity. A party with write access can modify and re-finalize a
 run. No signed external trust anchor is claimed. F5 decision ledgers and final-byte
 manifests remain the existing sources of truth. INDETERMINATE still aborts the whole
-run; this policy and all scoring/selection/P1/P2/IDT packing rules are unchanged.
+run; this policy and all scoring/selection/P1/P2/Plate Export packing rules are unchanged.
 
-The IDT CLI returns a concise nonzero error for invalid export provenance. Use
+The Plate Export CLI returns a concise nonzero error for invalid export provenance. Use
 --debug for the original traceback. Native desktop and installed distribution
 metadata acceptance are separate post-prerelease gates.

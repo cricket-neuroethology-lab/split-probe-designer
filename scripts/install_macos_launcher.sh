@@ -24,6 +24,9 @@
 #   bash scripts/install_macos_launcher.sh [--yes] [--non-interactive]
 #                                           [--env-name NAME]
 #                                           [--install-dir DIR]
+#                                           [--isolation-root DIR]
+#                                           [--bundle-source]
+#                                           [--bundle-wheel PATH]
 
 set -u
 
@@ -31,6 +34,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 ENSURE_SCRIPT="${SCRIPT_DIR}/ensure_runtime_environment.sh"
 SHELL_LAUNCHER_SOURCE="${SCRIPT_DIR}/launch_split_probe_designer.sh"
+ISOLATION_HELPER_SOURCE="${SCRIPT_DIR}/resolve_launch_isolation.py"
 NATIVE_LAUNCHER_SOURCE="${REPO_ROOT}/launcher/macos/native_launcher.c"
 ICON_SOURCE_PNG="${REPO_ROOT}/assets/app_icon/split_probe_designer_icon.png"
 
@@ -50,11 +54,17 @@ ENV_NAME="split-probe-designer"
 INSTALL_DIR="${HOME}/Applications"
 ASSUME_YES=0
 NON_INTERACTIVE=0
+ISOLATION_ROOT=""
+BUNDLE_SOURCE=0
+BUNDLE_WHEEL=""
 
 usage() {
   cat <<'EOF'
 Usage: install_macos_launcher.sh [--yes] [--non-interactive]
                                   [--env-name NAME] [--install-dir DIR]
+                                  [--isolation-root DIR]
+                                  [--bundle-source]
+                                  [--bundle-wheel PATH]
 
 Builds a macOS .app bundle for split-probe-designer at
 ~/Applications/Split Probe Designer.app (by default), after confirming
@@ -68,6 +78,14 @@ chosen --install-dir (default: ~/Applications). Only supports arm64
   --non-interactive    Passed through to ensure_runtime_environment.sh.
   --env-name NAME      Conda environment name (default: split-probe-designer).
   --install-dir DIR    Install parent directory (default: ~/Applications).
+  --isolation-root DIR Build a test-only bundle whose writable state is
+                       confined to an existing absolute directory outside
+                       the login home. Omit for a normal user installation.
+  --bundle-source      Copy the runtime source into the application bundle
+                       so it does not depend on the build checkout path.
+  --bundle-wheel PATH  Populate the bundled runtime from a qualified wheel,
+                       including its distribution metadata. Implies
+                       --bundle-source.
 EOF
 }
 
@@ -87,6 +105,19 @@ while [ $# -gt 0 ]; do
       ;;
     --install-dir)
       INSTALL_DIR="${2:?--install-dir requires a value}"
+      shift 2
+      ;;
+    --isolation-root)
+      ISOLATION_ROOT="${2:?--isolation-root requires a value}"
+      shift 2
+      ;;
+    --bundle-source)
+      BUNDLE_SOURCE=1
+      shift
+      ;;
+    --bundle-wheel)
+      BUNDLE_WHEEL="${2:?--bundle-wheel requires a value}"
+      BUNDLE_SOURCE=1
       shift 2
       ;;
     -h|--help)
@@ -142,6 +173,29 @@ echo "Toolchain: PASS (${CLANG_BIN})"
 if [ ! -f "${NATIVE_LAUNCHER_SOURCE}" ]; then
   echo "FAIL: native launcher source not found: ${NATIVE_LAUNCHER_SOURCE}" >&2
   exit 1
+fi
+
+if [ ! -f "${ISOLATION_HELPER_SOURCE}" ]; then
+  echo "FAIL: isolation helper not found: ${ISOLATION_HELPER_SOURCE}" >&2
+  exit 1
+fi
+
+if [ -n "${BUNDLE_WHEEL}" ]; then
+  if [ ! -f "${BUNDLE_WHEEL}" ]; then
+    echo "FAIL: bundled wheel not found: ${BUNDLE_WHEEL}" >&2
+    exit 1
+  fi
+  BUNDLE_WHEEL="$(cd "$(dirname "${BUNDLE_WHEEL}")" && pwd)/$(basename "${BUNDLE_WHEEL}")"
+fi
+
+if [ -n "${ISOLATION_ROOT}" ]; then
+  ISOLATION_ROOT="$(python3 "${ISOLATION_HELPER_SOURCE}" --root "${ISOLATION_ROOT}" --real-home "${HOME}" 2>&1)"
+  ISOLATION_EXIT_CODE=$?
+  if [ "${ISOLATION_EXIT_CODE}" -ne 0 ]; then
+    echo "Isolation root: FAIL (${ISOLATION_ROOT})" >&2
+    exit 1
+  fi
+  echo "Isolation root: PASS (${ISOLATION_ROOT})"
 fi
 
 if [ ! -x "${ENSURE_SCRIPT}" ] && [ ! -f "${ENSURE_SCRIPT}" ]; then
@@ -326,10 +380,30 @@ MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
 mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 
-# [P323F] Persisted repo root config -- inspectable, updatable on
-# reinstall, and avoids shell-quoting hazards from hardcoding a path
-# (possibly containing spaces) directly into the launcher script.
-printf '%s' "${REPO_ROOT}" > "${RESOURCES_DIR}/repo_root.txt"
+# [P323F] Persisted repo root config -- inspectable and updatable. Release
+# bundles carry their runtime source and use a relocatable marker; developer
+# bundles retain the established absolute-checkout behavior.
+if [ "${BUNDLE_SOURCE}" -eq 1 ]; then
+  BUNDLED_REPO_ROOT="${RESOURCES_DIR}/application"
+  mkdir -p "${BUNDLED_REPO_ROOT}/scripts"
+  if [ -n "${BUNDLE_WHEEL}" ]; then
+    mkdir -p "${BUNDLED_REPO_ROOT}/src"
+    python3 -m zipfile -e "${BUNDLE_WHEEL}" "${BUNDLED_REPO_ROOT}/src"
+  else
+    cp -R "${REPO_ROOT}/src" "${BUNDLED_REPO_ROOT}/src"
+  fi
+  cp "${REPO_ROOT}/scripts/launch_app.py" "${BUNDLED_REPO_ROOT}/scripts/launch_app.py"
+  cp "${REPO_ROOT}/scripts/audit_runtime_environment.py" "${BUNDLED_REPO_ROOT}/scripts/audit_runtime_environment.py"
+  printf '%s\n' '@BUNDLE_RESOURCES@/application' > "${RESOURCES_DIR}/repo_root.txt"
+else
+  printf '%s' "${REPO_ROOT}" > "${RESOURCES_DIR}/repo_root.txt"
+fi
+
+cp "${ISOLATION_HELPER_SOURCE}" "${RESOURCES_DIR}/resolve_launch_isolation.py"
+chmod +x "${RESOURCES_DIR}/resolve_launch_isolation.py"
+if [ -n "${ISOLATION_ROOT}" ]; then
+  printf '%s\n' "${ISOLATION_ROOT}" > "${RESOURCES_DIR}/isolation_root.txt"
+fi
 
 # [P323R-8] The full shell launcher (conda discovery / environment audit /
 # conda run / logging) is copied into the bundle; the native executable
@@ -434,6 +508,20 @@ if [ ! -x "${RESOURCES_DIR}/${SHELL_LAUNCHER_NAME}" ]; then
   SMOKE_OK=0
   SMOKE_REASON="bundled shell launcher is not executable"
 fi
+if [ ! -x "${RESOURCES_DIR}/resolve_launch_isolation.py" ]; then
+  SMOKE_OK=0
+  SMOKE_REASON="bundled isolation helper is not executable"
+fi
+if [ -n "${ISOLATION_ROOT}" ]; then
+  VALIDATED_ISOLATION_ROOT="$(python3 "${RESOURCES_DIR}/resolve_launch_isolation.py" --config "${RESOURCES_DIR}/isolation_root.txt" --real-home "${HOME}" 2>/dev/null)"
+  if [ "${VALIDATED_ISOLATION_ROOT}" != "${ISOLATION_ROOT}" ]; then
+    SMOKE_OK=0
+    SMOKE_REASON="isolation_root.txt failed validation"
+  fi
+elif [ -e "${RESOURCES_DIR}/isolation_root.txt" ]; then
+  SMOKE_OK=0
+  SMOKE_REASON="normal bundle unexpectedly contains isolation_root.txt"
+fi
 if [ ! -s "${RESOURCES_DIR}/${ICNS_NAME}" ]; then
   SMOKE_OK=0
   SMOKE_REASON="${ICNS_NAME} missing or empty"
@@ -450,7 +538,20 @@ for required_key in CFBundleName CFBundleDisplayName CFBundleIdentifier CFBundle
     SMOKE_REASON="Info.plist missing key ${required_key}"
   fi
 done
-if [ "$(cat "${RESOURCES_DIR}/repo_root.txt")" != "${REPO_ROOT}" ]; then
+if [ "${BUNDLE_SOURCE}" -eq 1 ]; then
+  if [ ! -f "${RESOURCES_DIR}/application/scripts/launch_app.py" ] || \
+     [ ! -f "${RESOURCES_DIR}/application/scripts/audit_runtime_environment.py" ] || \
+     [ ! -d "${RESOURCES_DIR}/application/src/split_probe_designer" ]; then
+    SMOKE_OK=0
+    SMOKE_REASON="bundled application source is incomplete"
+  elif [ "$(cat "${RESOURCES_DIR}/repo_root.txt")" != '@BUNDLE_RESOURCES@/application' ]; then
+    SMOKE_OK=0
+    SMOKE_REASON="bundled application source marker is invalid"
+  elif [ -n "${BUNDLE_WHEEL}" ] && ! find "${RESOURCES_DIR}/application/src" -maxdepth 1 -type d -name 'split_probe_designer-*.dist-info' -exec test -f '{}/METADATA' \; -print | grep -q .; then
+    SMOKE_OK=0
+    SMOKE_REASON="bundled wheel distribution metadata is missing"
+  fi
+elif [ "$(cat "${RESOURCES_DIR}/repo_root.txt")" != "${REPO_ROOT}" ]; then
   SMOKE_OK=0
   SMOKE_REASON="repo_root.txt content mismatch"
 fi

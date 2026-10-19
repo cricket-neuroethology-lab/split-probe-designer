@@ -170,8 +170,8 @@ def _resolve_conda_executable(config: dict) -> str:
     if explicit:
         candidate = Path(explicit).expanduser().resolve()
         return str(candidate)
-    found = shutil.which("conda")
-    return found or ""
+    found, _message = find_conda_executable()
+    return found
 
 
 def _resolve_env_python(config: dict) -> str:
@@ -265,6 +265,154 @@ def _resolve_conda_tool_path(tool_name: str, config: dict) -> str:
         raise FileNotFoundError(f"Could not resolve {tool_name} inside conda env.")
     return resolved_path
 # [P0028d] end
+
+
+def _detect_explicit_path(tool_name: str, executable: str | None) -> ToolTestResult:
+    raw_path = str(executable or "").strip()
+    if not raw_path:
+        return _tool_result(
+            tool_name,
+            available=False,
+            status="missing",
+            message="Executable path is empty.",
+        )
+    candidate = Path(raw_path).expanduser().resolve()
+    if not candidate.exists():
+        return _tool_result(
+            tool_name,
+            available=False,
+            resolved_path=str(candidate),
+            status="missing",
+            message=f"Executable not found: {candidate}",
+        )
+    if not candidate.is_file():
+        return _tool_result(
+            tool_name,
+            available=False,
+            resolved_path=str(candidate),
+            status="failed",
+            message=f"Path is not a file: {candidate}",
+        )
+    if not os.access(candidate, os.X_OK):
+        return _tool_result(
+            tool_name,
+            available=False,
+            resolved_path=str(candidate),
+            status="failed",
+            message=f"Permission denied or file is not executable: {candidate}",
+        )
+    return _tool_result(
+        tool_name,
+        available=True,
+        resolved_path=str(candidate),
+        status="detected",
+        message=f"Executable detected; run Test All to validate it: {candidate}",
+    )
+
+
+def prepare_conda_detection_config(config: dict) -> tuple[dict, str]:
+    """Return a temporary effective config without rewriting the user's form.
+
+    A non-empty explicit Conda path is authoritative, including when invalid.
+    An empty path may use supported discovery, but the discovered path remains
+    an effective value until the user explicitly enters and saves one.
+    """
+    effective = dict(config)
+    explicit = str(effective.get("conda_executable_path", "") or "").strip()
+    if explicit:
+        ok, message = validate_conda_executable(explicit)
+        if ok:
+            effective["conda_executable_path"] = str(Path(explicit).expanduser().resolve())
+            return effective, f"Using the current Conda executable field: {message}"
+        return effective, message
+
+    detected, message = find_conda_executable()
+    if detected:
+        effective["conda_executable_path"] = detected
+        return effective, (
+            f"Using auto-detected Conda for this detection only: {detected} ({message}). "
+            "The Conda Executable field remains empty until explicitly saved."
+        )
+    return effective, message
+
+
+def detect_tools_conda_env(config: dict) -> tuple[Dict[str, ToolTestResult], str]:
+    """Resolve candidate paths from current Conda form values without version tests."""
+    effective, conda_message = prepare_conda_detection_config(config)
+    results: Dict[str, ToolTestResult] = {}
+    env_python = _resolve_env_python(effective)
+    env_name = str(effective.get("conda_env_name", "") or "").strip()
+
+    if env_python:
+        results["primer3_python"] = _detect_explicit_path("primer3_python", env_python)
+    else:
+        try:
+            resolved_python = _resolve_conda_tool_path("python", effective)
+            results["primer3_python"] = _tool_result(
+                "primer3_python",
+                available=True,
+                resolved_path=resolved_python,
+                status="detected",
+                message="Environment Python detected; run Test All to validate primer3-py.",
+            )
+        except Exception as exc:  # noqa: BLE001
+            detail = str(exc) or ("Conda environment name is empty." if not env_name else conda_message)
+            results["primer3_python"] = _tool_result(
+                "primer3_python",
+                available=False,
+                status="failed",
+                message=_trim_message(detail),
+            )
+
+    for tool_name in TOOL_NAMES[1:]:
+        try:
+            resolved_path = _resolve_conda_tool_path(tool_name, effective)
+            results[tool_name] = _tool_result(
+                tool_name,
+                available=True,
+                resolved_path=resolved_path,
+                status="detected",
+                message="Executable detected in the selected environment; run Test All to validate it.",
+            )
+        except Exception as exc:  # noqa: BLE001
+            results[tool_name] = _tool_result(
+                tool_name,
+                available=False,
+                status="failed",
+                message=_trim_message(str(exc) or conda_message),
+            )
+    return results, conda_message
+
+
+def detect_tools_explicit_paths(tool_configs: dict) -> Dict[str, ToolTestResult]:
+    """Inspect only user-selected paths; never search for replacements."""
+    return {
+        tool_name: _detect_explicit_path(
+            tool_name,
+            str(tool_configs.get(tool_name, {}).get("executable_path", "") or ""),
+        )
+        for tool_name in TOOL_NAMES
+    }
+
+
+def detect_rna_tools(tool_configs: dict) -> dict[str, dict[str, ToolTestResult]]:
+    """Resolve RNAstructure path presence independently from Conda detection."""
+    definitions = get_external_tool_definitions()
+    results: dict[str, dict[str, ToolTestResult]] = {}
+    for logical_tool_id in RNA_LOGICAL_TOOL_NAMES:
+        logical_tool = dict(tool_configs.get(logical_tool_id) or {})
+        configured_paths = dict(logical_tool.get("executable_paths") or {})
+        executable_results: dict[str, ToolTestResult] = {}
+        for executable_id, executable_spec in dict(
+            definitions.get(logical_tool_id, {}).get("executables") or {}
+        ).items():
+            executable_name = str(executable_spec.get("executable_name") or executable_id)
+            executable_results[executable_id] = _detect_explicit_path(
+                executable_name,
+                str(configured_paths.get(executable_id) or ""),
+            )
+        results[logical_tool_id] = executable_results
+    return results
 
 
 def _failure_message_from_probe(

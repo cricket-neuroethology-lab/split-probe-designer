@@ -23,7 +23,7 @@ class R4ConfigAndPrimer3Tests(unittest.TestCase):
 
     def context(self):
         return {
-            "full_probe_qc_engine": "none",
+            "full_probe_qc_engine": self.snapshot["full_probe_qc_engine"],
             "target_annotations": [],
             "design_defaults_snapshot": copy.deepcopy(self.snapshot),
         }

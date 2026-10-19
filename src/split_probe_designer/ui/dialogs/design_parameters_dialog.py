@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from copy import deepcopy
 import math
 
-from PyQt5.QtCore import pyqtSignal
+from PyQt5.QtCore import Qt, pyqtSignal
 
 from split_probe_designer.scientific_contracts import (
     SCORING_WEIGHTS, SCORING_WEIGHT_MIN, SCORING_WEIGHT_MAX,
-    validate_scoring_weight, validate_scoring_weights,
+    validate_scoring_weight, validate_scoring_weights, PRIMER3_CHEMISTRY,
 )
 
 from PyQt5.QtWidgets import (
@@ -22,9 +23,11 @@ from PyQt5.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -43,6 +46,10 @@ from split_probe_designer.db.asset_db import (
 from split_probe_designer.utils.design_parameters_state import (
     load_design_parameters_working_json,
     save_design_parameters_working_json,
+)
+
+from split_probe_designer.application.chemistry_control import (
+    CHEMISTRY_FIELDS, ORIGIN_KEY, normalize_gui_chemistry, chemistry_errors, chemistry_summary,
 )
 
 PRIMER3_MAX_ARM_LENGTH_NT = 36
@@ -68,6 +75,13 @@ class ScoringWeightSpinBox(QAbstractSpinBox):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._special_text = ''
+        # Keep the lossless repr/float editor readable on native macOS.  This
+        # is intentionally only a geometry/accessibility change: validation,
+        # stepping and serialization remain the existing binary64 contract.
+        sample = '100.00000000000000'
+        self.setMinimumWidth(self.fontMetrics().horizontalAdvance(sample) + 42)
+        self.setAccessibleName('Scoring weight')
+        self.lineEdit().setAccessibleName('Scoring weight value')
         self.lineEdit().setText('1.0')
         self.lineEdit().textChanged.connect(self._text_changed)
 
@@ -111,6 +125,55 @@ class ScoringWeightSpinBox(QAbstractSpinBox):
             self.setValue(max(self.minimum(), min(self.maximum(), self.value() + steps)))
 
 
+class TmValueSpinBox(QAbstractSpinBox):
+    """Lossless binary64 Tm editing within the existing scientific 0..120 C range.
+
+    repr/float round-trip unchanged saved values without decimal quantization.
+    Invalid/incomplete text remains visible and is rejected on Apply/Update.
+    """
+
+    valueChanged = pyqtSignal(float)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumWidth(self.fontMetrics().horizontalAdvance('120.12345678912345') + 36)
+        self.lineEdit().setText('0.0')
+        self.lineEdit().textChanged.connect(self._text_changed)
+
+    def _text_changed(self, _text):
+        self.valueChanged.emit(self.value())
+
+    def value(self):
+        try:
+            return float(self.lineEdit().text())
+        except ValueError:
+            return math.nan
+
+    def setValue(self, value):
+        self.lineEdit().setText(repr(float(value)))
+
+    def minimum(self):
+        return 0.0
+
+    def maximum(self):
+        return 120.0
+
+    def stepEnabled(self):
+        value = self.value()
+        if not math.isfinite(value) or not self.minimum() <= value <= self.maximum():
+            return QAbstractSpinBox.StepNone
+        flags = QAbstractSpinBox.StepNone
+        if value < self.maximum():
+            flags |= QAbstractSpinBox.StepUpEnabled
+        if value > self.minimum():
+            flags |= QAbstractSpinBox.StepDownEnabled
+        return flags
+
+    def stepBy(self, steps):
+        if self.stepEnabled() != QAbstractSpinBox.StepNone:
+            self.setValue(max(self.minimum(), min(self.maximum(), self.value() + steps)))
+
+
 # [P0059b-r2b] begin
 class DesignParametersDialog(QDialog):
     """Unified design-parameter dialog backed by SQL presets."""
@@ -120,6 +183,7 @@ class DesignParametersDialog(QDialog):
         self._db_path = str(Path(db_path).expanduser().resolve())
         self._loaded_preset_id = str(preset_id or "").strip()
         self._current_loaded_sections: dict[str, dict[str, object]] = {}
+        self._chemistry_primer = normalize_gui_chemistry(dict(PRIMER3_CHEMISTRY))
         self.setWindowTitle("Design Parameters")
         self.resize(980, 760)
 
@@ -127,8 +191,8 @@ class DesignParametersDialog(QDialog):
         self._ensure_builtin_presets()
         state = get_run_selector_state(self._db_path)
         self._loaded_full_probe_qc_engine = str(
-            state.get("full_probe_qc_engine", "none") or "none"
-        ).strip() or "none"
+            state.get("full_probe_qc_engine", "viennarna") or "viennarna"
+        ).strip() or "viennarna"
         if not self._loaded_preset_id:
             self._loaded_preset_id = str(state.get("selected_sweep_preset", "") or "").strip()
 
@@ -155,6 +219,7 @@ class DesignParametersDialog(QDialog):
         body_layout.addWidget(self._build_sweep_group(), 0)
         body_layout.addWidget(self._build_search_group(), 0)
         body_layout.addWidget(self._build_primer3_group(), 0)
+        body_layout.addWidget(self._build_chemistry_group(), 0)
         body_layout.addWidget(self._build_structure_qc_group(), 0)
         body_layout.addWidget(self._build_scoring_group(), 0)
         body_layout.addStretch(1)
@@ -171,6 +236,43 @@ class DesignParametersDialog(QDialog):
         cancel_button.clicked.connect(self.reject)
         root.addWidget(buttons, 0)
         # [P0060b-r4e] end
+
+    def _build_chemistry_group(self) -> QGroupBox:
+        self.chemistry_fields = {}
+        rows = []
+        for key, label, unit in CHEMISTRY_FIELDS:
+            field = QLineEdit(self)
+            field.setReadOnly(True)
+            field.setObjectName("chemistry_" + key)
+            field.setAccessibleName(label + " (" + unit + ") — read only")
+            field.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            self.chemistry_fields[key] = field
+            display_label = {
+                "dna_concentration_nM": "DNA concentration (nM)",
+                "tm_formula": "Tm formula",
+                "salt_corrections": "Salt correction",
+            }.get(key, label + " (" + unit + ")")
+            rows.append((display_label, field))
+        self.chemistry_status_label = QLabel(self)
+        self.chemistry_status_label.setWordWrap(True)
+        group = self._build_two_column_group(
+            "Primer3 chemistry — fixed standard contract",
+            rows,
+            footer_widget=self.chemistry_status_label,
+        )
+        self._refresh_chemistry_display()
+        return group
+
+    def _refresh_chemistry_display(self) -> None:
+        for key, field in self.chemistry_fields.items():
+            if key not in self._chemistry_primer:
+                display = "<missing>"
+            elif key in {"tm_formula", "salt_corrections"} and self._chemistry_primer[key] == 1:
+                display = "SantaLucia (1)"
+            else:
+                display = str(self._chemistry_primer[key])
+            field.setText(display)
+        self.chemistry_status_label.setText(chemistry_summary(self._chemistry_primer))
 
     def _build_preset_group(self) -> QGroupBox:
         group = QGroupBox("Preset")
@@ -229,11 +331,17 @@ class DesignParametersDialog(QDialog):
         columns_row.setSpacing(20)
 
         left_form = QFormLayout()
+        left_form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        left_form.setRowWrapPolicy(QFormLayout.DontWrapRows)
+        left_form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         left_form.setContentsMargins(0, 0, 0, 0)
         left_form.setHorizontalSpacing(12)
         left_form.setVerticalSpacing(8)
 
         right_form = QFormLayout()
+        right_form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        right_form.setRowWrapPolicy(QFormLayout.DontWrapRows)
+        right_form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         right_form.setContentsMargins(0, 0, 0, 0)
         right_form.setHorizontalSpacing(12)
         right_form.setVerticalSpacing(8)
@@ -242,13 +350,27 @@ class DesignParametersDialog(QDialog):
         left_rows = rows[:split_index]
         right_rows = rows[split_index:]
 
+        label_widgets: list[QLabel] = []
+
+        def add_row(form: QFormLayout, label_text: str, widget: QWidget) -> None:
+            label_widget = QLabel(label_text, group)
+            label_widget.setWordWrap(True)
+            label_widget.setMinimumWidth(210)
+            label_widget.setMaximumWidth(250)
+            label_widget.setToolTip(label_text)
+            widget.setSizePolicy(QSizePolicy.Expanding, widget.sizePolicy().verticalPolicy())
+            form.addRow(label_widget, widget)
+            label_widgets.append(label_widget)
+
         for label, widget in left_rows:
-            left_form.addRow(label, widget)
+            add_row(left_form, label, widget)
         for label, widget in right_rows:
-            right_form.addRow(label, widget)
+            add_row(right_form, label, widget)
 
         columns_row.addLayout(left_form, 1)
         columns_row.addLayout(right_form, 1)
+        columns_row.setStretch(0, 1)
+        columns_row.setStretch(1, 1)
         outer.addLayout(columns_row)
 
         if footer_widget is not None:
@@ -266,6 +388,11 @@ class DesignParametersDialog(QDialog):
             lower_value = float(lower_spinbox.value())
             middle_value = float(middle_spinbox.value())
             upper_value = float(upper_spinbox.value())
+
+            # Do not propagate invalid/incomplete Tm edits into other fields.
+            if any(not math.isfinite(value) or not 0.0 <= value <= 120.0
+                   for value in (lower_value, middle_value, upper_value)):
+                return
 
             if lower_value > middle_value:
                 middle_spinbox.blockSignals(True)
@@ -429,15 +556,9 @@ class DesignParametersDialog(QDialog):
         )
 
     def _build_primer3_group(self) -> QGroupBox:
-        self.tm_min = QDoubleSpinBox(self)
-        self.tm_min.setRange(0.0, 120.0)
-        self.tm_min.setDecimals(1)
-        self.tm_pref = QDoubleSpinBox(self)
-        self.tm_pref.setRange(0.0, 120.0)
-        self.tm_pref.setDecimals(1)
-        self.tm_max = QDoubleSpinBox(self)
-        self.tm_max.setRange(0.0, 120.0)
-        self.tm_max.setDecimals(1)
+        self.tm_min = TmValueSpinBox(self)
+        self.tm_pref = TmValueSpinBox(self)
+        self.tm_max = TmValueSpinBox(self)
 
         self.tm_min.valueChanged.connect(
             self._ordered_spinbox_guard(
@@ -518,12 +639,8 @@ class DesignParametersDialog(QDialog):
         self.structure_alert_threshold.setRange(0.0, 100000.0)
         self.structure_alert_threshold.setDecimals(2)
 
-        # [P314-5] Renamed from "Reject threshold": audited and confirmed
-        # this value has never acted as a hard-reject boundary (the
-        # candidate that produced it was already selected into the subset
-        # before structure QC runs -- see _select_qc_candidate_subset's
-        # docstring) and per P314B never will. It is purely the quality
-        # ceiling structure_component_score is normalized against.
+        # The reference remains the quality-normalization ceiling and is
+        # also the R5 structure-aware selection reject boundary.
         self.structure_score_reference = QDoubleSpinBox(self)
         self.structure_score_reference.setRange(0.0, 100000.0)
         self.structure_score_reference.setDecimals(2)
@@ -545,7 +662,7 @@ class DesignParametersDialog(QDialog):
             [
                 ("Engine", self.full_probe_qc_engine_combo),
                 ("Alert threshold (self-structure |MFE|, kcal/mol)", self.structure_alert_threshold),
-                ("Structure score reference (quality ceiling, |MFE| kcal/mol)", self.structure_score_reference),
+                ("Structure score reference (R5 reject/quality, |MFE| kcal/mol)", self.structure_score_reference),
             ],
             footer_widget=self.structure_engine_note,
         )
@@ -589,9 +706,10 @@ class DesignParametersDialog(QDialog):
             "Selection score is calculated from Tm, Primer3 structure, and "
             "repeat/complexity quality. Weights do not need to sum to 1 or 100; "
             "the weighted sum is normalized by the sum of active weights. "
-            "Full-probe structure quality is evaluated after subset selection "
-            "and contributes only to structure_adjusted_score -- it does not "
-            "change candidate selection or Rank.",
+            "Structure QC does not modify this base selection score. Structure-based "
+            "rejection and R5 reselection may change which probe pairs are ultimately "
+            "selected. The structure weight affects only the supplementary "
+            "structure_adjusted_score; Engine = None skips Structure QC.",
             self,
         )
         self.scoring_explanation_label.setWordWrap(True)
@@ -692,12 +810,8 @@ class DesignParametersDialog(QDialog):
         self._update_summary_label()
 
     def _update_structure_qc_visibility(self) -> None:
-        # [P318] Wording matches the current P314-P317 contract: Structure
-        # QC runs only on the already-selected subset (after Rank is
-        # decided from Tm/Primer3/Repeat quality), the alert threshold is a
-        # Results-display alert rather than a selection-time hard reject,
-        # and the structure score reference is only a quality-normalization
-        # ceiling. None of this ever changes selection_score or Rank.
+        # R5 preserves the non-structure score but rejects candidates at the
+        # structure reference boundary and reruns the interval scheduler.
         engine = self._current_full_probe_qc_engine()
         enabled = engine in {"viennarna", "rnastructure"}
         note = (
@@ -706,16 +820,17 @@ class DesignParametersDialog(QDialog):
             "quality only."
             if not enabled
             else (
-                f"Full-probe Structure QC runs with the {engine} engine, after candidates "
-                "and Rank are already chosen -- it evaluates only the already-selected "
-                "subset and never changes selection_score or Rank. Alert threshold flags a "
-                "candidate for review in Results; it is not a selection-time hard reject. "
-                "Structure score reference is the quality-normalization ceiling used to "
-                "compute the separate, supplementary structure_adjusted_score."
+                f"Full-probe Structure QC uses {engine} on the currently scheduled candidates. "
+                "The alert threshold marks inclusive warnings. A candidate at or above the "
+                "structure score reference is rejected, and R5 reruns non-overlapping selection "
+                "until every final candidate passes. The original non-structure selection_score "
+                "is unchanged. ViennaRNA and RNAstructure use different thermodynamic models; "
+                "Engine = None skips structure measurement and structure-aware reselection."
             )
         )
-        if hasattr(self, "_structure_qc_group"):
-            self._structure_qc_group.setEnabled(enabled)
+        # Keep Engine operable in none mode; preserve inactive threshold values.
+        self.structure_alert_threshold.setEnabled(enabled)
+        self.structure_score_reference.setEnabled(enabled)
         self.structure_engine_note.setText(note)
 
     def _ensure_builtin_presets(self) -> None:
@@ -903,6 +1018,7 @@ class DesignParametersDialog(QDialog):
         return {
             "preset_id": self._current_preset_id(),
             "full_probe_qc_engine": self._current_full_probe_qc_engine(),
+            "scientific_selection_mode": "structure_aware_uncapped_v1",
             "sweep": dict(sections.get("sweep") or {}),
             "search": dict(sections.get("search") or {}),
             "primer3": dict(sections.get("primer3") or {}),
@@ -936,6 +1052,10 @@ class DesignParametersDialog(QDialog):
         self._update_summary_label()
 
     def _validate_before_apply(self) -> bool:
+        errors = chemistry_errors(self._chemistry_primer)
+        if errors:
+            QMessageBox.warning(self, "Unsupported saved chemistry", "\n".join(errors))
+            return False
         if self._invalid_scoring_values:
             QMessageBox.warning(self, 'Invalid design parameters', self.scoring_validation_label.text())
             return False
@@ -959,6 +1079,15 @@ class DesignParametersDialog(QDialog):
         tm_pref = float(self.tm_pref.value())
         tm_max = float(self.tm_max.value())
 
+        if any(not math.isfinite(value) or not 0.0 <= value <= 120.0
+               for value in (tm_min, tm_pref, tm_max)):
+            QMessageBox.warning(
+                self,
+                "Invalid design parameters",
+                "Tm values must be finite numbers from 0 to 120 degrees Celsius.",
+            )
+            return False
+
         if not (tm_min <= tm_pref <= tm_max):
             QMessageBox.warning(
                 self,
@@ -977,6 +1106,17 @@ class DesignParametersDialog(QDialog):
                 "GC values must satisfy min <= max.",
             )
             return False
+
+        if self._current_full_probe_qc_engine() != "none":
+            alert = float(self.structure_alert_threshold.value())
+            reference = float(self.structure_score_reference.value())
+            if reference <= 0 or alert > reference:
+                QMessageBox.warning(
+                    self,
+                    "Invalid design parameters",
+                    "Structure QC requires 0 <= alert threshold <= score reference and a positive score reference.",
+                )
+                return False
 
         return True
 
@@ -1012,12 +1152,9 @@ class DesignParametersDialog(QDialog):
                 "tm_max": float(self.tm_max.value()),
                 "gc_min": float(self.gc_min.value()),
                 "gc_max": float(self.gc_max.value()),
-                "salt_monovalent_mM": 50.0,
-                "salt_divalent_mM": 1.5,
-                "dntp_mM": 0.6,
-                "dna_concentration_nM": 50.0,
-                "tm_formula": 1,
-                "salt_corrections": 1,
+                **deepcopy({key: self._chemistry_primer[key]
+                            for key in (*PRIMER3_CHEMISTRY, ORIGIN_KEY)
+                            if key in self._chemistry_primer}),
             },
             "scoring": {
                 # [P313/P314] weighted_score_v1 contract -- see _build_scoring_group.
@@ -1032,9 +1169,8 @@ class DesignParametersDialog(QDialog):
                 "primer3_normalization_method": "fixed_reference",
                 "primer3_reference_basis": "empirical_multi_run_p95_v1",
                 "structure_alert_threshold": float(self.structure_alert_threshold.value()),
-                # [P314-5] public name for what was "structure_reject_threshold"
-                # -- it is a quality-normalization ceiling, not a hard-reject
-                # boundary (structure QC only ever runs post-selection).
+                # R5 uses this as both the rejection boundary and the
+                # structure-quality normalization reference.
                 "structure_score_reference": float(self.structure_score_reference.value()),
             },
         }
@@ -1043,6 +1179,8 @@ class DesignParametersDialog(QDialog):
         sweep = dict(sections.get("sweep") or {})
         search = dict(sections.get("search") or {})
         primer3 = dict(sections.get("primer3") or {})
+        self._chemistry_primer = normalize_gui_chemistry(primer3)
+        self._refresh_chemistry_display()
         scoring = dict(sections.get("scoring") or {})
 
         self.half_len_min.setValue(int(sweep.get("half_len_min", 23)))
@@ -1089,9 +1227,10 @@ class DesignParametersDialog(QDialog):
         idx = self.blast_soft_masking.findText(blast_soft_masking)
         self.blast_soft_masking.setCurrentIndex(idx if idx >= 0 else 0)
 
-        self.tm_min.setValue(float(primer3.get("tm_min", 58.0)))
-        self.tm_pref.setValue(float(primer3.get("tm_pref", 60.0)))
-        self.tm_max.setValue(float(primer3.get("tm_max", 64.0)))
+        # Loading is not a user edit: never enforce/clamp an incoming triplet.
+        # Preserve its exact floats (and show invalid stored values for rejection).
+        for name, default in (("tm_min", 61.5), ("tm_pref", 64.0), ("tm_max", 66.5)):
+            self._set_widget_value_safely(getattr(self, name), float(primer3.get(name, default)))
         self.gc_min.setValue(float(primer3.get("gc_min", 40.0)))
         self.gc_max.setValue(float(primer3.get("gc_max", 65.0)))
 
@@ -1252,8 +1391,8 @@ class DesignParametersDialog(QDialog):
             qc_summary = (
                 f"Alert >= {self.structure_alert_threshold.value():.2f}, "
                 f"score reference = {self.structure_score_reference.value():.2f} "
-                f"(|MFE|, kcal/mol; post-selection quality ceiling, not a "
-                f"selection-time reject boundary); structure quality weight = "
+                f"(|MFE|, kcal/mol; R5 rejection and quality reference); "
+                f"structure quality weight = "
                 f"{self.structure_quality_weight.value()!r}."
             )
         self.summary_label.setText(

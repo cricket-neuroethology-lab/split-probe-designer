@@ -1,0 +1,10 @@
+include LICENSE
+include README.md
+include CHANGELOG.md
+include pyproject.toml
+recursive-include docs *.md *.html
+recursive-include scripts *.py *.sh
+recursive-include launcher *.c
+recursive-include assets *.png
+recursive-include src *.py *.json *.sql
+prune tests

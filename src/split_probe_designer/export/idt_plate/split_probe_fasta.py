@@ -32,7 +32,7 @@ _RANK_FIELD_PREFIX = "rank="
 _ANCHOR_INDEX_PATTERN = re.compile(r"__A(\d{6})__")
 
 
-def parse_split_probe_fasta(text: str, *, source_fasta: str) -> list[ProbeOligo]:
+def parse_split_probe_fasta(text: str, *, source_fasta: str, header_contract: str | None = None) -> list[ProbeOligo]:
     """Parse raw FASTA text into ProbeOligo records, in file order.
 
     Raises IdtPlateContractError for any record that does not satisfy the
@@ -56,7 +56,7 @@ def parse_split_probe_fasta(text: str, *, source_fasta: str) -> list[ProbeOligo]
                 f"{current_header!r}"
             )
         seen_headers.add(current_header)
-        oligos.append(_parse_record(current_header, "".join(current_lines), source_fasta=source_fasta))
+        oligos.append(_parse_record(current_header, "".join(current_lines), source_fasta=source_fasta, header_contract=header_contract))
 
     for raw_line in text.splitlines():
         line = raw_line.strip()
@@ -80,7 +80,7 @@ def parse_split_probe_fasta(text: str, *, source_fasta: str) -> list[ProbeOligo]
     return oligos
 
 
-def _parse_record(header_line: str, raw_sequence: str, *, source_fasta: str) -> ProbeOligo:
+def _parse_record(header_line: str, raw_sequence: str, *, source_fasta: str, header_contract: str | None = None) -> ProbeOligo:
     header = header_line[1:].strip()
     if not header:
         raise IdtPlateContractError(f"{source_fasta}: empty FASTA header (malformed FASTA)")
@@ -114,6 +114,20 @@ def _parse_record(header_line: str, raw_sequence: str, *, source_fasta: str) -> 
         raise IdtPlateContractError(
             f"{source_fasta}: missing candidate_id (no 'candidate=' field) in header: {header_line!r}"
         )
+
+    if header_contract is not None:
+        from split_probe_designer.jobs.annotation_integrity import HEADER_CONTRACT, escape, unescape
+        if header_contract != HEADER_CONTRACT:
+            raise IdtPlateContractError("Unknown native header identity contract")
+        def decode(token: str) -> str:
+            value = unescape(token)
+            if escape(value) != token:
+                raise IdtPlateContractError("Noncanonical escaped native identity")
+            if any(ord(c) < 32 or ord(c) == 127 for c in value):
+                raise IdtPlateContractError("Control characters in native identity are unsupported")
+            return value
+        target_label = decode(target_label)
+        candidate_id = decode(candidate_id)
 
     sequence = _validate_sequence(raw_sequence, source_fasta=source_fasta, header=header_line)
 

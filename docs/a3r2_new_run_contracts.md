@@ -23,7 +23,7 @@ updated presets, not stored results or historical exports.
   hashes are `INVALID_DECLARATION`; missing/unreadable references are
   `REFERENCE_UNAVAILABLE`; valid unequal hashes are `MISMATCH`. Only a matching
   declared hash is `VERIFIED`. Failures occur before scientific tool invocations.
-- IDT sidecars must be JSON objects with a valid matching `export_sha256`.
+- Plate Export sidecars must be JSON objects with a valid matching `export_sha256`.
   Optional linkage fields must have their expected types. Legacy FASTA without
   a sidecar remains supported. Malformed JSON, encoding, checksum, and revision
   errors produce controlled nonzero CLI errors before any output, including
@@ -31,7 +31,7 @@ updated presets, not stored results or historical exports.
   sidecars remain supported subject to the same checksum/revision validation.
 
 No historical ranking, sequence, score, locus decision, S1 migration, P1/P2,
-or IDT packing is recalculated. Stored identity95 is preserved, since a legacy
+or Plate Export packing is recalculated. Stored identity95 is preserved, since a legacy
 default cannot reliably be distinguished from an intentional user override.
 Integrity verification is not authenticity; reference/index ancestry that was
 not recorded remains unavailable. Offscreen tests are not native desktop acceptance.

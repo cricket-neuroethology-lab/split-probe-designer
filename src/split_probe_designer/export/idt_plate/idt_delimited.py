@@ -1,4 +1,4 @@
-"""IDT 96-well plate ordering, CSV/TSV output -- one file per plate.
+"""96-well plate ordering, CSV/TSV output -- one file per plate.
 
 [P326D] Stdlib `csv` module only. No pandas / numpy / openpyxl /
 xlsxwriter reference anywhere in this module or its import chain --
@@ -15,6 +15,7 @@ already-computed layout every other writer uses.
 from __future__ import annotations
 
 import csv
+import io
 from pathlib import Path
 
 from split_probe_designer.export.idt_plate.model import WellAssignment
@@ -45,16 +46,20 @@ def write_idt_delimited(
     output_stem = Path(output_stem)
 
     written: list[Path] = []
+    contents = {}
     for plate_name, plate_assignments in group_by_plate_sorted(assignments).items():
         plate_path = output_stem.parent / f"{output_stem.name}_{plate_name}.{fmt}"
         # newline="" per the csv module's own documented recommendation,
         # so it -- not the platform's universal-newline translation --
         # controls line terminators.
-        with open(plate_path, "w", newline="", encoding="utf-8") as handle:
-            writer = csv.writer(handle, delimiter=delimiter)
-            writer.writerow(WORKBOOK_COLUMNS)
-            for assignment in plate_assignments:
-                writer.writerow([assignment.well, assignment.sequence_name, assignment.sequence])
+        handle = io.StringIO(newline="")
+        writer = csv.writer(handle, delimiter=delimiter)
+        writer.writerow(WORKBOOK_COLUMNS)
+        for assignment in plate_assignments:
+            writer.writerow([assignment.well, assignment.sequence_name, assignment.sequence])
+        contents[plate_path] = handle.getvalue().encode('utf-8')
         written.append(plate_path)
 
+    from split_probe_designer.export.plate_transaction import publish_bytes
+    publish_bytes(contents)
     return written

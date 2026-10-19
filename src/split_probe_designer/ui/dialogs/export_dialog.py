@@ -17,6 +17,7 @@ from PyQt5.QtWidgets import (
     QRadioButton,
     QVBoxLayout,
     QWidget,
+    QSizePolicy,
 )
 
 
@@ -66,6 +67,7 @@ class ExportDialog(QDialog):
 
         format_group = QGroupBox("Format", self)
         format_layout = QFormLayout(format_group)
+        format_layout.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         self._format_combo = QComboBox(format_group)
         self._format_combo.addItems(["FASTA", "SVG"])
         format_layout.addRow("Output format", self._format_combo)
@@ -81,10 +83,13 @@ class ExportDialog(QDialog):
 
         name_group = QGroupBox("Normalized Target Name", self)
         name_form = QFormLayout(name_group)
+        name_form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
 
         self._use_normalized_target_checkbox = QCheckBox("Use normalized target name", name_group)
         self._prefix_edit = QLineEdit(name_group)
         self._normalized_target_edit = QLineEdit(name_group)
+        self._prefix_edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._normalized_target_edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
         self._prefix_edit.setPlaceholderText("Optional prefix")
         self._normalized_target_edit.setPlaceholderText("Normalized target name")
@@ -131,8 +136,8 @@ class ExportDialog(QDialog):
         self._include_penalty_checkbox = QCheckBox("penalty", header_group)
         self._include_adapter_checkbox = QCheckBox("adapter", header_group)
         self._include_tile_checkbox.setChecked(True)
-        self._include_penalty_checkbox.setChecked(False)
-        self._include_adapter_checkbox.setChecked(False)
+        self._include_penalty_checkbox.setChecked(True)
+        self._include_adapter_checkbox.setChecked(True)
         self._include_adapter_checkbox.setToolTip(
             "Include the selected adapter pair name in FASTA headers"
         )
@@ -275,6 +280,10 @@ class ExportDialog(QDialog):
 
     def _refresh_preview(self) -> None:
         fmt = self._format_combo.currentText().strip().upper()
+        effective_count = (
+            self._checked_count if self._scope_checked_radio.isChecked() else self._displayed_count
+        )
+        self._export_now_button.setEnabled(effective_count > 0)
 
         if fmt == "SVG":
             scope = "Checked only" if self._scope_checked_radio.isChecked() else "All displayed"
@@ -294,10 +303,13 @@ class ExportDialog(QDialog):
 
         p1 = self._build_fasta_header("P1")
         p2 = self._build_fasta_header("P2")
+        p1_sequence = self._record_value("p1_full_seq_dna", "left_aug", "left_probe")
+        p2_sequence = self._record_value("p2_full_seq_dna", "right_aug", "right_probe")
         preview_lines = [
+            "[FASTA export preview]",
             p1,
-            "NNNNNNNNNNNNNNNNNNNN",
+            p1_sequence or "[sequence unavailable in preview]",
             p2,
-            "NNNNNNNNNNNNNNNNNNNN",
+            p2_sequence or "[sequence unavailable in preview]",
         ]
         self._preview.setPlainText("\n".join(preview_lines))

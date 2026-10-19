@@ -16,6 +16,7 @@ from PyQt5.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+    QSizePolicy,
 )
 
 from split_probe_designer.db.asset_db import (
@@ -58,6 +59,9 @@ class AnnotationEditorDialog(QDialog):
         top_row = QHBoxLayout()
         top_row.setSpacing(8)
         self.target_combo = QComboBox(self)
+        self.target_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.target_combo.setMinimumContentsLength(24)
+        self.target_combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.target_combo.currentIndexChanged.connect(self._load_current_target_annotations)
         self.import_csv_button = QPushButton("Import CSV...", self)
         self.import_csv_button.clicked.connect(self._import_csv)
@@ -112,6 +116,7 @@ class AnnotationEditorDialog(QDialog):
             length = int(getattr(target, "length", 0) or 0)
             label = f"{target_name or target_id} [{target_id}] len={length}"
             self.target_combo.addItem(label, target_id)
+            self.target_combo.setItemData(self.target_combo.count() - 1, label, Qt.ToolTipRole)
         self.target_combo.blockSignals(False)
         if self.target_combo.count() > 0:
             self.target_combo.setCurrentIndex(0)

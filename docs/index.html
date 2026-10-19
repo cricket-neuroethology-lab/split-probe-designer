@@ -179,7 +179,7 @@ footer{
 <tr>
 <td>Structure QC engine setting</td>
 <td><code>none</code> / <code>viennarna</code> / <code>rnastructure</code></td>
-<td>Post-selection structural evaluation only</td>
+<td>Lazy structural rejection and reselection, or explicit skip with <code>none</code></td>
 </tr>
 </tbody>
 </table></div>
@@ -225,7 +225,7 @@ footer{
 <li><strong>Annotation exclusion</strong> — see Section 5.</li>
 <li><strong>Off-target screening (Bowtie2, then BLAST)</strong> — see Section 6.</li>
 <li><strong>Primer3 metric validity (sentinel/non-finite protection)</strong> — see Section 7.4.</li>
-<li><strong>Tm range</strong> — the arm's melting temperature must fall within <code>[tm_min, tm_max]</code> (default 58–64 °C).</li>
+<li><strong>Tm range</strong> — the arm's melting temperature must fall within <code>[tm_min, tm_max]</code> (default 61.5–66.5 °C).</li>
 </ol>
 <p>A candidate whose <strong>either</strong> arm fails filters 1–5 is never even written out for downstream steps (it is never included in the FASTA sent to off-target screening). Filters 6–9 act on candidates that did pass 1–5.</p>
 <div class="table-wrap"><table>
@@ -424,16 +424,17 @@ footer{
 <p><strong>Implementation:</strong> <code>_select_qc_candidate_subset()</code>, <code>_weighted_interval_schedule_rows()</code>, <code>_resolve_subset_candidate_limit()</code>.</p>
 <hr/>
 <h2 id="10-structure-qc">10. Structure QC<a aria-label="Link to 10. Structure QC" class="heading-anchor" href="#10-structure-qc">¶</a></h2>
-<p>Structure QC (secondary-structure / self-folding stability, via RNAfold [ViennaRNA] or RNAstructure) is the one evaluation stage that runs <strong>after</strong> subset selection, not before.</p>
+<p>Structure QC (secondary-structure / self-folding stability, via RNAfold [ViennaRNA] or RNAstructure) is evaluated lazily on the candidates selected by each R5 scheduling round.</p>
 <p><strong>Execution order, confirmed by reading the code:</strong></p>
-<pre><code>eligible candidates → selection_score → non-overlapping subset selection → Structure QC
+<pre><code>eligible candidates → selection_score → non-overlapping schedule → Structure QC
+                    → reject failed pairs → reschedule → converge
 </code></pre>
-<p>Structure QC is applied <strong>only</strong> to the up-to-50 already-selected candidates per target, never to the full eligible population. This is a deliberate architectural choice, grounded in a measured cost: running the external folding tool on the full eligible population of a real production run (~1.5 million candidates) was estimated, from an actual measured per-call latency (~15 ms), at roughly 13 hours — versus roughly 1.5 seconds for the ~50-candidate selected subset. Running it before selection was judged computationally infeasible for real-sized targets.</p>
-<p><strong>What is measured:</strong> each selected candidate's arms are folded individually (via RNAfold's minimum free energy, MFE, calculation). The raw quantity is the magnitude of a favorable (negative) fold: <code>score_raw = |min(0, MFE_kcal_per_mol)|</code> — larger values mean a stronger, more stable self-structure (undesirable for a probe arm, which should stay single-stranded to hybridize).</p>
+<p>Structure QC is applied only to candidates reached by the scheduler, never eagerly to the full eligible population. A rejected pair is permanently removed and can expose a replacement candidate in the next round. The process converges only when every pair in the current schedule has a verified passing structure result.</p>
+<p><strong>What is measured:</strong> each scheduled candidate's arms are folded individually. ViennaRNA uses RNAfold. RNAstructure uses Fold to predict the CT structure and <code>efn2 --simple</code> to calculate the authoritative free energy of that concrete structure. The raw quantity is <code>score_raw = |min(0, MFE_kcal_per_mol)|</code>; larger values mean stronger self-structure.</p>
 <p><strong>Normalization:</strong></p>
 <pre><code>structure_quality = clamp(1 − score_raw / structure_score_reference, 0, 1)
 </code></pre>
-<p><code>structure_score_reference</code> defaults to <strong>8.0</strong> kcal/mol and is user-editable. Like the Primer3 reference (Section 8.2), this is a quality-normalization ceiling, <strong>not</strong> a hard pass/fail threshold — Structure QC only ever runs on already-selected candidates, so by the time it runs there is no more selection decision left for it to gate.</p>
+<p><code>structure_score_reference</code> defaults to <strong>8.0</strong> kcal/mol and is user-editable. It is both the quality-normalization reference and the inclusive R5 rejection boundary: either arm with <code>score_raw &gt;= structure_score_reference</code> rejects the pair. <code>structure_alert_threshold</code> is an inclusive warning boundary below rejection.</p>
 <p><strong>Runtime status contract.</strong> Every selected candidate's <code>structure_status</code> is one of three explicit states, so a failure can never be silently mistaken for "not evaluated":</p>
 <ul>
 <li><code>not_requested</code> — the Structure QC engine setting was <code>none</code>, or (for non-selected candidates) Structure QC simply never runs on them at all.</li>
@@ -448,9 +449,9 @@ footer{
 </code></pre>
 <p>This is the same weighted-average formula as <code>selection_score</code> (Section 8.4), but computed <strong>after</strong> subset selection, over all four components including Structure quality, for the selected subset only.</p>
 <blockquote>
-<p><strong><code>structure_adjusted_score</code> does not determine subset membership or Rank in the current implementation.</strong> It is written to a separate database column, computed strictly after <code>selection_score</code>/<code>rank_index</code>/subset membership are already final, and the code path that updates it (<code>_update_candidate_score_structure_result</code>) is not permitted to touch <code>selection_score</code>, <code>rank_index</code>, or <code>eligible_for_ranking</code> — those columns are simply absent from its update statement.</p>
+<p><strong><code>structure_adjusted_score</code> does not replace <code>selection_score</code> or alter the scheduler's objective.</strong> Structure eligibility can change subset membership through rejection and reselection, while surviving candidates retain their original non-structure score.</p>
 </blockquote>
-<p>The two-stage architecture (cheap components decide selection; the expensive component only refines an already-fixed set's display value) exists for the computational-cost reason described in Section 10 — folding every eligible candidate before selection was measured as computationally infeasible, so Structure quality cannot be part of the score that decides <em>which</em> candidates survive to be evaluated by it. <code>structure_adjusted_score</code> is a supplementary, display-only refinement of the already-selected set, not the application's primary selection criterion.</p>
+<p>The lazy architecture keeps structure quality out of the numerical scheduling weight, but it is still a hard eligibility gate. <code>structure_adjusted_score</code> remains a supplementary display value for candidates that survive that gate.</p>
 <p><strong>Implementation:</strong> <code>_update_candidate_score_structure_result()</code>, <code>_select_qc_candidate_subset()</code> (docstring explicitly documents this contract).</p>
 <hr/>
 <h2 id="12-rank-and-results-interpretation">12. Rank and Results interpretation<a aria-label="Link to 12. Rank and Results interpretation" class="heading-anchor" href="#12-rank-and-results-interpretation">¶</a></h2>
@@ -523,10 +524,10 @@ footer{
 <li><strong>No automatic transcript-aware biological inference.</strong> The application does not know about exons, introns, splice sites, or any external annotation database unless <em>you</em> supply that information as an annotation. <code>exclude_design</code> exclusion is entirely user/configuration-driven (Section 5).</li>
 <li><strong>GC content is a hard filter only, never a continuous score component.</strong> A candidate either falls within your configured GC range or it doesn't exist; there is no "how close to ideal GC" contribution to <code>selection_score</code>.</li>
 <li><strong>Off-target hit count is a hard filter only, never a continuous score component.</strong> Passing off-target screening is binary (≤1 hit); the number of hits does not scale a continuous quality value.</li>
-<li><strong>Structure QC never reruns or revises subset selection.</strong> It cannot change which candidates were chosen or their Rank (Section 11).</li>
+<li><strong>Structure QC does not add a new score term to the scheduler.</strong> It can reject a scheduled pair and trigger reselection, changing the final subset while preserving the non-structure objective (Section 10).</li>
 <li><strong><code>selection_score</code> is not an experimentally calibrated probability of probe success.</strong> It is a weighted combination of three sequence-property quality metrics (Tm proximity to preference, Primer3 structural-penalty normalization, dinucleotide-complexity normalization), none of which were fit or validated against wet-lab hybridization outcomes.</li>
 <li><strong>The Primer3 <code>primer3_penalty_reference_max</code> (default 150.0) is not a universal biological rejection threshold.</strong> It is an empirical normalization reference derived from this application's own historical run population, used only to scale <code>primer3_penalty</code> into a [0,1] quality value; candidates above it are not rejected, only capped at zero quality for that one component.</li>
-<li><strong>The <code>structure_score_reference</code> (default 8.0 kcal/mol) is likewise a normalization ceiling, not a hard reject boundary</strong> — Structure QC only ever evaluates already-selected candidates, so by construction it cannot act as a selection gate.</li>
+<li><strong>The <code>structure_score_reference</code> (default 8.0 kcal/mol) is an inclusive hard reject boundary and a normalization reference.</strong></li>
 <li><strong>The "arm-length preferred" concept does not exist in the current candidate-generation algorithm.</strong> All lengths in <code>[half_len_min_nt, half_len_max_nt]</code> are swept exhaustively with no bias toward any particular length.</li>
 <li><strong>The software does not guarantee experimental hybridization success, specificity, or signal.</strong> It is a sequence-design and in-silico filtering tool; final validation is the researcher's responsibility.</li>
 </ul>
@@ -547,17 +548,17 @@ footer{
   → eligible candidates (eval_status == "completed")
   → normalized component qualities (Tm, Primer3, Repeat)            [adds: three [0,1] quality values per candidate]
   → weighted selection_score                                        [adds: one combined 0–100 score per candidate]
-  → non-overlapping subset selection (weighted interval DP)         [selects: up to 50 non-overlapping candidates/target;
-                                                                      assigns: rank_index]
-  → Structure QC (selected subset only)                             [adds: structure_status, structure_component_score]
+  → non-overlapping schedule (weighted interval DP)                 [selects: current non-overlapping candidates/target]
+  → Structure QC (current schedule only)                            [rejects at the inclusive reference boundary;
+                                                                      repeats scheduling until all final pairs pass]
   → structure_adjusted_score                                        [adds: a supplementary, post-hoc combined score;
-                                                                      does NOT change rank_index or subset membership]
-  → Results / Rank                                                  [displays the above; adds nothing new]
+                                                                      does NOT replace selection_score]
+  → final Results / Rank                                            [assigned after structure-aware convergence]
 </code></pre>
 <hr/>
 <h2 id="17-worked-conceptual-example">17. Worked conceptual example<a aria-label="Link to 17. Worked conceptual example" class="heading-anchor" href="#17-worked-conceptual-example">¶</a></h2>
 <p><em>All numeric values below (sequences, Tm, entropy, penalty) are <strong>illustrative</strong>, not measured data. The equations applied to them are the real implementation equations from Sections 7–11.</em></p>
-<p>Suppose a 600 nt target, default Design Parameters (<code>half_len_min_nt=23</code>, <code>half_len_max_nt=27</code>, <code>gap_nt=2</code>, <code>tm_min=58</code>, <code>tm_pref=60</code>, <code>tm_max=64</code>, <code>gc_min_fraction=0.40</code>, <code>gc_max_fraction=0.65</code>, all quality weights = 1.0, <code>primer3_penalty_reference_max=150.0</code>). The default range is centered on 25 nt and permits several nucleotides of length adjustment; it does not force 25 nt or require symmetric left/right arm lengths.</p>
+<p>Illustrative legacy Tm snapshot (not current new-run defaults): suppose a 600 nt target with Design Parameters (<code>half_len_min_nt=23</code>, <code>half_len_max_nt=27</code>, <code>gap_nt=2</code>, <code>tm_min=58</code>, <code>tm_pref=60</code>, <code>tm_max=64</code>, <code>gc_min_fraction=0.40</code>, <code>gc_max_fraction=0.65</code>, all quality weights = 1.0, <code>primer3_penalty_reference_max=150.0</code>). The default range is centered on 25 nt and permits several nucleotides of length adjustment; it does not force 25 nt or require symmetric left/right arm lengths.</p>
 <ol>
 <li><strong>Arm generation:</strong> at anchor position 300, a left arm of length 20 and a right arm of length 20 are cut from the target and reverse-complemented → candidate <code>T1__A000300__L20_R20</code>.</li>
 <li><strong>Hard-filter pass:</strong> GC = 48% (within 40–65%), no homopolymer run &gt; 4, dinucleotide entropy = 1.8 bits (≥ 1.50), no qualifying repeat motif, no annotation overlap. Off-target: assume this candidate is anchor 300's representative (longest-arm) candidate, so its full tile (<code>left_seq+NN+right_seq</code>) is the one Bowtie2 query for this anchor and reports exactly 1 hit (the on-target locus); BLAST then separately reports exactly 1 hit for this candidate's own 20 nt left-arm and 20 nt right-arm lengths → passes off-target screening.</li>
@@ -567,8 +568,8 @@ footer{
 <li><strong>Complexity quality:</strong> entropy 1.8, min 1.50, max 4.0 → <code>(1.8−1.5)/(4.0−1.5) = 0.12</code>.</li>
 <li><strong>Selection score:</strong> <code>100 × (0.80+0.70+0.12)/3 = 54.0</code>.</li>
 <li><strong>Subset-selection consequence:</strong> if a nearby overlapping anchor scores 58.0 but spatially conflicts with this candidate, the non-overlap optimization may still choose <em>this</em> 54.0 candidate over the higher-scoring one if doing so allows an additional non-overlapping candidate elsewhere on the target to also be included, maximizing total selected quality (Section 9).</li>
-<li><strong>Structure QC (post-selection):</strong> RNAfold reports MFE = −3.2 kcal/mol for the left arm and −1.1 kcal/mol for the right arm → <code>score_raw</code> average = <code>(3.2+1.1)/2 = 2.15</code>; <code>structure_quality = 1 − 2.15/8.0 = 0.73</code>; <code>structure_status = "completed"</code>.</li>
-<li><strong>Structure-adjusted score:</strong> <code>100 × (0.80+0.70+0.12+0.73)/4 = 58.75</code> — a separate, supplementary value; <code>rank_index</code> (already assigned in step 8) is unchanged.</li>
+<li><strong>Structure QC (scheduled candidate):</strong> RNAfold reports MFE = −3.2 kcal/mol for the left arm and −1.1 kcal/mol for the right arm. Both are below the 8.0 reject boundary, so the pair passes; <code>structure_quality = 1 − 2.15/8.0 = 0.73</code>.</li>
+<li><strong>Structure-adjusted score:</strong> <code>100 × (0.80+0.70+0.12+0.73)/4 = 58.75</code> — a separate display value. Final <code>rank_index</code> is assigned after the schedule converges.</li>
 <li><strong>Final display:</strong> Results shows this candidate with its assigned Rank, <code>Score = 54.0</code>, and a Structure QC cell showing <code>structure_status="completed"</code>, <code>structure_adjusted_score=58.75</code>, and the underlying MFE/fold summary.</li>
 </ol>
 <hr/>
@@ -584,8 +585,8 @@ footer{
 <li><code>selection_score</code> is computed from Tm, Primer3, and Repeat/complexity quality only; Structure quality is excluded from it by construction.</li>
 <li>Non-overlapping subset selection is a weighted-interval dynamic-programming optimization, not a naive top-N sort.</li>
 <li><code>eligible_for_ranking</code> and <code>rank_index</code> are each assigned in exactly one place in the codebase.</li>
-<li>Structure QC executes strictly after subset selection, only on the selected subset.</li>
-<li><code>structure_adjusted_score</code> is written by a code path that cannot modify <code>selection_score</code>, <code>rank_index</code>, or subset membership.</li>
+<li>Structure QC executes lazily on each current schedule; a rejected pair is removed and the weighted interval scheduler runs again.</li>
+<li><code>structure_adjusted_score</code> does not modify <code>selection_score</code>; structure pass/fail can change final subset membership through reselection.</li>
 <li>Legacy runs (no <code>candidate_score</code> table) are detected explicitly and never retroactively scored.</li>
 <li>The <code>structure_status</code> contract has three explicit states (<code>not_requested</code>/<code>completed</code>/<code>engine_failed</code>), with a machine-readable <code>structure_status_reason</code> distinguishing a runtime/configuration failure (e.g. missing history database path) from a per-candidate engine error — no state is left ambiguous between "not requested" and "failed."</li>
 <li>A full UI→engine consistency gate (every editable Design Parameters field traced from the UI widget through the run snapshot to the actual engine reader function or generated external-tool command) currently reports <strong>zero</strong> unconnected parameters.</li>
@@ -784,7 +785,7 @@ footer{
 </tr>
 <tr>
 <td>Tm min / preferred / max</td>
-<td>58 / 60 / 64 °C</td>
+<td>61.5 / 64.0 / 66.5 °C</td>
 <td>Hard filter + Tm quality</td>
 </tr>
 <tr>

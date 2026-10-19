@@ -1472,6 +1472,22 @@ def update_run_execution_status(
 # [P0039] end
 
 
+def get_run_output_dir_readonly(db_path: str | Path, *, run_id: str) -> str:
+    """Verification lookup: missing/legacy schema refuses without migration."""
+    from split_probe_designer.db.readonly import readonly_database, ReadonlyDatabaseError
+    normalized_run_id = str(run_id).strip()
+    if not normalized_run_id:
+        return ""
+    with readonly_database(db_path) as connection:
+        columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(run)")}
+        if not {"run_id", "output_dir"} <= columns:
+            raise ReadonlyDatabaseError("READONLY_HISTORY_SCHEMA_UNAVAILABLE")
+        rows = connection.execute("SELECT output_dir FROM run WHERE run_id = ?", (normalized_run_id,)).fetchall()
+        if len(rows) > 1:
+            raise ReadonlyDatabaseError("READONLY_HISTORY_AMBIGUOUS_RUN")
+        return str(rows[0]["output_dir"] or "").strip() if rows else ""
+
+
 def get_run_output_dir(db_path: str | Path, *, run_id: str) -> str:
     normalized_run_id = str(run_id).strip()
     if not normalized_run_id:

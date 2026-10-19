@@ -47,7 +47,7 @@ class CaptureContractTests(unittest.TestCase):
     def test_failed_tool_does_not_claim_partial_raw_was_parsed(self):
         raw = self.root / "raw.tsv"
         raw.write_text("partial\trow\n")
-        with patch.object(worker.subprocess, "run", return_value=subprocess.CompletedProcess(["tool"], 2, "", "failed")):
+        with patch.object(worker, "run_owned", return_value=subprocess.CompletedProcess(["tool"], 2, "", "failed")):
             result = worker._execute_search(["tool", "--option"], raw, self.root / "stderr")
         payload = json.loads(raw.with_suffix(".tsv.execution.json").read_text())
         self.assertEqual(result.returncode, 2)
@@ -60,7 +60,7 @@ class CaptureContractTests(unittest.TestCase):
     def test_successful_process_is_still_explicitly_unparsed(self):
         raw = self.root / "raw.tsv"
         raw.write_text("")
-        with patch.object(worker.subprocess, "run", return_value=subprocess.CompletedProcess(["tool"], 0, "", "")):
+        with patch.object(worker, "run_owned", return_value=subprocess.CompletedProcess(["tool"], 0, "", "")):
             worker._execute_search(["tool"], raw, self.root / "stderr")
         self.assertEqual(json.loads(raw.with_suffix(".tsv.execution.json").read_text())["status"], "EXECUTED_UNPARSED")
 

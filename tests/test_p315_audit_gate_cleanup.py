@@ -165,7 +165,7 @@ class Bowtie2ReportAllRemovalTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
         with mock.patch(
-            "split_probe_designer.jobs.design_run_stub.subprocess.run", side_effect=fake_run
+            "split_probe_designer.jobs.design_run_stub.run_owned", side_effect=fake_run
         ):
             _run_bowtie2(
                 bowtie2_executable="bowtie2",
@@ -551,7 +551,7 @@ class UiToEngineConsumptionGateTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
             with mock.patch(
-                "split_probe_designer.jobs.design_run_stub.subprocess.run", side_effect=fake_run
+                "split_probe_designer.jobs.design_run_stub.run_owned", side_effect=fake_run
             ):
                 _run_blast_short(
                     blastn_executable="blastn",
@@ -589,7 +589,7 @@ class UiToEngineConsumptionGateTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
             with mock.patch(
-                "split_probe_designer.jobs.design_run_stub.subprocess.run", side_effect=fake_run
+                "split_probe_designer.jobs.design_run_stub.run_owned", side_effect=fake_run
             ):
                 _run_bowtie2(
                     bowtie2_executable="bowtie2",
@@ -615,6 +615,19 @@ class UiToEngineConsumptionGateTests(unittest.TestCase):
             run_context = self._run_context_from_dialog(dialog)
             requested_engine, _executed = _resolve_requested_full_probe_qc_engines(run_context)
             self.assertEqual(requested_engine, "rnastructure")
+
+    def test_structure_qc_note_describes_r5_rejection_and_none_skip(self) -> None:
+        with TemporaryDirectory() as tmp_dir:
+            dialog = self._make_dialog(Path(tmp_dir))
+            idx = dialog.full_probe_qc_engine_combo.findData("rnastructure")
+            dialog.full_probe_qc_engine_combo.setCurrentIndex(idx)
+            note = dialog.structure_engine_note.text()
+            self.assertIn("is rejected", note)
+            self.assertIn("reruns non-overlapping selection", note)
+            self.assertIn("original non-structure selection_score is unchanged", note)
+            idx = dialog.full_probe_qc_engine_combo.findData("none")
+            dialog.full_probe_qc_engine_combo.setCurrentIndex(idx)
+            self.assertIn("disabled", dialog.structure_engine_note.text())
 
     def test_algorithm_audit_v2_section_13_class_d_count_is_zero(self) -> None:
         """Consolidated gate: as of P315, no currently-editable

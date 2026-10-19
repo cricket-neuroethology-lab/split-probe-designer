@@ -12,7 +12,7 @@ stale intermediate completed metadata. Metadata identifying another run is not
 used. When completion cannot be established, the summary says so instead of
 implying success. No new Qt signal connection is introduced.
 
-Export eligibility, sequences, rank order and existing FASTA/IDT transformations
+Export eligibility, sequences, rank order and existing FASTA/Plate Export transformations
 are unchanged. Exports continue to record the requested run and candidate IDs.
 Export provenance re-finalization preserves a failed run's failed status.
 Runtime validation uses disposable copies, never production history databases.
