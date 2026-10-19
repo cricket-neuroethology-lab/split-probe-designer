@@ -24,6 +24,7 @@ Design constraints (see docs/installer_runtime_baseline_audit_P321.md):
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -131,6 +132,7 @@ class RuntimeAuditResult:
     env_name: str
     env_exists: bool
     python_version: str
+    env_python_executable: str = ""
     checks: list[CheckResult] = field(default_factory=list)
     messages: list[str] = field(default_factory=list)
 
@@ -149,7 +151,11 @@ class RuntimeAuditResult:
         lines = [
             f"ENV_STATUS={self.env_status}",
             f"CONDA_EXECUTABLE={self.conda_executable or '(not found)'}",
+            f"CONDA_EXECUTABLE_FOUND={'YES' if self.conda_found else 'NO'}",
+            f"REQUESTED_ENVIRONMENT_FOUND={'YES' if self.env_exists else 'NO'}",
+            f"REQUESTED_ENVIRONMENT_USABLE={'YES' if self.env_status == STATUS_READY else 'NO'}",
             f"ENVIRONMENT={self.env_name}",
+            f"ENV_PYTHON_EXECUTABLE={self.env_python_executable or '(not found)'}",
             f"PYTHON_VERSION={self.python_version or '(unknown)'}",
         ]
         for item in self.checks:
@@ -186,26 +192,84 @@ def discover_conda_executable(config: dict | None = None) -> tuple[str, str]:
 # [P322D] end
 
 
-def list_conda_environment_names(conda_executable: str) -> list[str]:
+def _conda_json(conda_executable: str, args: list[str]) -> dict:
     if not conda_executable:
-        return []
-    result = run_command([conda_executable, "env", "list", "--json"], timeout_sec=30)
+        return {}
+    result = run_command(
+        [conda_executable, *args],
+        timeout_sec=30,
+        env={"PYTHONNOUSERSITE": "1", "CONDA_NO_PLUGINS": "true"},
+    )
     if result.returncode != 0:
-        return []
+        return {}
     import json
 
     try:
         payload = json.loads(result.stdout or "{}")
     except (TypeError, ValueError):
-        return []
-    names: list[str] = []
-    for raw_path in payload.get("envs", []) or []:
-        names.append(Path(str(raw_path)).name)
-    return names
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def list_conda_environment_names(conda_executable: str) -> list[str]:
+    payload = _conda_json(conda_executable, ["env", "list", "--json"])
+    return [Path(str(raw_path)).name for raw_path in payload.get("envs", []) or []]
 
 
 def conda_environment_exists(conda_executable: str, env_name: str) -> bool:
-    return env_name in list_conda_environment_names(conda_executable)
+    if _standard_environment_prefix(conda_executable, env_name) is not None:
+        return True
+    env_payload = _conda_json(conda_executable, ["env", "list", "--json"])
+    info_payload = _conda_json(conda_executable, ["info", "--json"])
+    root_raw = str(info_payload.get("root_prefix", "") or "").strip()
+    env_dirs_raw = info_payload.get("envs_dirs", []) or []
+    if not root_raw or not isinstance(env_dirs_raw, list):
+        return False
+
+    root = Path(root_raw).expanduser().resolve()
+    allowed = {Path(str(item)).expanduser().resolve() for item in env_dirs_raw if str(item).strip()}
+    expected_paths = {directory / env_name for directory in allowed}
+    if root.name == env_name:
+        expected_paths.add(root)
+
+    listed_paths = {
+        Path(str(item)).expanduser().resolve()
+        for item in env_payload.get("envs", []) or []
+        if str(item).strip()
+    }
+    return bool(expected_paths & listed_paths)
+
+
+def _standard_environment_prefix(conda_executable: str, env_name: str) -> Path | None:
+    """Return an environment prefix visible without starting Conda.
+
+    Native launch must not initialize every installation merely to learn that
+    its standard environment directory lacks the requested name. Besides being
+    unnecessary, sequentially starting different Conda bases can contend in a
+    GUI launch before the application event loop exists. The supported standard
+    layouts are the candidate base's ``envs`` directory and the per-user shared
+    ``~/.conda/envs`` directory.
+    """
+    executable = Path(conda_executable).expanduser().resolve()
+    base = executable.parent.parent
+    prefixes = [base / "envs" / env_name, Path.home() / ".conda" / "envs" / env_name]
+    if base.name == env_name:
+        prefixes.insert(0, base)
+    for prefix in prefixes:
+        python = prefix / "bin" / "python"
+        if prefix.is_dir() and python.is_file():
+            return prefix.resolve()
+    return None
+
+
+def _conda_path_is_executable(conda_executable: str) -> bool:
+    candidate = Path(conda_executable)
+    return candidate.is_file() and os.access(candidate, os.X_OK)
+
+
+def _environment_python_is_executable(env_python: str) -> bool:
+    candidate = Path(env_python)
+    return candidate.is_file() and os.access(candidate, os.X_OK)
 
 
 def _run_in_env(
@@ -213,22 +277,28 @@ def _run_in_env(
     env_name: str,
     code: str,
     *,
+    env_python: str = "",
     extra_env: dict[str, str] | None = None,
     timeout_sec: int = 20,
 ):
     env = {"PYTHONNOUSERSITE": "1"}
     if extra_env:
         env.update(extra_env)
+    command = (
+        [env_python, "-s", "-c", code]
+        if env_python
+        else [conda_executable, "run", "-n", env_name, "python", "-s", "-c", code]
+    )
     return run_command(
-        [conda_executable, "run", "-n", env_name, "python", "-s", "-c", code],
+        command,
         timeout_sec=timeout_sec,
         env=env,
     )
 
 
-def probe_python_version(conda_executable: str, env_name: str) -> str:
+def probe_python_version(conda_executable: str, env_name: str, env_python: str = "") -> str:
     code = "import sys; print('%d.%d.%d' % sys.version_info[:3])"
-    result = _run_in_env(conda_executable, env_name, code)
+    result = _run_in_env(conda_executable, env_name, code, env_python=env_python)
     if result.returncode != 0:
         return ""
     return _first_line(result.stdout)
@@ -246,9 +316,9 @@ def python_is_supported(version_string: str) -> bool:
     return parsed is not None and parsed == SUPPORTED_PYTHON_MINOR
 
 
-def probe_pyqt5(conda_executable: str, env_name: str) -> CheckResult:
+def probe_pyqt5(conda_executable: str, env_name: str, env_python: str = "") -> CheckResult:
     code = "import PyQt5.QtCore as _c; print(_c.PYQT_VERSION_STR)"
-    result = _run_in_env(conda_executable, env_name, code)
+    result = _run_in_env(conda_executable, env_name, code, env_python=env_python)
     if result.returncode != 0:
         return CheckResult(
             "PYQT5",
@@ -259,7 +329,7 @@ def probe_pyqt5(conda_executable: str, env_name: str) -> CheckResult:
     return CheckResult("PYQT5", CHECK_STATUS_PASS, f"PyQt5 {version}")
 
 
-def probe_app_import(conda_executable: str, env_name: str, src_dir: Path) -> CheckResult:
+def probe_app_import(conda_executable: str, env_name: str, src_dir: Path, env_python: str = "") -> CheckResult:
     # [P322J] PYTHONPATH=<repo>/src; python -c "import split_probe_designer"
     # -- import-only smoke check. No QApplication is created here; a real
     # GUI-startup smoke test belongs to P323/P324's launcher work.
@@ -268,6 +338,7 @@ def probe_app_import(conda_executable: str, env_name: str, src_dir: Path) -> Che
         conda_executable,
         env_name,
         code,
+        env_python=env_python,
         extra_env={"PYTHONPATH": str(src_dir)},
     )
     if result.returncode != 0:
@@ -279,7 +350,7 @@ def probe_app_import(conda_executable: str, env_name: str, src_dir: Path) -> Che
     return CheckResult("APP_IMPORT", CHECK_STATUS_PASS, "import split_probe_designer OK")
 
 
-def probe_openpyxl(conda_executable: str, env_name: str) -> CheckResult:
+def probe_openpyxl(conda_executable: str, env_name: str, env_python: str = "") -> CheckResult:
     """[P326D] OPENPYXL is an OPTIONAL feature dependency: it backs only
     XLSX read/write (split_probe_designer.export.idt_plate.idt_workbook).
     P326C originally classified it as a required, READY-blocking check --
@@ -298,7 +369,7 @@ def probe_openpyxl(conda_executable: str, env_name: str) -> CheckResult:
     does not need to enforce that.
     """
     code = "import openpyxl; print(openpyxl.__version__)"
-    result = _run_in_env(conda_executable, env_name, code)
+    result = _run_in_env(conda_executable, env_name, code, env_python=env_python)
     if result.returncode != 0:
         return CheckResult(
             "OPENPYXL",
@@ -311,12 +382,16 @@ def probe_openpyxl(conda_executable: str, env_name: str) -> CheckResult:
     return CheckResult("OPENPYXL", CHECK_STATUS_PASS, f"openpyxl {version}")
 
 
-def probe_analysis_tools(conda_executable: str, env_name: str) -> list[CheckResult]:
+def probe_analysis_tools(conda_executable: str, env_name: str, env_python: str = "") -> list[CheckResult]:
     # [P322I] Reuses tool_resolver.test_tools_conda_env verbatim -- the
     # exact same per-tool probing logic the app's own Assets/Settings tab
     # already uses, so this audit and the app's own tool-testing UI can
     # never disagree about whether a tool is available.
-    config = {"conda_executable_path": conda_executable, "conda_env_name": env_name}
+    config = {
+        "conda_executable_path": conda_executable,
+        "conda_env_name": env_name,
+        "env_python_path": env_python,
+    }
     raw = tool_resolver.test_tools_conda_env(config)
 
     def aggregate(tool_names: tuple[str, ...], label: str) -> CheckResult:
@@ -357,36 +432,20 @@ def probe_rnastructure() -> CheckResult:
     )
 
 
-def audit_runtime_environment(
+def _audit_one_conda(
     *,
+    conda_executable: str,
+    conda_message: str,
     env_name: str = CANONICAL_ENV_NAME,
     src_dir: Path | None = None,
-    conda_config: dict | None = None,
+    environment_prefix: Path | None = None,
 ) -> RuntimeAuditResult:
-    """[P322E] Single entry point producing the READY / REPAIR_REQUIRED /
-    MISSING / INCOMPATIBLE / CONDA_NOT_FOUND verdict. Read-only: performs
-    no installs, upgrades, downgrades, or deletions."""
+    """Audit one already validated Conda executable without mutation."""
     if src_dir is None:
         src_dir = Path(__file__).resolve().parents[3] / "src"
 
-    conda_executable, conda_message = discover_conda_executable(conda_config)
-    if not conda_executable:
-        return RuntimeAuditResult(
-            env_status=STATUS_CONDA_NOT_FOUND,
-            conda_executable="",
-            conda_found=False,
-            env_name=env_name,
-            env_exists=False,
-            python_version="",
-            messages=[
-                "Conda executable could not be found (CONDA_EXE, PATH, or known "
-                "Anaconda/Miniconda install locations).",
-                "This tool will not download or install Miniconda/Anaconda automatically.",
-                "Install conda yourself, then re-run this audit.",
-            ],
-        )
-
-    env_exists = conda_environment_exists(conda_executable, env_name)
+    environment_prefix = environment_prefix or _standard_environment_prefix(conda_executable, env_name)
+    env_exists = environment_prefix is not None or conda_environment_exists(conda_executable, env_name)
     if not env_exists:
         return RuntimeAuditResult(
             env_status=STATUS_MISSING,
@@ -398,7 +457,20 @@ def audit_runtime_environment(
             messages=[f"Conda environment '{env_name}' does not exist yet."],
         )
 
-    python_version = probe_python_version(conda_executable, env_name)
+    env_python = str(environment_prefix / "bin" / "python") if environment_prefix else ""
+    if env_python and not _environment_python_is_executable(env_python):
+        return RuntimeAuditResult(
+            env_status=STATUS_INCOMPATIBLE,
+            conda_executable=conda_executable,
+            conda_found=True,
+            env_name=env_name,
+            env_exists=True,
+            python_version="",
+            env_python_executable=env_python,
+            messages=[f"Environment Python is missing or not executable: {env_python}"],
+        )
+
+    python_version = probe_python_version(conda_executable, env_name, env_python)
     if not python_version:
         return RuntimeAuditResult(
             env_status=STATUS_INCOMPATIBLE,
@@ -407,6 +479,7 @@ def audit_runtime_environment(
             env_name=env_name,
             env_exists=True,
             python_version="",
+            env_python_executable=env_python,
             messages=[
                 f"Could not determine the Python version inside '{env_name}' "
                 "(the environment may be broken). Not attempting automatic repair.",
@@ -422,6 +495,7 @@ def audit_runtime_environment(
             env_name=env_name,
             env_exists=True,
             python_version=python_version,
+            env_python_executable=env_python,
             messages=[
                 f"Python {python_version} in '{env_name}' is not the release-validated "
                 f"{supported} series. Not changing the Python version automatically.",
@@ -429,10 +503,10 @@ def audit_runtime_environment(
         )
 
     checks = [
-        probe_pyqt5(conda_executable, env_name),
-        probe_app_import(conda_executable, env_name, src_dir),
-        probe_openpyxl(conda_executable, env_name),
-        *probe_analysis_tools(conda_executable, env_name),
+        probe_pyqt5(conda_executable, env_name, env_python),
+        probe_app_import(conda_executable, env_name, src_dir, env_python),
+        probe_openpyxl(conda_executable, env_name, env_python),
+        *probe_analysis_tools(conda_executable, env_name, env_python),
         probe_rnastructure(),
     ]
 
@@ -450,9 +524,125 @@ def audit_runtime_environment(
         env_name=env_name,
         env_exists=True,
         python_version=python_version,
+        env_python_executable=env_python,
         checks=checks,
         messages=[msg for msg in (conda_message,) if msg and env_status != STATUS_READY],
     )
+
+
+def _conda_not_found_result(
+    env_name: str,
+    *,
+    conda_executable: str = "",
+    messages: list[str] | None = None,
+) -> RuntimeAuditResult:
+    default_messages = [
+        "Conda executable could not be found (CONDA_EXE, PATH, or known "
+        "Anaconda/Miniconda install locations).",
+        "This tool will not download or install Miniconda/Anaconda automatically.",
+        "Install conda yourself, then re-run this audit.",
+    ]
+    return RuntimeAuditResult(
+        env_status=STATUS_CONDA_NOT_FOUND,
+        conda_executable=conda_executable,
+        conda_found=False,
+        env_name=env_name,
+        env_exists=False,
+        python_version="",
+        messages=messages or default_messages,
+    )
+
+
+def audit_runtime_environment(
+    *,
+    env_name: str = CANONICAL_ENV_NAME,
+    src_dir: Path | None = None,
+    conda_config: dict | None = None,
+) -> RuntimeAuditResult:
+    """Select and audit the first usable requested environment.
+
+    An explicit configured executable or ``CONDA_EXE`` is authoritative:
+    only that executable is validated and audited. Automatic discovery
+    evaluates canonical-deduplicated candidates in the established order,
+    continuing past invalid Conda executables and installations where the
+    requested environment is absent or unusable. This function is read-only.
+    """
+    if src_dir is None:
+        src_dir = Path(__file__).resolve().parents[3] / "src"
+
+    config = dict(conda_config or {})
+    configured = str(config.get("conda_executable_path", "") or "").strip()
+    inherited = os.environ.get("CONDA_EXE", "").strip()
+    explicit = configured or inherited
+
+    if explicit:
+        canonical = str(Path(explicit).expanduser().resolve())
+        if not _conda_path_is_executable(canonical):
+            return _conda_not_found_result(
+                env_name,
+                conda_executable=canonical,
+                messages=[
+                    f"Explicit Conda executable is invalid: {canonical}",
+                    "The path is missing, is not a file, or is not executable.",
+                    "No automatic fallback was attempted.",
+                ],
+            )
+        result = _audit_one_conda(
+            conda_executable=canonical,
+            conda_message="",
+            env_name=env_name,
+            src_dir=src_dir,
+        )
+        if result.env_status != STATUS_READY:
+            result.messages.append("Explicit Conda selection was authoritative; no fallback was attempted.")
+        return result
+
+    diagnostics: list[str] = []
+    valid_failures: list[RuntimeAuditResult] = []
+    for candidate in tool_resolver.find_conda_candidates():
+        canonical = str(Path(candidate).expanduser().resolve())
+        environment_prefix = _standard_environment_prefix(canonical, env_name)
+        if environment_prefix is None:
+            diagnostics.append(
+                f"Conda candidate {canonical}: environment '{env_name}' status={STATUS_MISSING}."
+            )
+            valid_failures.append(
+                RuntimeAuditResult(
+                    env_status=STATUS_MISSING,
+                    conda_executable=canonical,
+                    conda_found=Path(canonical).is_file(),
+                    env_name=env_name,
+                    env_exists=False,
+                    python_version="",
+                    messages=[f"Conda environment '{env_name}' does not exist in a supported environment directory."],
+                )
+            )
+            continue
+        if not _conda_path_is_executable(canonical):
+            diagnostics.append(f"Conda candidate {canonical}: executable missing or not executable.")
+            continue
+
+        result = _audit_one_conda(
+            conda_executable=canonical,
+            conda_message="",
+            env_name=env_name,
+            src_dir=src_dir,
+            environment_prefix=environment_prefix,
+        )
+        if result.env_status == STATUS_READY:
+            return result
+        diagnostics.append(
+            f"Conda candidate {canonical}: environment '{env_name}' status={result.env_status}."
+        )
+        valid_failures.append(result)
+
+    if not valid_failures:
+        return _conda_not_found_result(env_name, messages=diagnostics or None)
+
+    selected = next((item for item in valid_failures if item.env_exists), valid_failures[0])
+    selected.messages = diagnostics + selected.messages
+    selected.messages.append("All supported Conda candidates were evaluated; none was usable.")
+    return selected
 
 
 def repair_packages(result: RuntimeAuditResult) -> list[str]:

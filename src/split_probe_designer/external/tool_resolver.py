@@ -146,7 +146,15 @@ def validate_conda_executable(path: str | Path) -> tuple[bool, str]:
         return False, f"Conda path is not a file: {candidate}"
 
     try:
-        result = run_command([str(candidate), "--version"])
+        # A cold Finder/LaunchServices start can spend more than the generic
+        # 20-second subprocess default initializing Conda on macOS. Keep this
+        # bounded, but allow enough time to distinguish a slow valid executable
+        # from an unusable candidate before continuing discovery.
+        result = run_command(
+            [str(candidate), "--version"],
+            timeout_sec=30,
+            env={"PYTHONNOUSERSITE": "1", "CONDA_NO_PLUGINS": "true"},
+        )
     except Exception as exc:  # noqa: BLE001
         return False, _trim_message(str(exc))
 
@@ -235,6 +243,7 @@ def _run_conda(args: list[str], config: dict):
 def _resolve_conda_tool_path(tool_name: str, config: dict) -> str:
     conda_exe = _resolve_conda_executable(config)
     env_name = str(config.get("conda_env_name", "") or "").strip()
+    env_python = _resolve_env_python(config)
     if not conda_exe:
         raise FileNotFoundError("Conda executable not found.")
     if not env_name:
@@ -246,10 +255,18 @@ def _resolve_conda_tool_path(tool_name: str, config: dict) -> str:
         "print(p or ''); "
         "sys.exit(0 if p else 2)"
     )
-    probe_command = [conda_exe, "run", "-n", env_name, "python", "-s", "-c", code]
+    probe_command = (
+        [env_python, "-s", "-c", code]
+        if env_python
+        else [conda_exe, "run", "-n", env_name, "python", "-s", "-c", code]
+    )
+    probe_env = {"PYTHONNOUSERSITE": "1"}
+    if env_python:
+        env_bin = str(Path(env_python).parent)
+        probe_env["PATH"] = env_bin + os.pathsep + os.environ.get("PATH", "")
     result = run_command(
         probe_command,
-        env={"PYTHONNOUSERSITE": "1"},
+        env=probe_env,
     )
     if result.returncode != 0:
         raise FileNotFoundError(

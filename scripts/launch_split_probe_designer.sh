@@ -24,8 +24,13 @@ set -u
 # process's own exit code must be captured and logged, not treated as a
 # fatal shell error (see the guarded invocation near the bottom).
 
-LAUNCHER_VERSION="1"
+LAUNCHER_VERSION="2"
 ENV_NAME="split-probe-designer"
+
+# A packaged application source tree is a release payload, not a Python
+# bytecode cache. Prevent bootstrap and environment interpreters from trying
+# to create/replace __pycache__ files inside the .app bundle at launch time.
+export PYTHONDONTWRITEBYTECODE=1
 
 # [P323B-1] Resolve this script's own installed location.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -200,6 +205,7 @@ log "launcher version: ${LAUNCHER_VERSION}"
 log "OS/uname: $(uname -a 2>&1)"
 log "repo root: ${REPO_ROOT}"
 log "environment name: ${ENV_NAME}"
+log "inherited CONDA_EXE: ${CONDA_EXE:-<unset>}"
 log "real login home: ${REAL_LOGIN_HOME}"
 log "effective HOME: ${HOME}"
 log "XDG config/cache/data/state: ${XDG_CONFIG_HOME:-<unset>} | ${XDG_CACHE_HOME:-<unset>} | ${XDG_DATA_HOME:-<unset>} | ${XDG_STATE_HOME:-<unset>}"
@@ -222,7 +228,7 @@ log "bootstrap python: ${BOOTSTRAP_PYTHON}"
 # [P322 reuse] Read-only audit -- never creates/repairs here. Consumed by
 # scripts/ensure_runtime_environment.sh (installer-time) and by this
 # launcher (launch-time) alike, so both stay in sync automatically.
-AUDIT_OUTPUT="$("${BOOTSTRAP_PYTHON}" "${AUDIT_SCRIPT}" --env-name "${ENV_NAME}" --quiet 2>&1)"
+AUDIT_OUTPUT="$("${BOOTSTRAP_PYTHON}" "${AUDIT_SCRIPT}" --env-name "${ENV_NAME}" 2>&1)"
 AUDIT_EXIT_CODE=$?
 log "audit output:"
 while IFS= read -r audit_line; do
@@ -232,11 +238,13 @@ done <<<"${AUDIT_OUTPUT}"
 ENV_STATUS="$(printf '%s\n' "${AUDIT_OUTPUT}" | grep '^ENV_STATUS=' | head -1 | cut -d= -f2-)"
 CONDA_EXECUTABLE="$(printf '%s\n' "${AUDIT_OUTPUT}" | grep '^CONDA_EXECUTABLE=' | head -1 | cut -d= -f2-)"
 PYTHON_VERSION="$(printf '%s\n' "${AUDIT_OUTPUT}" | grep '^PYTHON_VERSION=' | head -1 | cut -d= -f2-)"
+ENV_PYTHON_EXECUTABLE="$(printf '%s\n' "${AUDIT_OUTPUT}" | grep '^ENV_PYTHON_EXECUTABLE=' | head -1 | cut -d= -f2-)"
 
 log "audit exit code: ${AUDIT_EXIT_CODE}"
 log "audit status: ${ENV_STATUS:-UNKNOWN}"
 log "conda executable: ${CONDA_EXECUTABLE:-(none)}"
 log "python version (env): ${PYTHON_VERSION:-(unknown)}"
+log "environment python: ${ENV_PYTHON_EXECUTABLE:-(none)}"
 
 if [ "${ENV_STATUS}" != "READY" ]; then
   fail "Runtime environment is not ready (status: ${ENV_STATUS:-UNKNOWN}). Run scripts/ensure_runtime_environment.sh from a terminal to diagnose/repair, then re-launch."
@@ -245,15 +253,20 @@ fi
 if [ -z "${CONDA_EXECUTABLE}" ]; then
   fail "Environment audit reported READY but no conda executable was recorded; this should not happen. See audit output above in the log."
 fi
+if [ -z "${ENV_PYTHON_EXECUTABLE}" ] || [ ! -x "${ENV_PYTHON_EXECUTABLE}" ]; then
+  fail "Environment audit reported READY but no executable environment Python was recorded. See audit output above in the log."
+fi
 
 GUI_ENTRY="${REPO_ROOT}/scripts/launch_app.py"
-log "launch command: ${CONDA_EXECUTABLE} run -n ${ENV_NAME} python ${GUI_ENTRY}"
+ENV_BIN_DIR="$(dirname "${ENV_PYTHON_EXECUTABLE}")"
+export PATH="${ENV_BIN_DIR}:${PATH}"
+log "launch command: ${ENV_PYTHON_EXECUTABLE} ${GUI_ENTRY}"
 
 if [ "${LOG_DIR_READY}" -eq 1 ]; then
-  "${CONDA_EXECUTABLE}" run -n "${ENV_NAME}" python "${GUI_ENTRY}" >>"${LOG_FILE}" 2>&1
+  "${ENV_PYTHON_EXECUTABLE}" "${GUI_ENTRY}" >>"${LOG_FILE}" 2>&1
   GUI_EXIT_CODE=$?
 else
-  "${CONDA_EXECUTABLE}" run -n "${ENV_NAME}" python "${GUI_ENTRY}" 1>&2 2>&1
+  "${ENV_PYTHON_EXECUTABLE}" "${GUI_ENTRY}" 1>&2 2>&1
   GUI_EXIT_CODE=$?
 fi
 

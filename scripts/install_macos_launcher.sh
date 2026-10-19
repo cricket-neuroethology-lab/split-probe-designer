@@ -30,6 +30,10 @@
 
 set -u
 
+# Installer smoke checks import bundled modules. Keep the staged release
+# payload free of machine-specific bytecode caches.
+export PYTHONDONTWRITEBYTECODE=1
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 ENSURE_SCRIPT="${SCRIPT_DIR}/ensure_runtime_environment.sh"
@@ -391,6 +395,10 @@ if [ "${BUNDLE_SOURCE}" -eq 1 ]; then
     python3 -m zipfile -e "${BUNDLE_WHEEL}" "${BUNDLED_REPO_ROOT}/src"
   else
     cp -R "${REPO_ROOT}/src" "${BUNDLED_REPO_ROOT}/src"
+    # Development/test runs may have created local bytecode caches. They are
+    # never release source and must not be embedded in the application.
+    find "${BUNDLED_REPO_ROOT}/src" -type f -name '*.pyc' -delete
+    find "${BUNDLED_REPO_ROOT}/src" -type d -name '__pycache__' -empty -delete
   fi
   cp "${REPO_ROOT}/scripts/launch_app.py" "${BUNDLED_REPO_ROOT}/scripts/launch_app.py"
   cp "${REPO_ROOT}/scripts/audit_runtime_environment.py" "${BUNDLED_REPO_ROOT}/scripts/audit_runtime_environment.py"
