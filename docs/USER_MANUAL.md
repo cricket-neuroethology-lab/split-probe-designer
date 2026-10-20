@@ -14,7 +14,9 @@ The installer creates separate SPD and PPLD environments. It does not change exi
 
 ### 3.1 External tools
 
-Open **Assets / Settings → External Tools / Environment**. The installer-managed profile pre-fills bundled tools on a new profile. Click **Test All**, review Tool, Version, Status, and Executable Path, then click **Save**. All four table columns can be resized by dragging their header boundaries. RNAstructure is optional and is not bundled.
+Open **Assets / Settings → External Tools / Environment**. The installer-managed profile pre-fills bundled tools on a new profile. Click **Test All**, review Tool, Version, Status, and Executable Path, then click **Save**. All four table columns can be resized by dragging their header boundaries.
+
+RNAstructure is optional and is not bundled. SPD accepts RNAstructure 6.6 only. It needs `Fold`, `efn2`, and `bifold` where pairwise evaluation is used, plus the DNA parameter tables. RNAstructure **Test All** checks path existence only; it does not confirm version, executable permission, or `DATAPATH`. Follow [Adaptor and RNAstructure setup](ADAPTOR_AND_RNASTRUCTURE_SETUP.md) before selecting RNAstructure as the Structure QC engine.
 
 ### 3.2 Genome resources
 
@@ -22,7 +24,11 @@ In **Assets / Settings → 2. Genome Assets**, enter a **Genome ID** and **Displ
 
 ### 3.3 Adaptor pairs
 
-In **3. Sequence Assets / Adaptor Pairs**, import sequence FASTA, create or select a pair, assign distinct 5′ and 3′ adaptor assets, and save it. Confirm that the intended pair is enabled before designing. Registration validates format and identity but does not establish biological suitability.
+In **3. Sequence Assets / Adaptor Pairs**, import sequence FASTA. Imported records start as Kind **Other**. Select each record, set Kind / Role to **5' adaptor** or **3' adaptor**, and click **Apply Kind** or **Save Selected**. Do not rely on Auto Guess.
+
+Each adaptor has exactly one two-base lowercase spacer. The 5′ adaptor ends with the lowercase spacer; the 3′ adaptor starts with it. Only A/C/G/T bases are accepted. Registration can retain an invalid spacer or accept a lowercase block at the wrong position, but run start enforces the terminal position and refuses incompatible pairs. Native exported FASTA retains the spacer nucleotides but writes sequence lines in uppercase.
+
+Create or select a pair, assign distinct 5′ and 3′ assets, save it, and enable it. Registration validates format and identity but does not establish biological suitability. See [Adaptor and RNAstructure setup](ADAPTOR_AND_RNASTRUCTURE_SETUP.md) for a synthetic format example and validation details.
 
 ### 3.4 Setup checklist
 
@@ -58,7 +64,7 @@ Choose **Save Layout** to store an immutable snapshot. Choose **Export...** sepa
 
 ## Chapter 8. Headless operation and automation
 
-Use headless mode for repeated designs after tools, genome resources, adaptors, and scientific settings have been configured and checked in the GUI.
+Use headless mode for repeated designs after tools, genome resources, adaptors, and scientific settings have been configured and checked in the GUI. The public commands are `split-probe-headless` and `split-probe-plate-export`; no stable Python API is supported.
 
 In **Run Setup**, choose the intended Genome Resource and Adaptor Pair. Under **CLI Batch Design**, choose **Export Settings...** and save `spd_config.json`. Then run:
 
@@ -77,11 +83,13 @@ To create a configuration template instead:
   --output spd_config.json
 ```
 
-`--fasta` accepts one or more files and each may contain multiple records. The command processes records sequentially. `--timeout` applies to each record and defaults to 600 seconds; `--debug` enables diagnostic output. The output root must be new. Results include per-record files and `batch_summary.json` using schema `SPD_BATCH_SUMMARY_V1`.
+`--fasta` accepts one or more files and each may contain multiple records. Use one `--fasta` followed by every input file. Repeating `--fasta` keeps only its final group. Quote paths containing spaces. The command processes records sequentially. `--timeout` applies to each record and defaults to 600 seconds; `--debug` enables diagnostic output. The output root must be new. Results include per-record files and `batch_summary.json` using schema `SPD_BATCH_SUMMARY_V1`.
 
 Each summary record includes `input_fasta`, `record_identifier`, `execution_identity`, `status`, `final_selected_probe_pairs`, `output_location`, and `error_message`. Exit 0 means the batch completed without record failures, exit 13 means configuration or batch setup was refused, and exit 15 means at least one record failed. Other nonzero exits report command or verification failure. Read stderr and the summary together.
 
-Headless mode uses the same design implementation and captured settings as the GUI. It does not register results in GUI SQLite history and does not provide GUI dialogs for resource setup. No stable public Python API is supported.
+Headless mode uses the same design implementation and captured settings as the GUI. It does not register results in GUI SQLite history and does not provide GUI dialogs for resource setup.
+
+The macOS installer puts both console launchers in `<installation prefix>/bin`; the `.app` bundle itself does not add shell commands. Ubuntu has no unified installer. A supplied wheel can expose the same scripts in an existing environment's `bin` directory, but Ubuntu native execution was not tested for v2.1.0. Configuration files moved between systems require new absolute paths for tools, the asset database, reference FASTA, Bowtie2 indexes, and BLAST databases. See [Headless Quick Start](HEADLESS_QUICK_START.md) for complete macOS and Ubuntu examples, command discovery, logs, partial failures, safe reruns, and Plate Export.
 
 ## Chapter 9. Saved results and history
 

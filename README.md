@@ -17,7 +17,7 @@ See the [installation guide](docs/INSTALLATION.md) for Conda discovery, verifica
 
 ## First run
 
-In SPD, open **Assets / Settings**. On first launch the installer-managed profile fills in bundled tool paths. Click **Test All**, then **Save**. Register the intended genome FASTA, build its Bowtie2 index and BLAST database, register an adaptor pair, and confirm that both resources are enabled before designing.
+In SPD, open **Assets / Settings**. On first launch the installer-managed profile fills in bundled tool paths. Click **Test All**, then **Save**. Register the intended genome FASTA, build its Bowtie2 index and BLAST database, register an adaptor pair, and confirm that both resources are enabled before designing. Imported adaptor FASTA records start as Kind **Other**; assign **5' adaptor** and **3' adaptor** manually with **Apply Kind** or **Save Selected**. The terminal spacer is exactly two lowercase bases: at the end of a 5′ adaptor and the start of a 3′ adaptor.
 
 Load target FASTA on **Run Setup**, review **Design Parameters...**, run the design, inspect the final selected pairs, and export FASTA. Open PPLD, choose **Import FASTA...**, validate the layout, choose **Save Layout**, and use **Export...** to create Plate CSV, TSV, or XLSX files. Saving a layout and exporting plate files are separate operations.
 
@@ -32,7 +32,7 @@ The unified installer creates `~/Applications/Split Probe Designer 2.1.0/bin/spl
   --output results
 ```
 
-The command accepts one or more FASTA files, processes records sequentially, and writes per-record results plus `batch_summary.json`. Headless results are not automatically registered in the GUI SQLite history. No stable public Python API is advertised. See the [Headless Quick Start](docs/HEADLESS_QUICK_START.md) and [manual Chapter 8](docs/USER_MANUAL.md#chapter-8-headless-operation-and-automation).
+The command accepts one or more FASTA files, processes records sequentially, and writes per-record results plus `batch_summary.json`. Put all input files after one `--fasta`; repeating the option keeps only the final group. Headless results are not automatically registered in the GUI SQLite history. No stable public Python API is advertised. See the [Headless Quick Start](docs/HEADLESS_QUICK_START.md) for equally detailed macOS and Ubuntu workflows and [manual Chapter 8](docs/USER_MANUAL.md#chapter-8-headless-operation-and-automation).
 
 ## Platform status
 
@@ -40,7 +40,7 @@ The command accepts one or more FASTA files, processes records sequentially, and
 |---|---|
 | Apple Silicon macOS 14+ | Unified installer supplied and tested |
 | Intel macOS | Installer does not support this architecture |
-| Ubuntu and other Linux | No unified installer is supplied; advanced Python installation is unverified for this release |
+| Ubuntu and other Linux | No unified installer is supplied; wheel entry points and command syntax are documented, but native Ubuntu execution was not tested for this release |
 | Python 3.11 | Used by the supplied environments |
 | Python 3.10 | Declared by SPD package metadata, but not tested for this release |
 
@@ -49,6 +49,7 @@ The command accepts one or more FASTA files, processes records sequentially, and
 - [Installation](docs/INSTALLATION.md)
 - [Integrated user manual](docs/USER_MANUAL.md)
 - [Headless Quick Start](docs/HEADLESS_QUICK_START.md)
+- [Adaptor and RNAstructure setup](docs/ADAPTOR_AND_RNASTRUCTURE_SETUP.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Release notes](docs/RELEASE_NOTES_v2.1.0.md)
 - [PPLD user manual](components/ppld/docs/USER_MANUAL.md)

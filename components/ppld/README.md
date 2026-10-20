@@ -4,7 +4,7 @@ Probe Plate Layout Designer (PPLD) imports one or more compatible probe FASTA fi
 
 ## Install on macOS
 
-Use the SPD 2.1.0 unified installer. After it reports `READY`, open **Probe Plate Layout Designer.app** from `~/Applications/Split Probe Designer 2.1.0/Applications`. No manual Python path or environment configuration is needed for an installer-managed copy.
+Use the SPD 2.1.0 unified installer. After it reports `READY`, open **Probe Plate Layout Designer.app** from `~/Applications/Split Probe Designer 2.1.0/Applications`. No manual Python path or environment configuration is needed for an installer-managed copy. RNAstructure configuration belongs to SPD and does not change the independent PPLD workflow.
 
 For advanced manual installation, use Python 3.11 or newer and install the supplied wheel in a separate environment:
 

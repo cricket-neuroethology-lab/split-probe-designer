@@ -13,6 +13,7 @@ Split Probe Designer 2.1.0 is distributed with Probe Plate Layout Designer 0.4.0
 - PPLD record-order-preserving 96-well placement, multiple plates, multiple FASTA files, Save Layout, layout and export history, soft deletion, storage management, and Plate CSV/TSV/XLSX export.
 - Resizable Conda tool-resolution table columns and persisted display widths.
 - Updated installation, integrated user, PPLD, headless, and troubleshooting documentation.
+- Documented terminal lowercase adaptor spacers, manual Kind assignment after FASTA import, RNAstructure 6.6 external setup, and complete macOS/Ubuntu headless workflows.
 
 ## Installation
 
