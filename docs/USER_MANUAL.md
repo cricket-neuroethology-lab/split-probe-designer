@@ -52,7 +52,7 @@ Open **Results / Viewer** after completion. Review target positions, arm sequenc
 
 Use **Export** from the results workflow, select the displayed or checked scope, choose FASTA or SVG where offered, and choose a new destination. Existing-output collisions are refused. Keep generated provenance sidecars with the export.
 
-For vendor-neutral plate files from SPD, use `split-probe-plate-export`. CSV and TSV create numbered plate files; XLSX creates a workbook. All modes produce an Export Manifest and Export Provenance. A dry run previews the plan without writing outputs.
+The GUI results workflow exports probe FASTA. Headless `split-probe-headless design` also creates vendor-neutral Plate CSV automatically for each successfully completed record that has selected probe pairs. The per-record output directory contains `plate_export_Plate_NN.csv`, `plate_export_manifest.csv`, and `plate_export.provenance.json`. A zero-pair result creates no FASTA or plate files. For interactive CSV, TSV, or XLSX plate layouts, import exported FASTA into PPLD as described in Chapter 7.
 
 ## Chapter 7. Probe Plate Layout Designer
 
@@ -64,7 +64,7 @@ Choose **Save Layout** to store an immutable snapshot. Choose **Export...** sepa
 
 ## Chapter 8. Headless operation and automation
 
-Use headless mode for repeated designs after tools, genome resources, adaptors, and scientific settings have been configured and checked in the GUI. The public commands are `split-probe-headless` and `split-probe-plate-export`; no stable Python API is supported.
+Use headless mode for repeated designs after tools, genome resources, adaptors, and scientific settings have been configured and checked in the GUI. The supported public command is `split-probe-headless`; no stable Python API is supported.
 
 In **Run Setup**, choose the intended Genome Resource and Adaptor Pair. Under **CLI Batch Design**, choose **Export Settings...** and save `spd_config.json`. Then run:
 
@@ -83,13 +83,13 @@ To create a configuration template instead:
   --output spd_config.json
 ```
 
-`--fasta` accepts one or more files and each may contain multiple records. Use one `--fasta` followed by every input file. Repeating `--fasta` keeps only its final group. Quote paths containing spaces. The command processes records sequentially. `--timeout` applies to each record and defaults to 600 seconds; `--debug` enables diagnostic output. The output root must be new. Results include per-record files and `batch_summary.json` using schema `SPD_BATCH_SUMMARY_V1`.
+`--fasta` accepts one or more files and each may contain multiple records. Use one `--fasta` followed by every input file. Repeating `--fasta` keeps only its final group. Quote paths containing spaces. The command processes records sequentially. `--timeout` applies to each record and defaults to 600 seconds; `--debug` enables diagnostic output. The output root must be new. Results include per-record files and `batch_summary.json` using schema `SPD_BATCH_SUMMARY_V1`. Each completed record with selected pairs includes `native.fa`, numbered Plate CSV files, an Export Manifest, and Export Provenance. These files are generated as part of `design`; there is no separate public plate-export command.
 
 Each summary record includes `input_fasta`, `record_identifier`, `execution_identity`, `status`, `final_selected_probe_pairs`, `output_location`, and `error_message`. Exit 0 means the batch completed without record failures, exit 13 means configuration or batch setup was refused, and exit 15 means at least one record failed. Other nonzero exits report command or verification failure. Read stderr and the summary together.
 
 Headless mode uses the same design implementation and captured settings as the GUI. It does not register results in GUI SQLite history and does not provide GUI dialogs for resource setup.
 
-The macOS installer puts both console launchers in `<installation prefix>/bin`; the `.app` bundle itself does not add shell commands. Ubuntu has no unified installer. A supplied wheel can expose the same scripts in an existing environment's `bin` directory, but Ubuntu native execution was not tested for v2.1.0. Configuration files moved between systems require new absolute paths for tools, the asset database, reference FASTA, Bowtie2 indexes, and BLAST databases. See [Headless Quick Start](HEADLESS_QUICK_START.md) for complete macOS and Ubuntu examples, command discovery, logs, partial failures, safe reruns, and Plate Export.
+The macOS installer puts `split-probe-headless` in `<installation prefix>/bin`; the `.app` bundle itself does not add shell commands. Ubuntu has no unified installer. A supplied wheel exposes the same command in an existing environment's `bin` directory, but Ubuntu native execution was not tested for v2.1.0. Configuration files moved between systems require new absolute paths for tools, the asset database, reference FASTA, Bowtie2 indexes, and BLAST databases. See [Headless Quick Start](HEADLESS_QUICK_START.md) for complete macOS and Ubuntu examples, command discovery, logs, partial failures, safe reruns, and integrated Plate CSV output.
 
 ## Chapter 9. Saved results and history
 

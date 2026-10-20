@@ -82,7 +82,7 @@ python3 installer/install.py uninstall \
 
 ## Command-line tools
 
-The installed commands are `<prefix>/bin/split-probe-headless` and `<prefix>/bin/split-probe-plate-export`. The application bundle does not add them to your shell. Add `<prefix>/bin` to `PATH` or call each command by its full path. Verify `--identity`, top-level `--help`, `init --help`, and `design --help`. See [Headless Quick Start](HEADLESS_QUICK_START.md).
+The installed public command is `<prefix>/bin/split-probe-headless`. The application bundle does not add it to your shell. Add `<prefix>/bin` to `PATH` or call the command by its full path. Verify `--identity`, top-level `--help`, `init --help`, and `design --help`. Successful design records with selected pairs automatically include Plate CSV, Export Manifest, and Export Provenance files. See [Headless Quick Start](HEADLESS_QUICK_START.md).
 
 ## Advanced: manual Python installation
 
@@ -101,4 +101,4 @@ python -m pip install /path/to/probe_plate_layout_designer-0.4.0-py3-none-any.wh
 probe-plate-layout-designer
 ```
 
-No unified installer is supplied for Intel Macs, Ubuntu, Windows, or other Linux systems. On Ubuntu, install the supplied SPD wheel only into an existing user-owned environment whose required dependencies and external tools are already available. The wheel exposes its console scripts under that environment's scripts directory, normally `<environment>/bin`. The entry points and parser were verified on macOS; native Ubuntu execution remains untested for this release. See the Ubuntu section of [Headless Quick Start](HEADLESS_QUICK_START.md).
+No unified installer is supplied for Intel Macs, Ubuntu, Windows, or other Linux systems. On Ubuntu, install the supplied SPD wheel only into an existing user-owned environment whose required dependencies and external tools are already available. The wheel exposes `split-probe-headless` under that environment's scripts directory, normally `<environment>/bin`. The entry point and parser were verified on macOS; native Ubuntu execution remains untested for this release. See the Ubuntu section of [Headless Quick Start](HEADLESS_QUICK_START.md).

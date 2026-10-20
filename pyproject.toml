@@ -36,7 +36,6 @@ dependencies = [
 
 [project.scripts]
 split-probe-headless = "split_probe_designer.headless:main"
-split-probe-plate-export = "split_probe_designer.export.plate_export.cli:main"
 
 [project.gui-scripts]
 split-probe-designer = "split_probe_designer.app:main"

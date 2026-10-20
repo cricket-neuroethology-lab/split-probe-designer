@@ -1,8 +1,8 @@
 # Headless Quick Start
 
-`split-probe-headless` runs one or more target FASTA files without opening the SPD GUI. Configure and validate tools, a genome resource, an adaptor pair, and design parameters first. `split-probe-plate-export` converts compatible probe FASTA exports to Plate CSV, TSV, or XLSX.
+`split-probe-headless` runs one or more target FASTA files without opening the SPD GUI. Configure and validate tools, a genome resource, an adaptor pair, and design parameters first. Successful records with selected pairs automatically include vendor-neutral Plate CSV, Export Manifest, and Export Provenance files.
 
-The public interfaces are the two console commands. The Python modules behind them are implementation details and are not a stable public API.
+The public headless interface is this single console command. The Python modules behind it are implementation details and are not a stable public API.
 
 ## Before using either platform
 
@@ -30,7 +30,6 @@ The tested route is the v2.1.0 unified installer. It requires an existing Anacon
 SPD_PREFIX="$HOME/Applications/Split Probe Designer 2.1.0"
 SPD_BIN="$SPD_PREFIX/bin"
 test -x "$SPD_BIN/split-probe-headless"
-test -x "$SPD_BIN/split-probe-plate-export"
 printf '%s\n' "$SPD_BIN/split-probe-headless"
 ```
 
@@ -39,7 +38,6 @@ The `.app` bundle launches the GUI and does not itself add commands to your shel
 ```sh
 conda activate YOUR_SPD_ENV
 command -v split-probe-headless
-command -v split-probe-plate-export
 python -c 'import sysconfig; print(sysconfig.get_path("scripts"))'
 ```
 
@@ -50,7 +48,6 @@ Use the full installer path below to avoid accidentally invoking another SPD ins
 "$SPD_BIN/split-probe-headless" --help
 "$SPD_BIN/split-probe-headless" init --help
 "$SPD_BIN/split-probe-headless" design --help
-"$SPD_BIN/split-probe-plate-export" --help
 ```
 
 Top-level `--help` covers the legacy verification interface and does not list all `init` and `design` options; use the subcommand help commands shown above.
@@ -98,7 +95,6 @@ Activate the environment you intend to use, then install the supplied wheel from
 conda activate YOUR_SPD_ENV
 python -m pip install /path/to/split_probe_designer-2.1.0-py3-none-any.whl
 command -v split-probe-headless
-command -v split-probe-plate-export
 python -c 'import sysconfig; print(sysconfig.get_path("scripts"))'
 ```
 
@@ -109,7 +105,6 @@ split-probe-headless --identity
 split-probe-headless --help
 split-probe-headless init --help
 split-probe-headless design --help
-split-probe-plate-export --help
 ```
 
 The package metadata permits Python 3.10 or newer, but this release was built and exercised with Python 3.11. Ubuntu runtime behavior remains untested for v2.1.0. Install Bowtie2, BLAST+, Primer3, and the selected structure engine separately, then put their actual absolute executable paths into `spd_config.json`. RNAstructure must be installed separately from the SPD Conda environment using the official 6.6 distribution or official source; the SPD project does not recommend a Conda/Bioconda RNAstructure package.
@@ -146,26 +141,17 @@ For long runs, preserve stdout/stderr with `tee` as shown above. Read the final 
 
 Headless runs do not register themselves in the GUI SQLite history. Keep the input FASTA files, `spd_config.json`, output tree, summary, logs, external-tool versions, reference identity, and adaptor identity together to reproduce a design.
 
-## Plate Export CLI
+## Plate CSV produced by headless design
 
-Run the verified help before first use:
+Plate CSV is part of the supported `design` workflow. For each record that completes with one or more selected pairs, its per-record output directory contains:
 
-```sh
-split-probe-plate-export --help
+```text
+native.fa
+plate_export_Plate_01.csv
+plate_export_manifest.csv
+plate_export.provenance.json
 ```
 
-For compatible SPD FASTA exports:
+More numbered CSV files are created when the result spans multiple plates. A record with a qualified zero-pair result creates no FASTA or plate files. Failed or incomplete records must not be treated as exports; inspect `batch_summary.json` and the per-record completion receipt.
 
-```sh
-split-probe-plate-export probes_gene_a.fasta probes_gene_b.fasta \
-  --format csv \
-  --output plate_run_001
-```
-
-CSV and TSV write `plate_run_001_Plate_NN.csv` or `.tsv` plus `plate_run_001_manifest.csv` and `plate_run_001.provenance.json`. XLSX writes `plate_run_001.xlsx` plus the manifest and provenance. Use a new output stem to avoid collisions. Verify an existing export read-only with:
-
-```sh
-split-probe-plate-export --verify plate_run_001.provenance.json
-```
-
-For GUI plate layout, Save Layout, and History workflows, use the separately launched PPLD application described in the [integrated manual](USER_MANUAL.md#chapter-7-probe-plate-layout-designer).
+There is no standalone public Plate Export command. For interactive layout, CSV/TSV/XLSX selection, Save Layout, and History workflows, import SPD FASTA into the separately launched PPLD application described in the [integrated manual](USER_MANUAL.md#chapter-7-probe-plate-layout-designer).

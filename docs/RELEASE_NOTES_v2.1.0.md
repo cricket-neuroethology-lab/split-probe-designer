@@ -7,7 +7,7 @@ Split Probe Designer 2.1.0 is distributed with Probe Plate Layout Designer 0.4.0
 ## Highlights
 
 - Unified macOS installer ZIP for SPD and PPLD.
-- SPD GUI entry point, headless batch design, and vendor-neutral Plate Export commands.
+- SPD GUI entry point and headless batch design with integrated vendor-neutral Plate CSV output.
 - GUI export of the current effective design settings to `spd_config.json`.
 - Sequential headless processing of one or more FASTA files with per-record outputs and `batch_summary.json`.
 - PPLD record-order-preserving 96-well placement, multiple plates, multiple FASTA files, Save Layout, layout and export history, soft deletion, storage management, and Plate CSV/TSV/XLSX export.

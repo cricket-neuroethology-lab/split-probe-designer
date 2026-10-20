@@ -32,7 +32,7 @@ The unified installer creates `~/Applications/Split Probe Designer 2.1.0/bin/spl
   --output results
 ```
 
-The command accepts one or more FASTA files, processes records sequentially, and writes per-record results plus `batch_summary.json`. Put all input files after one `--fasta`; repeating the option keeps only the final group. Headless results are not automatically registered in the GUI SQLite history. No stable public Python API is advertised. See the [Headless Quick Start](docs/HEADLESS_QUICK_START.md) for equally detailed macOS and Ubuntu workflows and [manual Chapter 8](docs/USER_MANUAL.md#chapter-8-headless-operation-and-automation).
+The command accepts one or more FASTA files, processes records sequentially, and writes per-record results plus `batch_summary.json`. A successful record with selected pairs also receives `native.fa`, Plate CSV, Export Manifest, and Export Provenance files. Put all input files after one `--fasta`; repeating the option keeps only the final group. Headless results are not automatically registered in the GUI SQLite history. No stable public Python API is advertised. See the [Headless Quick Start](docs/HEADLESS_QUICK_START.md) for equally detailed macOS and Ubuntu workflows and [manual Chapter 8](docs/USER_MANUAL.md#chapter-8-headless-operation-and-automation).
 
 ## Platform status
 
@@ -40,7 +40,7 @@ The command accepts one or more FASTA files, processes records sequentially, and
 |---|---|
 | Apple Silicon macOS 14+ | Unified installer supplied and tested |
 | Intel macOS | Installer does not support this architecture |
-| Ubuntu and other Linux | No unified installer is supplied; wheel entry points and command syntax are documented, but native Ubuntu execution was not tested for this release |
+| Ubuntu and other Linux | No unified installer is supplied; the wheel entry point and command syntax are documented, but native Ubuntu execution was not tested for this release |
 | Python 3.11 | Used by the supplied environments |
 | Python 3.10 | Declared by SPD package metadata, but not tested for this release |
 

@@ -3,7 +3,7 @@
 ## 2.1.0 — 2026-10-20 (stable)
 
 - Bundle Split Probe Designer 2.1.0 and Probe Plate Layout Designer 0.4.0 in one Apple Silicon macOS installer while preserving separate applications, environments, and data stores.
-- Add the installer-managed `split-probe-designer`, `split-probe-headless`, and `split-probe-plate-export` commands.
+- Add the installer-managed `split-probe-designer` and `split-probe-headless` commands; Plate CSV remains integrated into headless design and the standalone public plate-export command is retired.
 - Add GUI export of `spd_config.json` and sequential headless batch design for one or more FASTA files.
 - Preserve approved SPD scientific behavior and PPLD record-order placement, Save Layout, history, storage management, and Plate CSV/TSV/XLSX export.
 - Align README, installation, integrated manual, PPLD manual, troubleshooting, headless instructions, and release notes with the shipped unified installer.

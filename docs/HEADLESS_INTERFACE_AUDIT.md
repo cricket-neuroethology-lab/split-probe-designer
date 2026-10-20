@@ -2,20 +2,19 @@
 
 ## Public interfaces
 
-The qualified RC4 wheel declares two supported command-line entry points:
+The v2.1.0 public contract declares one supported headless command-line entry point:
 
 | Command | Status | Purpose |
 |---|---|---|
 | `split-probe-headless` | Public, supported | Identity-bound noninteractive probe design, verified result export, and completion-receipt verification |
-| `split-probe-plate-export` | Public, supported | Convert one or more compatible SPD FASTA exports into vendor-neutral Plate CSV/TSV/XLSX and verify Export Provenance |
 
-The v2.1.0 wheel retains both commands and adds the GUI entry point separately. The headless command now also provides `init --output` for the shared template and `design --config --fasta --output` for one or more FASTA files. The `.app` bundle is a Finder launcher and does not expose these commands in the user's shell; install the wheel for command-line use.
+The headless command provides `init --output` for the shared template and `design --config --fasta --output` for one or more FASTA files. The GUI entry point is separate. The `.app` bundle is a Finder launcher and does not expose shell commands; the unified installer creates `<prefix>/bin/split-probe-headless`, while a wheel installation creates it in the environment's scripts directory.
 
 ## Python API status
 
 No stable public Python API is declared. The package is a namespace package without a public export surface or API-version contract. Modules such as `split_probe_designer.headless`, `application.*`, `jobs.*`, `provenance`, database helpers, and export implementation modules are internal. Examples use installed console commands, not imports.
 
-The historical `split_probe_designer.export.idt_plate` module path and IDT schema/file aliases are compatibility-only internals. The public name is Plate Export through `split-probe-plate-export`.
+The Plate Export implementation modules, historical `split_probe_designer.export.idt_plate` path, and IDT schema/file aliases are compatibility-only internals. They remain installed because `split-probe-headless design`, GUI export, provenance verification, and existing compatibility tests use them. They are not separate public CLI or Python API contracts.
 
 ## User configuration and compatibility contract
 
@@ -46,4 +45,4 @@ Every required executable must be an absolute executable file whose SHA256 match
 
 RC4 generation 38 was independently installed from its qualified wheel. Command identity and help passed. A 279-nt non-sensitive single-record FASTA was inserted into a validated request snapshot and completed natively with four selected pairs, `native.fa`, Plate CSV, Export Manifest, and verified provenance. Receipt verification exited 0; an invalid schema exited 13 with `BLOCKED/INVALID_REQUEST_SCHEMA`. Seventeen focused headless tests passed.
 
-The bridge candidate exposes all documented entry points and help. Until its new source digest is admitted, `--identity` emits a structured `blocked_identity` event and exits 13. The bridge-generated request was field-identical to the qualified RC4 request for the verified example; running that generated request through the qualified RC4 engine completed with four selected pairs. The modified v2.1.0 candidate still requires source qualification before its own scientific execution.
+The corrected v2.1.0 source digest is qualified as `SOURCE_VERIFIED` at registry generation 43. The public-entry-point retirement changes packaging registration only: the 92 protected package source files and their digest remain unchanged. Focused distribution checks verify that the wheel exposes `split-probe-headless` and no standalone public plate-export command.
