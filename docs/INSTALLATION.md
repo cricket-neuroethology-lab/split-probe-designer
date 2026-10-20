@@ -1,60 +1,104 @@
 # Split Probe Designer 2.1.0 Installation
 
-## Platform status
+## Requirements
 
-| Platform | Status | Method |
-|---|---|---|
-| Apple Silicon macOS, Python 3.11 | Tested RC4 baseline | ad-hoc signed, non-notarized `.app` candidate or wheel in the prepared Conda environment |
-| Ubuntu Linux, Python 3.11 | Supported package workflow; native GUI qualification pending | wheel/sdist in a user-owned Conda environment |
-| Python 3.10 | Package metadata supported; less native coverage | wheel/sdist |
-| Intel macOS, Windows, other Linux | Not verified for this release preparation | no claim |
+| Requirement | Supplied installer |
+|---|---|
+| Computer | Apple Silicon Mac |
+| Operating system | macOS 14 or newer |
+| Conda | Existing Anaconda or Miniconda installation |
+| Build tools | Xcode Command Line Tools |
+| Free disk space | At least 8 GiB |
+| Administrator rights | Not required |
 
-## macOS Apple Silicon
+The installer does not install Conda and does not require internet access. It creates two private environments, one for SPD and one for PPLD, and leaves existing Conda environments unchanged.
 
-The staged release includes an ad-hoc signed, non-notarized `.app` candidate. It uses an existing Conda environment and external scientific tools; it is not a fully self-contained scientific runtime. Verify the artifact SHA256 before copying it. Open it from Finder. macOS may report an unidentified developer. Use the normal Finder/System Settings approval for that specific app if you trust its source; do not disable Gatekeeper or other security controls.
+## Install from Finder
 
-For package installation, create or select a user-owned Conda environment that satisfies `environment.yml`, then install the verified wheel:
+1. Download `Split_Probe_Designer_v2.1.0_unified_installer_macOS_arm64.zip` and `SHA256SUMS.txt` from the v2.1.0 release.
+2. In Terminal, from the download directory, verify the ZIP:
+
+   ```sh
+   shasum -a 256 -c SHA256SUMS.txt
+   ```
+
+3. Extract the ZIP and double-click **Install Split Probe Designer.command**.
+4. Wait until the installer prints `READY` and Finder opens the installed Applications folder.
+5. Open both applications from `~/Applications/Split Probe Designer 2.1.0/Applications`.
+
+Do not move files out of the installed directory. The applications use launch metadata and private environments stored beside them.
+
+## Conda discovery
+
+The installer searches for `conda` on `PATH`, then checks `/opt/anaconda3`, `/opt/miniconda3`, `~/anaconda3`, and `~/miniconda3`. Other locations, including Miniforge, Mambaforge, and Homebrew paths, are not searched automatically.
+
+For an installation from Terminal with Conda elsewhere, run the extracted Python installer and provide the exact executable:
+
+```sh
+python3 installer/install.py install \
+  --conda /absolute/path/to/conda \
+  --prefix "$HOME/Applications/Split Probe Designer 2.1.0"
+```
+
+## Security prompts
+
+macOS may ask you to confirm that you want to open the downloaded installer. Approve only the downloaded file after verifying its checksum. Do not disable Gatekeeper. The installed applications are ad-hoc signed for bundle-integrity checks; they are not Developer ID signed and are not notarized. Exact first-open prompts can vary with macOS and download method.
+
+## Verify the installation
+
+Open each application, quit normally, and reopen it. For the command-line interface, run:
+
+```sh
+"$HOME/Applications/Split Probe Designer 2.1.0/bin/split-probe-headless" --identity
+"$HOME/Applications/Split Probe Designer 2.1.0/bin/split-probe-headless" --help
+```
+
+The identity command must report a verified installed build. On first SPD launch, open **Assets / Settings → External Tools / Environment**, click **Test All**, review the statuses, and click **Save**. RNAstructure is optional and is not included.
+
+## PPLD installation and data
+
+The same installer creates **Probe Plate Layout Designer.app** in its own environment. No manual interpreter selection is needed after a successful install. PPLD retains an independent GUI and stores history by default at `~/Library/Application Support/Probe Plate Layout Designer/history.sqlite3`.
+
+Use **Save Layout** to record an immutable layout snapshot. Use **Export...** separately to create Plate CSV, TSV, or XLSX files. History can reopen saved layouts read-only, create an editable copy, verify export events, restore soft-deleted records, and manage storage.
+
+## Recovery and uninstall
+
+The installer never overwrites an existing destination. If installation stops, retain the failed directory and log. Choose a new empty prefix in Terminal:
+
+```sh
+SPD_INSTALL_PREFIX="$HOME/Applications/Split Probe Designer 2.1.0 retry 2" \
+  "/path/to/Install Split Probe Designer.command"
+```
+
+The Finder launcher always uses the default prefix; Terminal is required to select another prefix. If the install directory contains `PARTIAL_FAILED`, do not treat it as ready.
+
+To remove an installation, use the installer’s quarantine uninstall command and the installation ID recorded in its receipt. This moves the installation to quarantine instead of deleting it directly:
+
+```sh
+python3 installer/install.py uninstall \
+  --prefix "/absolute/path/to/installation" \
+  --installation-id "ID-FROM-INSTALLATION-RECEIPT"
+```
+
+## Command-line tools
+
+The installed command is `<prefix>/bin/split-probe-headless`. Add that directory to `PATH` or call it by its full path. See [Headless Quick Start](HEADLESS_QUICK_START.md).
+
+## Advanced: manual Python installation
+
+Manual package installation does not create the macOS applications or the installer-managed environments. Install each supplied wheel into a separate user-owned Conda environment. SPD declares Python 3.10 or newer; the release was tested with Python 3.11. PPLD requires Python 3.11 or newer, PyQt6 6.6 or newer and below 7, and openpyxl 3.1 or newer.
 
 ```sh
 python -m pip install /path/to/split_probe_designer-2.1.0-py3-none-any.whl
+split-probe-headless --identity
 split-probe-designer
 ```
 
-Configure **Assets / Settings → External Tools / Environment**, click **Auto Detect**, then **Test All** and **Save**.
-
-## Ubuntu Linux
-
-No universal Ubuntu installer is supplied. Install Miniconda/Anaconda through your organization’s approved method, create a user-owned environment from `environment.yml`, and install the verified wheel or sdist. A typical package step is:
+In a separate environment:
 
 ```sh
-python -m pip install /path/to/split_probe_designer-2.1.0-py3-none-any.whl
-split-probe-designer
-```
-
-A graphical desktop, Qt-compatible display, and the external executables required by the selected workflow are necessary. Desktop menu integration is not installed by the Python package; create a local desktop entry only according to your desktop administrator’s policy. Ubuntu GUI and scientific native execution remain less verified than the Apple Silicon macOS baseline.
-
-## Headless installation requirements
-
-Headless commands are available from wheel/sdist installations, not from the Finder `.app` alone. After package installation, verify `split-probe-headless --help`, `split-probe-headless --identity`, and `split-probe-plate-export --help`. The same Conda environment must contain the required Python dependencies and scientific executables. A design needs Bowtie2, BLASTN, `primer3_core`, and—according to the captured structure mode—`RNAfold` or RNAstructure `Fold` plus `efn2`. All executable and reference/index bytes must match the request snapshot.
-
-The release contains separate SPD 2.1.0 and PPLD 0.4.0 Python wheels. Install both wheels into their documented environments; their GUI entry points are `split-probe-designer` and `probe-plate-layout-designer`. The macOS application ZIP provides **Split Probe Designer.app** and **Probe Plate Layout Designer.app** as two clear Finder launch paths with their approved icons.
-
-The SPD package includes the shared `SPD_USER_CONFIG_V1` template. Generate it with `split-probe-headless init --output spd_config.json`, or choose **CLI Batch Design → Export Settings...** in the GUI. Run `split-probe-headless design --config spd_config.json --fasta targets.fa --output results/`. The user configuration does not bundle reference files or tools, so update absolute paths when moving between macOS and Ubuntu. Headless results are files and are not automatically registered in SQLite history. No public Python API is installed. See [Headless Quick Start](HEADLESS_QUICK_START.md).
-
-## PPLD
-
-PPLD 0.4.0 is bundled in the SPD 2.1.0 GitHub release as an independent Python package and a separate macOS application. Install the supplied `probe-plate-layout-designer` wheel in its own environment, then run:
-
-```sh
+python -m pip install /path/to/probe_plate_layout_designer-0.4.0-py3-none-any.whl
 probe-plate-layout-designer
 ```
 
-The two wheels remain independent so their PyQt runtimes and application data stay isolated. Installing the SPD wheel alone does not install PPLD; obtain both artifacts from the same v2.1.0 release or use the two Finder launch paths in the macOS archive.
-
-The published **Probe Plate Layout Designer.app** resolves a Python environment named `probe-plate-layout-designer` or `ppld` under common Anaconda/Miniconda locations. For a differently named or located environment, create this UTF-8 text file containing the absolute path to that environment's Python executable:
-
-```text
-~/Library/Application Support/Probe Plate Layout Designer/python_path.txt
-```
-
-The selected interpreter must already contain the supplied PPLD 0.4.0 wheel and its declared dependencies. This configuration changes only the launch path; PPLD continues to use its own GUI, history database, and layout workflow.
+No unified installer is supplied for Intel Macs, Ubuntu, Windows, or other Linux systems. Those platforms are unverified for this release.

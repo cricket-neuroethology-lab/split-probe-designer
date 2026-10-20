@@ -1,64 +1,59 @@
 # Headless Quick Start
 
-## 1. Install and check the commands
+Use `split-probe-headless` to run one or more FASTA files after configuring and testing tools, a genome resource, and an adaptor pair in the SPD GUI.
 
-Install the verified wheel or sdist in the prepared environment:
+## Locate the command
 
-```sh
-split-probe-headless --help
-split-probe-headless init --help
-split-probe-headless design --help
-split-probe-headless --identity
+The macOS unified installer creates:
+
+```text
+~/Applications/Split Probe Designer 2.1.0/bin/split-probe-headless
 ```
 
-Identity must succeed before scientific execution. The Finder `.app` does not install shell commands.
+Manual wheel installations expose the same command in that Python environment. The macOS application bundle itself is not a shell command.
 
-## 2. Export or initialize a configuration
+## Export a verified configuration
 
-The preferred path is **Run Setup → Run Configuration → CLI Batch Design → Export Settings...** in the GUI. It writes the current effective design parameters, selected adaptor sequences, reference/index paths, and external-tool paths.
+In SPD Run Setup, select the Genome Resource and Adaptor Pair and review **Design Parameters...**. Choose **CLI Batch Design → Export Settings...** and save `spd_config.json`. The JSON contains settings and absolute resource paths; update paths when moving it to another computer. It does not embed external tools, references, indexes, or adaptor databases.
 
-To start from approved portable defaults:
+You can create a template with:
 
 ```sh
 split-probe-headless init --output spd_config.json
 ```
 
-Open the JSON and complete every blank resource, adaptor, and tool field. The CLI reports missing fields before creating outputs. The configuration is user-editable; generated run IDs, hashes, timestamps, and provenance are added later by SPD.
+Complete all required fields before using a template.
 
-## 3. Run FASTA input
-
-Single file:
+## Run a batch
 
 ```sh
-split-probe-headless design --config spd_config.json   --fasta targets.fa --output results/
+split-probe-headless design \
+  --config spd_config.json \
+  --fasta target_a.fa target_b.fa \
+  --output results \
+  --timeout 600
 ```
 
-Multiple files, including multi-record FASTA:
+`--fasta` accepts one or more FASTA files; each may contain multiple records. Records run sequentially. `--timeout` is per record and defaults to 600 seconds. Use `--debug` only when diagnostic output is needed. The output directory must not already contain conflicting results.
 
-```sh
-split-probe-headless design --config spd_config.json   --fasta gene1.fa gene2.fa gene3.fa --output results/
-```
+## Read the output
 
-Inputs run sequentially in the supplied file order and FASTA record order. SPD preserves each original header and sequence, creates a unique execution identity, separates every record's results, sanitizes output names, and refuses an existing output root.
+The command writes per-record result directories and `batch_summary.json` using schema `SPD_BATCH_SUMMARY_V1`. Each summary record contains:
 
-## 4. Read results
+- `input_fasta`
+- `record_identifier`
+- `execution_identity`
+- `status`
+- `final_selected_probe_pairs`
+- `output_location`
+- `error_message`
 
-Open `results/batch_summary.json`. Each row reports:
+Exit 0 means the batch completed without record failures. Exit 13 means the configuration or batch setup was refused. Exit 15 means at least one record failed. For every nonzero result, inspect stderr and `batch_summary.json` before using any partial output.
 
-- input FASTA;
-- original record identifier;
-- execution identity;
-- status;
-- final selected probe-pair count;
-- output location;
-- error message.
+## Reproduce a design
 
-Completed results remain available if another record fails, and the command returns nonzero. A shared configuration error stops before scientific jobs begin. Use a new output directory for a rerun. Headless results are written to files and are not automatically registered in SPD's SQLite Saved Results history.
+Retain the input FASTA, `spd_config.json`, tool and reference versions, resource files and indexes, output tree, and summary. Re-run into a new output directory. Headless results are not automatically registered in the GUI SQLite history.
 
-Inside successful record directories, review `native.fa`, its sidecars, Plate CSV, Export Manifest, Export Provenance, status files, and worker log together.
+## Limitations
 
-## 5. Move a configuration between systems
-
-The schema and scientific settings are shared across macOS and Ubuntu. Update absolute paths for the asset database, genome FASTA, Bowtie2 index, BLAST database, and executables on the destination system. Do not edit hashes in an internal request; the `design` command calculates them from the configured files and passes the result through the existing integrity validator.
-
-External reference files and scientific executables are not bundled. Prepare them with the approved resource workflow. No stable Python API, parallel scheduler, automatic genome download, or automatic index construction is provided.
+Headless operation uses the same design implementation and scientific settings as the GUI, but it does not provide GUI setup dialogs or a stable public Python API. Configure and verify genome assets as described in [User Manual Chapter 3](USER_MANUAL.md#chapter-3-initial-setup). External tools and reference files must remain available at the configured paths.

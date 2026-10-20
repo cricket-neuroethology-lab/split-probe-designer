@@ -1,65 +1,62 @@
 # Split Probe Designer 2.1.0 Troubleshooting
 
-## External tools are not detected
+## Installer does not start
 
-Confirm the selected mode, click **Auto Detect**, inspect the Tool/Version/Status/Executable Path table, and run **Test All**. A detected path can still be unusable if the executable version or its data files are wrong.
+Verify the ZIP checksum, extract the archive fully, and open **Install Split Probe Designer.command** from Finder. If macOS blocks the downloaded file, use the normal Finder or System Settings approval for that file only. Do not disable Gatekeeper.
 
-## Conda environment is not found
+## Conda is not found
 
-Check **Conda Executable** and **Conda Environment Name**. Select the installation that actually contains the intended environment. Avoid machine-specific paths copied from another computer.
+The installer searches `PATH`, `/opt/anaconda3`, `/opt/miniconda3`, `~/anaconda3`, and `~/miniconda3`. For another location, use Terminal:
 
-## Executable paths are incorrect
+```sh
+python3 installer/install.py install \
+  --conda /absolute/path/to/conda \
+  --prefix "$HOME/Applications/Split Probe Designer 2.1.0"
+```
 
-Switch to **External Tool Paths**, select the actual binaries, run **Test All**, and click **Save** only after successful checks. Retest whenever tools are upgraded or moved.
+## Destination exists or installation stopped
 
-## Settings are not restored
+The installer does not overwrite an existing destination. Preserve the directory and log. Use a new empty prefix:
 
-Confirm you used **Save**, the application has a writable user-data location, and you launched under the same user/profile. Scientific tool profiles are separate from presentation settings such as table column widths.
+```sh
+SPD_INSTALL_PREFIX="$HOME/Applications/Split Probe Designer 2.1.0 retry 2" \
+  "/path/to/Install Split Probe Designer.command"
+```
 
-## FASTA import fails
+An installation containing `PARTIAL_FAILED` is incomplete. Do not launch from it or delete it until you have retained the diagnostic log.
 
-Use UTF-8 plain text with a `>` header and DNA sequence records. Remove malformed or empty records. For PPLD, every candidate must have exactly one P1 and one P2, and arms from different genes must not be interleaved.
+## Application does not open
 
-## No valid probe pairs
+Open the application from `<prefix>/Applications` and do not move it away from the installed directory. Check that `<prefix>/READY` exists. The applications depend on their adjacent managed environments and launch metadata.
 
-Inspect the run log and design summary. Confirm target length, arm/Tm/GC bounds, reference indexes, specificity evidence, structure tool, and adaptor selection. Zero results can be a valid outcome under the active constraints.
+## External tools are not ready
 
-## Analysis runs for a long time
+In SPD, open **Assets / Settings → External Tools / Environment**, click **Test All**, and inspect each status and executable path. Save only after the required tools are usable. RNAstructure is optional and not bundled. If a Conda installation moved, reinstall into a new prefix instead of editing installer-managed launch files.
 
-Large targets and external searches can take time. Check progress and external-tool activity. Use **Stop Run** or **Stop Batch** when necessary, and distinguish cancelled work from completed results.
+## Genome resource cannot be selected
 
-## Export fails
+Register the genome FASTA under **2. Genome Assets**, build both the Bowtie2 index and BLAST database, and enable the resource. Confirm that all files describe the same reference.
 
-Choose a new destination, check directory permissions and free space, and keep provenance/manifest sidecars with the main output. Existing-output collisions are intentionally refused. Do not edit sidecars to bypass verification.
+## Headless command is missing
 
-## PPLD validation or layout fails
+The installer puts it at `<prefix>/bin/split-probe-headless`. Call it by full path or add `<prefix>/bin` to `PATH`. If `--identity` says the installed build is not verified, reinstall from the official v2.1.0 release and do not use the affected installation for design.
 
-Check complete P1/P2 pairs, header identity, record ordering, and allocation settings. PPLD preserves FASTA order and does not provide manual well placement. A layout needing more than 48 pairs automatically spans multiple 96-well plates.
+## Headless batch fails
 
-## The application does not launch
+Run `split-probe-headless design --help`, verify all absolute paths in `spd_config.json`, and use a new output directory. Exit 13 means setup was refused. Exit 15 means one or more records failed. Inspect stderr and `batch_summary.json`. Increase `--timeout` if a valid record exceeds the default 600 seconds.
 
-On macOS, confirm Apple Silicon compatibility, artifact hash, the selected Conda environment, and normal Gatekeeper approval for the ad-hoc signed, non-notarized app. On Linux, confirm a graphical display and Qt dependencies. Launch from a terminal to retain error text. Do not disable operating-system security controls.
-## Headless command is not found
+## PPLD import is refused
 
-Install the wheel or sdist into the active environment and confirm its `bin` directory is on `PATH`. The macOS `.app` does not add `split-probe-headless` to the shell.
+Every probe pair must have exactly one P1 and one P2 record. P2-first and same-gene interleave are supported; arm interleave across different genes is refused. Sequences must contain nonempty A/C/G/T text and headers must carry the required identity fields.
 
-## Headless run is blocked
+## PPLD export is refused
 
-Run `split-probe-headless --identity` first. A qualified package emits identity JSON and exits 0. The current candidate emits `blocked_identity` and exits 13 when qualification is absent; `SOURCE_MISMATCH` or `SOURCE_UNKNOWN` means the installed package is not admitted for scientific execution. Other common causes are a stale package digest, changed asset database, missing or changed reference/index files, changed tool binaries, invalid DNA, a reused workspace, or an unsupported settings override. Do not edit hashes to bypass the check; provision a new validated request snapshot.
+Choose a new output directory. PPLD never overwrites an existing export. Resolve empty or duplicate output names. Use XLSX when explicit spreadsheet string typing is important.
 
-## Headless timeout, cancellation, or incomplete export
+## PPLD history is unavailable
 
-Inspect the final JSON event and `worker_stdout.log`. Exit 11 is a deferred timeout, 12 is cancellation, and 14 means scientific work completed but export did not. Use a new workspace for a rerun. Verify only a `COMPLETE_VERIFIED` or `COMPLETE_ZERO` receipt with `--verify-status`.
+Quit all PPLD instances before handling the history database. Do not copy an open SQLite database without its WAL/SHM state. Use **Backup history...** and **Storage Management...**. The default database is `~/Library/Application Support/Probe Plate Layout Designer/history.sqlite3`; `PPLD_HISTORY_DB` may select another absolute path for advanced isolated use.
 
+## Reporting a problem
 
-## Configuration export or `init` is incomplete
-
-An exported configuration from **CLI Batch Design → Export Settings...** must have a selected Adaptor Pair, ready Genome Resource, resolved indexes, and required external tools. The `init` template intentionally leaves machine-specific paths and adaptor sequences blank. Complete the named fields; do not invent hashes or internal request fields.
-
-## A batch stops before the first record
-
-The shared configuration or an input path failed validation. Correct the reported JSON type, design mode, adaptor sequence, resource path, or executable path. SPD creates no output directory when shared preflight fails.
-
-## One batch record fails
-
-Review `batch_summary.json` and that record's worker log. Safe later records continue, completed outputs remain intact, and the overall exit status is nonzero. Use a new output directory after correcting the input because existing batch roots are collision-protected.
+Include the exact application version, macOS version and architecture, install prefix, Conda path, relevant tool versions, command and exit code, stderr, and a minimal non-sensitive input. Do not attach private genomes, probe sequences, or user databases unless you intend to share them.

@@ -1,12 +1,12 @@
 # Changelog
 
-## 2.1.0 — release candidate, 2026-10-20
+## 2.1.0 — 2026-10-20 (stable)
 
-- Preserve the v2.0.0-rc4 qualified scientific implementation and defaults.
-- Add complete researcher-facing documentation for SPD and the separate PPLD companion.
-- Align Python package and macOS bundle metadata at 2.1.0.
-- Expose the existing SPD GUI through the `split-probe-designer` package entry point.
-- Keep PPLD outside the SPD package pending an owner distribution decision.
+- Bundle Split Probe Designer 2.1.0 and Probe Plate Layout Designer 0.4.0 in one Apple Silicon macOS installer while preserving separate applications, environments, and data stores.
+- Add the installer-managed `split-probe-designer`, `split-probe-headless`, and `split-probe-plate-export` commands.
+- Add GUI export of `spd_config.json` and sequential headless batch design for one or more FASTA files.
+- Preserve approved SPD scientific behavior and PPLD record-order placement, Save Layout, history, storage management, and Plate CSV/TSV/XLSX export.
+- Align README, installation, integrated manual, PPLD manual, troubleshooting, headless instructions, and release notes with the shipped unified installer.
 
 
 ## 2.0.0-rc3 — 2026-10-19 prerelease
@@ -21,7 +21,7 @@ This prerelease integrates the qualified 90-file scientific package digest `ab1f
 - Add a relocatable `--bundle-source` mode to the existing macOS installer while preserving the thin developer-launcher mode and default Conda environment.
 - Keep Portable Snapshot Tier B/C outside supported2.0.0 scope; Ubuntu manuscript production is deferred. Preserve historical evidence and strict comparison failures.
 
-Earlier historical records remain in their original evidence roots and are not rewritten by this candidate changelog.
+Earlier historical records remain in their original evidence roots and are not rewritten by this changelog.
 
 ## Fixed-contract chemistry GUI correction (included in rc3)
 

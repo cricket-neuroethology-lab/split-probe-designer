@@ -1,65 +1,63 @@
 # Split Probe Designer 2.1.0
 
-Split Probe Designer (SPD) designs paired target-binding arms for split-initiator HCR probes. Probe Plate Layout Designer (PPLD) 0.4.0 is bundled in the v2.1.0 release as a separate companion application that preserves validated FASTA record order while arranging complete P1/P2 pairs on 96-well plates and producing vendor-neutral plate files.
+Split Probe Designer (SPD) designs paired target-binding arms for split-initiator HCR probes. Probe Plate Layout Designer (PPLD) 0.4.0 is bundled as a separate companion application. SPD exports probe FASTA; PPLD preserves FASTA record order while placing complete P1/P2 pairs on one or more 96-well plates and exporting plate files.
 
-## Features
+## Install on macOS
 
-**SPD** imports target FASTA, applies fixed- or variable-length arm constraints, screens specificity with Bowtie2 and BLASTN, evaluates secondary structure with RNAfold or RNAstructure, selects non-overlapping probe pairs, saves results, and exports FASTA plus provenance. Its Plate Export command produces Plate CSV/TSV/XLSX files, an Export Manifest, and Export Provenance.
+The supplied installer supports Apple Silicon Macs running macOS 14 or newer. It requires an existing Anaconda or Miniconda installation, Xcode Command Line Tools, and at least 8 GiB of free disk space.
 
-**PPLD** imports one or more compatible probe FASTA files, validates complete P1/P2 pairs, preserves record order, allocates pairs automatically across one or more 96-well plates, previews layouts, saves layout snapshots, and maintains layout and export history with soft deletion and storage management. The GitHub release contains independent SPD and PPLD Python packages and separate macOS applications; each keeps its existing GUI and data workflow.
+1. Download `Split_Probe_Designer_v2.1.0_unified_installer_macOS_arm64.zip` and `SHA256SUMS.txt` from the [v2.1.0 release](https://github.com/cricket-neuroethology-lab/split-probe-designer/releases/tag/v2.1.0).
+2. Verify the ZIP against `SHA256SUMS.txt`, then extract it.
+3. Double-click **Install Split Probe Designer.command** and wait for `READY`.
+4. Open **Split Probe Designer.app** and **Probe Plate Layout Designer.app** from `~/Applications/Split Probe Designer 2.1.0/Applications`.
 
-## Typical workflow
+The installer creates separate managed Conda environments for SPD and PPLD and does not alter existing environments. The applications are ad-hoc signed, not Developer ID signed, and not notarized. Use the normal Finder or System Settings approval for the downloaded installer if macOS requests it; do not disable macOS security controls.
 
-1. Install SPD and its Conda environment, then configure external scientific tools.
-2. Register and select an adaptor pair in **Assets / Settings**.
-3. Load target FASTA on **Run Setup**, review **Design Parameters...**, and run the design.
-4. Review final selected pairs on **Results / Viewer** and export FASTA.
-5. Import the FASTA into PPLD, validate the automatic layout, then save and export plate files.
+See the [installation guide](docs/INSTALLATION.md) for Conda discovery, verification, recovery, and advanced package installation.
 
-## Platforms and installation
+## First run
 
-The RC4 baseline was qualified on Apple Silicon macOS with Python 3.11. The Python package supports Python 3.10 and 3.11; Ubuntu installation is source/package based and has not received the same native-GUI qualification as macOS. The macOS applications are ad-hoc signed for bundle integrity, but not Developer ID signed or notarized. See [Installation](docs/INSTALLATION.md) before first launch.
+In SPD, open **Assets / Settings**. On first launch the installer-managed profile fills in bundled tool paths. Click **Test All**, then **Save**. Register the intended genome FASTA, build its Bowtie2 index and BLAST database, register an adaptor pair, and confirm that both resources are enabled before designing.
 
-## Quick start
+Load target FASTA on **Run Setup**, review **Design Parameters...**, run the design, inspect the final selected pairs, and export FASTA. Open PPLD, choose **Import FASTA...**, validate the layout, choose **Save Layout**, and use **Export...** to create Plate CSV, TSV, or XLSX files. Saving a layout and exporting plate files are separate operations.
 
-After installing the package in the prepared Conda environment:
+## Headless operation
 
-```sh
-split-probe-designer
-split-probe-headless --identity
-split-probe-plate-export --help
-```
-
-The bundled PPLD Python package starts with:
+The unified installer creates `~/Applications/Split Probe Designer 2.1.0/bin/split-probe-headless`. In SPD, choose **CLI Batch Design → Export Settings...** to save `spd_config.json`, then run:
 
 ```sh
-probe-plate-layout-designer
+"$HOME/Applications/Split Probe Designer 2.1.0/bin/split-probe-headless" design \
+  --config spd_config.json \
+  --fasta target_a.fa target_b.fa \
+  --output results
 ```
 
-The GUI entry point in 2.1.0 is a packaging correction and does not change the design algorithms.
+The command accepts one or more FASTA files, processes records sequentially, and writes per-record results plus `batch_summary.json`. Headless results are not automatically registered in the GUI SQLite history. No stable public Python API is advertised. See the [Headless Quick Start](docs/HEADLESS_QUICK_START.md) and [manual Chapter 8](docs/USER_MANUAL.md#chapter-8-headless-operation-and-automation).
 
-## Headless Operation
+## Platform status
 
-Wheel installations expose `split-probe-headless` for sequential automated design and `split-probe-plate-export` for vendor-neutral plate files. In Run Configuration, choose **CLI Batch Design → Export Settings...** to save the current effective scientific settings as `spd_config.json`, then run `split-probe-headless design --config spd_config.json --fasta targets.fa --output results/`. Multiple FASTA files and multiple records are supported. Batch results are written to per-record files and `batch_summary.json`; they are not automatically added to the SQLite GUI history. The macOS `.app` does not install shell commands, and no stable Python API is advertised. See the [Headless Quick Start](docs/HEADLESS_QUICK_START.md) and [manual Chapter 8](docs/USER_MANUAL.md#chapter-8-headless-operation-and-automation).
-
-## Bundled applications
-
-The v2.1.0 release provides **Split Probe Designer.app** and **Probe Plate Layout Designer.app** as separate launchable applications in one macOS archive. Python users install both supplied wheels to obtain the `split-probe-designer`, `split-probe-headless`, and `probe-plate-layout-designer` commands. Export probe FASTA from SPD, then import it into PPLD to create and save one or more 96-well layouts and export Plate CSV files.
-
-The PPLD macOS launcher uses a `probe-plate-layout-designer` or `ppld` Conda environment from a common Anaconda/Miniconda location. A custom interpreter can be selected with the documented `python_path.txt` file; see [Installation](docs/INSTALLATION.md).
+| Platform | Distribution status |
+|---|---|
+| Apple Silicon macOS 14+ | Unified installer supplied and tested |
+| Intel macOS | Installer does not support this architecture |
+| Ubuntu and other Linux | No unified installer is supplied; advanced Python installation is unverified for this release |
+| Python 3.11 | Used by the supplied environments |
+| Python 3.10 | Declared by SPD package metadata, but not tested for this release |
 
 ## Documentation
 
+- [Installation](docs/INSTALLATION.md)
 - [Integrated user manual](docs/USER_MANUAL.md)
-- [Installation guide](docs/INSTALLATION.md)
+- [Headless Quick Start](docs/HEADLESS_QUICK_START.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Release notes](docs/RELEASE_NOTES_v2.1.0.md)
+- [PPLD user manual](components/ppld/docs/USER_MANUAL.md)
 - [Changelog](CHANGELOG.md)
 
 ## Scientific limitations
 
-Specificity screens depend on the selected references, indexes, tools, versions, and search parameters. Returned Bowtie2 and BLASTN evidence is heuristic and does not prove exhaustive absence of off-target binding. Thermodynamic and secondary-structure calculations are computational predictions, not experimental validation. Adaptor registration validates data shape and identity; it does not establish biological suitability. Review sequences and controls before ordering or experimentation.
+Specificity and structure results depend on the selected references, indexes, tools, versions, and parameters. They are computational predictions rather than experimental validation. Adaptor registration checks format and identity; it does not establish biological suitability. Review sequences and controls before ordering or experimentation.
 
-## Citation, license, and support
+## License and support
 
-When reporting work, cite *Split Probe Designer*, the exact software version, and the repository URL. Use a project citation or DOI only if the project later publishes one; none is claimed here. The software is distributed under the [MIT License](LICENSE). Report reproducible problems through the repository issue tracker, including application version, operating system, relevant tool versions, and a minimal non-sensitive example.
+The software is distributed under the [MIT License](LICENSE). Report reproducible problems through the repository issue tracker with the application version, operating system, tool versions, and a minimal non-sensitive example.
