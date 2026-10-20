@@ -24,8 +24,13 @@ set -u
 # process's own exit code must be captured and logged, not treated as a
 # fatal shell error (see the guarded invocation near the bottom).
 
-LAUNCHER_VERSION="1"
+LAUNCHER_VERSION="2"
 ENV_NAME="split-probe-designer"
+
+# A packaged application source tree is a release payload, not a Python
+# bytecode cache. Prevent bootstrap and environment interpreters from trying
+# to create/replace __pycache__ files inside the .app bundle at launch time.
+export PYTHONDONTWRITEBYTECODE=1
 
 # [P323B-1] Resolve this script's own installed location.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -38,6 +43,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT_CONFIG="${SCRIPT_DIR}/../Resources/repo_root.txt"
 if [ -f "${REPO_ROOT_CONFIG}" ]; then
   REPO_ROOT="$(cat "${REPO_ROOT_CONFIG}")"
+  case "${REPO_ROOT}" in
+    '@BUNDLE_RESOURCES@/'*)
+      REPO_ROOT="${SCRIPT_DIR}/../Resources/${REPO_ROOT#@BUNDLE_RESOURCES@/}"
+      ;;
+  esac
 else
   REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 fi
@@ -58,11 +68,83 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# [P323C] Logging -- ~/Library/Logs/SplitProbeDesigner/launcher.log.
+# Locate a bootstrap interpreter before changing HOME. LaunchServices does
+# not preserve a caller-provided HOME, so a test bundle must establish its
+# own isolation contract before the first log or application-data write.
+find_bootstrap_python() {
+  if command -v python3 >/dev/null 2>&1; then
+    command -v python3
+    return 0
+  fi
+  local candidate
+  for candidate in \
+    "${REAL_LOGIN_HOME}/anaconda3/bin/python3" \
+    "${REAL_LOGIN_HOME}/miniconda3/bin/python3" \
+    "${REAL_LOGIN_HOME}/mambaforge/bin/python3" \
+    "${REAL_LOGIN_HOME}/miniforge3/bin/python3" \
+    "/opt/anaconda3/bin/python3" \
+    "/opt/conda/bin/python3" \
+    "/usr/bin/python3"
+  do
+    if [ -x "${candidate}" ]; then
+      echo "${candidate}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+REAL_LOGIN_HOME="${HOME}"
+BOOTSTRAP_PYTHON="$(find_bootstrap_python)"
+if [ -z "${BOOTSTRAP_PYTHON}" ]; then
+  echo "ERROR: No python3 interpreter found to validate launch isolation." >&2
+  exit 1
+fi
+
+ISOLATION_CONFIG="${SCRIPT_DIR}/../Resources/isolation_root.txt"
+ISOLATION_HELPER="${SCRIPT_DIR}/resolve_launch_isolation.py"
+if [ -f "${ISOLATION_CONFIG}" ]; then
+  if [ ! -f "${ISOLATION_HELPER}" ]; then
+    echo "ERROR: Isolation is configured but its validator is missing." >&2
+    exit 1
+  fi
+  VALIDATED_ISOLATION_ROOT="$("${BOOTSTRAP_PYTHON}" "${ISOLATION_HELPER}" --config "${ISOLATION_CONFIG}" --real-home "${REAL_LOGIN_HOME}" 2>&1)"
+  ISOLATION_EXIT_CODE=$?
+  if [ "${ISOLATION_EXIT_CODE}" -ne 0 ]; then
+    echo "ERROR: Invalid launch isolation configuration: ${VALIDATED_ISOLATION_ROOT}" >&2
+    exit 1
+  fi
+  if { [ -n "${SPLIT_PROBE_DESIGNER_ISOLATION:-}" ] && [ "${SPLIT_PROBE_DESIGNER_ISOLATION}" != "1" ]; } || \
+     { [ -n "${SPLIT_PROBE_DESIGNER_DATA_ROOT:-}" ] && [ "${SPLIT_PROBE_DESIGNER_DATA_ROOT}" != "${VALIDATED_ISOLATION_ROOT}" ]; }; then
+    echo "ERROR: Launch isolation configuration conflicts with inherited environment." >&2
+    exit 1
+  fi
+  export SPLIT_PROBE_DESIGNER_ISOLATION=1
+  export SPLIT_PROBE_DESIGNER_DATA_ROOT="${VALIDATED_ISOLATION_ROOT}"
+  export SPLIT_PROBE_DESIGNER_REAL_HOME="${REAL_LOGIN_HOME}"
+  export HOME="${VALIDATED_ISOLATION_ROOT}/home"
+  export XDG_CONFIG_HOME="${VALIDATED_ISOLATION_ROOT}/config"
+  export XDG_CACHE_HOME="${VALIDATED_ISOLATION_ROOT}/cache"
+  export XDG_DATA_HOME="${VALIDATED_ISOLATION_ROOT}/data"
+  export XDG_STATE_HOME="${VALIDATED_ISOLATION_ROOT}/state"
+  export TMPDIR="${VALIDATED_ISOLATION_ROOT}/tmp"
+  if ! mkdir -p "${HOME}" "${XDG_CONFIG_HOME}" "${XDG_CACHE_HOME}" "${XDG_DATA_HOME}" "${XDG_STATE_HOME}" "${TMPDIR}" "${VALIDATED_ISOLATION_ROOT}/logs"; then
+    echo "ERROR: Could not initialize launch isolation directories." >&2
+    exit 1
+  fi
+  LOG_DIR="${VALIDATED_ISOLATION_ROOT}/logs"
+elif [ -n "${SPLIT_PROBE_DESIGNER_ISOLATION:-}" ] || [ -n "${SPLIT_PROBE_DESIGNER_DATA_ROOT:-}" ]; then
+  echo "ERROR: Inherited isolation variables are not authorized by this application bundle." >&2
+  exit 1
+else
+  LOG_DIR="${HOME}/Library/Logs/SplitProbeDesigner"
+fi
+
+# [P323C] Logging -- the isolated root for acceptance bundles, otherwise
+# ~/Library/Logs/SplitProbeDesigner/launcher.log.
 # Source of truth for failure diagnosis (see P323D); silent failure is
 # not permitted, so every log() call also echoes to stderr regardless of
 # whether the log *file* write itself succeeds.
-LOG_DIR="${HOME}/Library/Logs/SplitProbeDesigner"
 LOG_FILE="${LOG_DIR}/launcher.log"
 LOG_DIR_READY=0
 if mkdir -p "${LOG_DIR}" 2>/dev/null; then
@@ -123,6 +205,12 @@ log "launcher version: ${LAUNCHER_VERSION}"
 log "OS/uname: $(uname -a 2>&1)"
 log "repo root: ${REPO_ROOT}"
 log "environment name: ${ENV_NAME}"
+log "inherited CONDA_EXE: ${CONDA_EXE:-<unset>}"
+log "real login home: ${REAL_LOGIN_HOME}"
+log "effective HOME: ${HOME}"
+log "XDG config/cache/data/state: ${XDG_CONFIG_HOME:-<unset>} | ${XDG_CACHE_HOME:-<unset>} | ${XDG_DATA_HOME:-<unset>} | ${XDG_STATE_HOME:-<unset>}"
+log "TMPDIR: ${TMPDIR:-<unset>}"
+log "isolation root: ${SPLIT_PROBE_DESIGNER_DATA_ROOT:-<normal user mode>}"
 
 # [P323F] Repo-moved contract: an explicit, actionable error rather than a
 # confusing downstream failure.
@@ -135,46 +223,12 @@ if [ ! -f "${AUDIT_SCRIPT}" ]; then
   fail "Runtime environment audit script not found (expected at: ${AUDIT_SCRIPT}). Repository may be incomplete; re-run the installer."
 fi
 
-# [P323B-4] Locate *a* Python interpreter capable of running the (pure
-# stdlib) audit script. This is not conda-environment logic -- it is the
-# minimal bootstrap needed to invoke scripts/audit_runtime_environment.py
-# at all, since a Finder-launched process's PATH cannot be assumed to
-# include python3. Mirrors the same "known fixed locations" philosophy as
-# tool_resolver.find_conda_candidates(), independently, because that is
-# Python code and cannot itself be invoked before a bootstrap interpreter
-# is found.
-find_bootstrap_python() {
-  if command -v python3 >/dev/null 2>&1; then
-    command -v python3
-    return 0
-  fi
-  local candidate
-  for candidate in \
-    "${HOME}/anaconda3/bin/python3" \
-    "${HOME}/miniconda3/bin/python3" \
-    "${HOME}/mambaforge/bin/python3" \
-    "${HOME}/miniforge3/bin/python3" \
-    "/opt/conda/bin/python3" \
-    "/usr/bin/python3"
-  do
-    if [ -x "${candidate}" ]; then
-      echo "${candidate}"
-      return 0
-    fi
-  done
-  return 1
-}
-
-BOOTSTRAP_PYTHON="$(find_bootstrap_python)"
-if [ -z "${BOOTSTRAP_PYTHON}" ]; then
-  fail "No python3 interpreter found (checked PATH and known Anaconda/Miniconda locations) to run the environment audit."
-fi
 log "bootstrap python: ${BOOTSTRAP_PYTHON}"
 
 # [P322 reuse] Read-only audit -- never creates/repairs here. Consumed by
 # scripts/ensure_runtime_environment.sh (installer-time) and by this
 # launcher (launch-time) alike, so both stay in sync automatically.
-AUDIT_OUTPUT="$("${BOOTSTRAP_PYTHON}" "${AUDIT_SCRIPT}" --env-name "${ENV_NAME}" --quiet 2>&1)"
+AUDIT_OUTPUT="$("${BOOTSTRAP_PYTHON}" "${AUDIT_SCRIPT}" --env-name "${ENV_NAME}" 2>&1)"
 AUDIT_EXIT_CODE=$?
 log "audit output:"
 while IFS= read -r audit_line; do
@@ -184,11 +238,13 @@ done <<<"${AUDIT_OUTPUT}"
 ENV_STATUS="$(printf '%s\n' "${AUDIT_OUTPUT}" | grep '^ENV_STATUS=' | head -1 | cut -d= -f2-)"
 CONDA_EXECUTABLE="$(printf '%s\n' "${AUDIT_OUTPUT}" | grep '^CONDA_EXECUTABLE=' | head -1 | cut -d= -f2-)"
 PYTHON_VERSION="$(printf '%s\n' "${AUDIT_OUTPUT}" | grep '^PYTHON_VERSION=' | head -1 | cut -d= -f2-)"
+ENV_PYTHON_EXECUTABLE="$(printf '%s\n' "${AUDIT_OUTPUT}" | grep '^ENV_PYTHON_EXECUTABLE=' | head -1 | cut -d= -f2-)"
 
 log "audit exit code: ${AUDIT_EXIT_CODE}"
 log "audit status: ${ENV_STATUS:-UNKNOWN}"
 log "conda executable: ${CONDA_EXECUTABLE:-(none)}"
 log "python version (env): ${PYTHON_VERSION:-(unknown)}"
+log "environment python: ${ENV_PYTHON_EXECUTABLE:-(none)}"
 
 if [ "${ENV_STATUS}" != "READY" ]; then
   fail "Runtime environment is not ready (status: ${ENV_STATUS:-UNKNOWN}). Run scripts/ensure_runtime_environment.sh from a terminal to diagnose/repair, then re-launch."
@@ -197,15 +253,20 @@ fi
 if [ -z "${CONDA_EXECUTABLE}" ]; then
   fail "Environment audit reported READY but no conda executable was recorded; this should not happen. See audit output above in the log."
 fi
+if [ -z "${ENV_PYTHON_EXECUTABLE}" ] || [ ! -x "${ENV_PYTHON_EXECUTABLE}" ]; then
+  fail "Environment audit reported READY but no executable environment Python was recorded. See audit output above in the log."
+fi
 
 GUI_ENTRY="${REPO_ROOT}/scripts/launch_app.py"
-log "launch command: ${CONDA_EXECUTABLE} run -n ${ENV_NAME} python ${GUI_ENTRY}"
+ENV_BIN_DIR="$(dirname "${ENV_PYTHON_EXECUTABLE}")"
+export PATH="${ENV_BIN_DIR}:${PATH}"
+log "launch command: ${ENV_PYTHON_EXECUTABLE} ${GUI_ENTRY}"
 
 if [ "${LOG_DIR_READY}" -eq 1 ]; then
-  "${CONDA_EXECUTABLE}" run -n "${ENV_NAME}" python "${GUI_ENTRY}" >>"${LOG_FILE}" 2>&1
+  "${ENV_PYTHON_EXECUTABLE}" "${GUI_ENTRY}" >>"${LOG_FILE}" 2>&1
   GUI_EXIT_CODE=$?
 else
-  "${CONDA_EXECUTABLE}" run -n "${ENV_NAME}" python "${GUI_ENTRY}" 1>&2 2>&1
+  "${ENV_PYTHON_EXECUTABLE}" "${GUI_ENTRY}" 1>&2 2>&1
   GUI_EXIT_CODE=$?
 fi
 

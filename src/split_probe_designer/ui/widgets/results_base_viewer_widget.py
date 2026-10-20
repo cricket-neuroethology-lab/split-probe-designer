@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QColor, QFont, QPainter, QPen
+from PyQt5.QtCore import QSize, Qt
+from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PyQt5.QtWidgets import QWidget
 
 
@@ -14,11 +14,75 @@ class ResultsBaseViewerWidget(QWidget):
         self._payload: dict[str, Any] = {}
         # [P1B_VIEWER_SPACING] begin: keep the base viewer tall enough for content but trim dead space
         self.setMinimumHeight(276)
+        self.setMinimumWidth(self._content_minimum_width())
         # [P1B_VIEWER_SPACING] end
 
     def set_payload(self, payload: dict[str, Any] | None) -> None:
         self._payload = dict(payload or {})
+        self.setMinimumWidth(self._content_minimum_width())
+        self.updateGeometry()
         self.update()
+
+    @staticmethod
+    def _viewer_font() -> QFont:
+        font = QFont("Menlo")
+        font.setStyleHint(QFont.TypeWriter)
+        font.setPointSize(11)
+        return font
+
+    def _content_minimum_width(self) -> int:
+        """Return the actual horizontal paint extent for the current payload."""
+        if not self._payload:
+            return 640
+
+        metrics = QFontMetrics(self._viewer_font())
+        char_w = max(8, metrics.horizontalAdvance("A"))
+        margin_x = 12
+        x_seq0 = margin_x + 92
+        payload = self._payload
+
+        candidate_id = str(payload.get("candidate_id") or "N/A")
+        rank = str(payload.get("final_rank_display") or "").strip()
+        target_display = str(payload.get("target_display") or payload.get("target_id") or "N/A")
+        target_start = int(payload.get("target_window_start_1based") or 1)
+        target_seq = str(payload.get("target_window_seq_rna") or "")
+        target_end = int(payload.get("target_window_end_1based") or max(1, len(target_seq)))
+        header_parts = [f"Candidate: {candidate_id}"]
+        if rank:
+            header_parts.append(f"Rank: {rank}")
+        header_parts.extend((f"Target: {target_display}", f"Window: {target_start}-{target_end}"))
+
+        p1_arm = str(payload.get("p1_arm_seq_dna") or "")
+        p2_arm = str(payload.get("p2_arm_seq_dna") or "")
+        p1_expected = self._dna_reverse_complement(
+            self._rna_to_dna(target_seq)[
+                max(0, int(payload.get("p1_arm_target_start") or target_start) - target_start):
+                max(0, int(payload.get("p1_arm_target_end") or target_start) - target_start + 1)
+            ]
+        )
+        p2_expected = self._dna_reverse_complement(
+            self._rna_to_dna(target_seq)[
+                max(0, int(payload.get("p2_arm_target_start") or target_start) - target_start):
+                max(0, int(payload.get("p2_arm_target_end") or target_start) - target_start + 1)
+            ]
+        )
+        adapter_name, adaptor_5p, adaptor_3p = self._resolve_adapter_legend_details()
+        legend = (
+            "Purple: gap   Blue/Red: target-complementary arms   Orange: spacer   "
+            f"Green: adaptor ({adapter_name}; 5'={adaptor_5p}, 3'={adaptor_3p})"
+        )
+
+        pixel_extents = [
+            margin_x + metrics.horizontalAdvance("   ".join(header_parts)) + margin_x,
+            x_seq0 + (len(target_seq) + 6) * char_w + margin_x,
+            x_seq0 + metrics.horizontalAdvance(f"P1 expected={p1_expected}  actual={p1_arm}  MISMATCH") + margin_x,
+            x_seq0 + metrics.horizontalAdvance(f"P2 expected={p2_expected}  actual={p2_arm}  MISMATCH") + margin_x,
+            margin_x + metrics.horizontalAdvance(legend) + margin_x,
+        ]
+        return max(640, *pixel_extents)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(self._content_minimum_width(), max(276, super().sizeHint().height()))
 
     def _resolve_adapter_legend_details(self) -> tuple[str, str, str]:
         payload = self._payload or {}
@@ -99,9 +163,7 @@ class ResultsBaseViewerWidget(QWidget):
             painter.drawText(self.rect(), Qt.AlignCenter, "No base viewer payload")
             return
 
-        mono = QFont("Menlo")
-        mono.setStyleHint(QFont.TypeWriter)
-        mono.setPointSize(11)
+        mono = self._viewer_font()
         painter.setFont(mono)
         fm = painter.fontMetrics()
         char_w = max(8, fm.horizontalAdvance("A"))

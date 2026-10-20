@@ -238,7 +238,7 @@ class DefaultHalfLengthReleasePrepTests(unittest.TestCase):
     def test_active_package_version_is_2_0_0(self) -> None:
         with (REPO_ROOT / "pyproject.toml").open("rb") as handle:
             pyproject = tomllib.load(handle)
-        self.assertEqual(pyproject["project"]["version"], "2.0.0")
+        self.assertEqual(pyproject["project"]["version"], "2.1.0")
 
 
 if __name__ == "__main__":

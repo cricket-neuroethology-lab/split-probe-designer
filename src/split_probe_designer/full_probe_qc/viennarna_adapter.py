@@ -86,7 +86,9 @@ def _run_command(
     *,
     cwd: Path,
     input_text: str,
+    timeout_seconds: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    operational = {} if timeout_seconds is None else {"timeout": timeout_seconds}
     completed = run_recorded(
         args,
         cwd=str(cwd),
@@ -94,6 +96,7 @@ def _run_command(
         capture_output=True,
         text=True,
         check=False,
+        **operational,
     )
     if completed.returncode != 0:
         stderr = str(completed.stderr or "").strip()
@@ -104,69 +107,48 @@ def _run_command(
 
 
 def _parse_energy_from_stdout(stdout_text: str) -> float:
-    text = str(stdout_text or "").strip()
-    if not text:
-        raise RuntimeError("ViennaRNA stdout is empty")
+    return _parse_single_record(stdout_text)[1]
 
-    matches = _ENERGY_IN_PARENS_RE.findall(text)
-    if matches:
-        return float(matches[-1])
 
-    raise RuntimeError(f"could not parse ViennaRNA energy from stdout: {text!r}")
+def _parse_single_record(stdout_text: str, *, expected_id=None, expected_sequence=None):
+    import math
+    lines = [line.strip() for line in str(stdout_text or '').splitlines() if line.strip()]
+    if len(lines) != 3 or not lines[0].startswith('>') or len(lines[0]) == 1:
+        raise RuntimeError('RNAfold must return exactly one identified sequence/structure record')
+    identifier, sequence = lines[0][1:], lines[1]
+    if not re.fullmatch(r'[ACGTURYSWKMBDHVN]+', sequence):
+        raise RuntimeError('Invalid RNAfold sequence alphabet')
+    if expected_id is not None and identifier != str(expected_id):
+        raise RuntimeError('RNAfold identifier differs from requested probe')
+    # RNAfold normally converts DNA T to U; those echoes represent the same input.
+    if expected_sequence is not None and sequence.replace('T', 'U') != str(expected_sequence).upper().replace('T', 'U'):
+        raise RuntimeError('RNAfold echoed sequence differs from requested probe')
+    record = re.fullmatch(r'([().]+)\s+\(\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)\s*\)', lines[2])
+    if record is None:
+        raise RuntimeError('Malformed RNAfold structure/energy record')
+    structure, energy = record[1], float(record[2])
+    if len(structure) != len(sequence) or not math.isfinite(energy):
+        raise RuntimeError('Invalid RNAfold structure length or nonfinite energy')
+    _structure_metrics_from_dot_bracket(structure)
+    return structure, energy
+
+
+def _parse_duplex_energy_from_stdout(stdout_text: str) -> float:
+    import math
+    lines = [line.strip() for line in str(stdout_text or '').splitlines() if line.strip()]
+    matches = _ENERGY_IN_PARENS_RE.findall(lines[0]) if len(lines) == 1 else []
+    if len(matches) != 1 or not math.isfinite(float(matches[0])):
+        raise RuntimeError('Malformed RNAduplex energy response')
+    return float(matches[0])
 
 
 def _parse_dot_bracket_from_stdout(stdout_text: str) -> str:
-    lines = [line.strip() for line in str(stdout_text or "").splitlines() if line.strip()]
-    for line in lines:
-        token = line.split()[0]
-        if _DOT_BRACKET_RE.fullmatch(token):
-            return token
-    raise RuntimeError(f"could not parse ViennaRNA dot-bracket from stdout: {stdout_text!r}")
+    return _parse_single_record(stdout_text)[0]
 
 
 def _structure_metrics_from_dot_bracket(dot_bracket: str) -> dict[str, float | int]:
-    structure = str(dot_bracket or "").strip()
-    if not structure:
-        return {
-            "paired_count": 0,
-            "unpaired_count": 0,
-            "paired_fraction": 0.0,
-            "max_stem_bp": 0,
-            "max_loop_nt": 0,
-        }
-
-    length = len(structure)
-    paired_count = sum(1 for ch in structure if ch in "()")
-    unpaired_count = sum(1 for ch in structure if ch == ".")
-    paired_fraction = (paired_count / float(length)) if length > 0 else 0.0
-
-    max_stem_bp = 0
-    current_stem = 0
-    for ch in structure:
-        if ch in "()":
-            current_stem += 1
-            if current_stem > max_stem_bp:
-                max_stem_bp = current_stem
-        else:
-            current_stem = 0
-
-    max_loop_nt = 0
-    current_loop = 0
-    for ch in structure:
-        if ch == ".":
-            current_loop += 1
-            if current_loop > max_loop_nt:
-                max_loop_nt = current_loop
-        else:
-            current_loop = 0
-
-    return {
-        "paired_count": paired_count,
-        "unpaired_count": unpaired_count,
-        "paired_fraction": round(paired_fraction, 6),
-        "max_stem_bp": max_stem_bp,
-        "max_loop_nt": max_loop_nt,
-    }
+    from .structure_metrics import structure_metrics
+    return structure_metrics(dot_bracket)
 
 
 def _single_alert_level(score_raw: float, config: FullProbeQcConfig) -> str:
@@ -231,10 +213,13 @@ def evaluate_single_impl(
             f"{temperature_c:.2f}",
         ]
         input_text = f">{probe_id}\n{sequence}\n"
-        completed = _run_command(cmd, cwd=local_work_dir, input_text=input_text)
-        structure_dot_bracket = _parse_dot_bracket_from_stdout(completed.stdout)
+        if "timeout_seconds" in config:
+            completed = _run_command(cmd, cwd=local_work_dir, input_text=input_text, timeout_seconds=config["timeout_seconds"])
+        else:
+            completed = _run_command(cmd, cwd=local_work_dir, input_text=input_text)
+        structure_dot_bracket, energy_kcal_mol = _parse_single_record(
+            completed.stdout, expected_id=probe_id, expected_sequence=sequence)
         structure_metrics = _structure_metrics_from_dot_bracket(structure_dot_bracket)
-        energy_kcal_mol = _parse_energy_from_stdout(completed.stdout)
         score_raw = round(abs(min(0.0, energy_kcal_mol)), 4)
         penalty = score_raw
         alert_level = _single_alert_level(score_raw, config)
@@ -312,7 +297,7 @@ def evaluate_pairwise_impl(
         ]
         input_text = f"{seq_a}\n{seq_b}\n@\n"
         completed = _run_command(cmd, cwd=local_work_dir, input_text=input_text)
-        energy_kcal_mol = _parse_energy_from_stdout(completed.stdout)
+        energy_kcal_mol = _parse_duplex_energy_from_stdout(completed.stdout)
         interaction_score_raw = round(abs(min(0.0, energy_kcal_mol)), 4)
         alert_level = _pairwise_alert_level(interaction_score_raw, config)
 

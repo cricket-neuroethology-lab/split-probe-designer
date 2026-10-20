@@ -1,528 +1,137 @@
-# Split Probe Designer 2.0.0 User Manual
+# Split Probe Designer 2.1.0 — Integrated User Manual
 
-This manual is the operational guide for the current source release. Split
-Probe Designer is research software. Its computational filters support probe
-selection, but they do not replace experimental validation.
+## Chapter 1. Introduction
 
-## Contents
+Split Probe Designer (SPD) designs pairs of target-binding DNA arms for split-initiator HCR probes. It imports target FASTA, generates candidates, applies Tm, GC, specificity, and structure checks, then selects non-overlapping final pairs. Probe Plate Layout Designer (PPLD) is a separate companion application: it imports exported probe FASTA, validates complete P1/P2 pairs, preserves input record order, and assigns the sequences automatically to 96-well plates.
 
-1. [Purpose and terminology](#1-purpose-and-terminology)
-2. [Before installation](#2-before-installation)
-3. [Installation and first launch](#3-installation-and-first-launch)
-4. [Initial setup](#4-initial-setup)
-5. [First design walkthrough](#5-first-design-walkthrough)
-6. [Design parameter reference](#6-design-parameter-reference)
-7. [Results and output](#7-results-and-output)
-8. [Saved runs and compatibility](#8-saved-runs-and-compatibility)
-9. [Reproducibility and records](#9-reproducibility-and-records)
-10. [Troubleshooting](#10-troubleshooting)
-11. [Limitations, citation, and support](#11-limitations-citation-and-support)
+A typical workflow is target FASTA → SPD design → review selected pairs → SPD FASTA export → PPLD import → automatic layout → Plate CSV/TSV/XLSX export. SPD also has a command-line Plate Export workflow. Typical outputs are probe FASTA, export provenance, plate files, an Export Manifest, saved design results, and saved PPLD layout snapshots.
 
-## 1. Purpose and Terminology
+## Chapter 2. Installation and First Launch
 
-Split Probe Designer produces pairs of oligonucleotides for split-probe
-workflows. It generates candidates, removes candidates that fail configured
-filters, scores the remaining candidates, and chooses a non-overlapping set.
+The tested native target is Apple Silicon macOS with Python 3.11. Python 3.10 and 3.11 are accepted by package metadata. Ubuntu uses the Python/Conda installation described in [INSTALLATION.md](INSTALLATION.md); it is supported as a package workflow but has not received the same native-GUI qualification as macOS.
 
-- **Target sequence:** the sequence in which probes are designed.
-- **Genome reference:** the genomic nucleotide FASTA used to build Bowtie2 and
-  BLAST resources for genomic similarity screening.
-- **Candidate:** one possible split-probe pair before or after filtering.
-- **P1 / P2:** the two exported oligonucleotides belonging to one candidate.
-- **Probe arm:** the target-complementary part of P1 or P2.
-- **Gap:** the unprobed bases between the two target-complementary arms.
-- **Adaptor pair:** reusable 5' and 3' adaptor sequences joined to the arms.
-- **Selected set:** the score-ranked, mutually non-overlapping candidates
-  chosen for a target.
-- **Run:** one target processed with a frozen copy of the selected assets and
-  design settings. A multi-target batch creates one run per target.
+On macOS, open **Split Probe Designer.app** or **Probe Plate Layout Designer.app** from the supplied application ZIP. The applications are ad-hoc signed for bundle integrity, but not Developer ID signed or notarized, so macOS may require the normal user confirmation for software from an unidentified developer. Do not disable macOS security controls. Python installations use the separately supplied SPD and PPLD wheels and expose `split-probe-designer` and `probe-plate-layout-designer`.
 
-The GUI displays results and exports probe sequences as FASTA or SVG. A bundled
-command-line converter turns exported FASTA into IDT 96-well ordering files.
+## Chapter 3. Initial Setup
 
-## 2. Before Installation
+### 3.1 External Tools
 
-### Platform qualification
+Open **Assets / Settings** and find **External Tools / Environment**. SPD needs the configured tools for specificity and structure checks. Select **Conda Environment** to resolve tools from a named environment, or **External Tool Paths** to provide individual executables. For Conda mode, review **Conda Executable**, **Conda Environment Name**, and optional **Env Python Path (optional)**. Click **Auto Detect** where appropriate, then **Test All**. The **Conda Environment Tool Resolution** table shows Tool, Version, Status, and Executable Path. Drag header boundaries to resize all columns. Click **Save** only after the required tools show a usable status.
 
-The repository includes source launch plus installer scripts for macOS Apple
-Silicon and Ubuntu. Automated source, offscreen GUI, and launcher tests have
-passed. Real native-desktop acceptance on macOS and Ubuntu, and installed
-package metadata checks, are still pending. Treat launcher installation as
-prerelease functionality. Windows is not supported.
+External-tool profiles and user-adjusted table widths persist across restarts. The active profile is an application setting. Tool availability still needs re-testing after changing an environment or executable.
 
-### Requirements
+### 3.2 Adapter Sequences
 
-Prepare:
+In **Assets / Settings**, open **3. Sequence Assets / Adaptor Pairs**. On **Sequence Assets**, use **Import FASTA** to register sequence assets and **Refresh** to reload the list. Review the asset kind (5' adaptor, 3' adaptor, Initiator, Other, or Unknown). On **Adaptor Pairs**, click **New Pair**, enter the pair name, choose distinct **5' adaptor** and **3' adaptor** assets, then click **Save / Update Pair**. To edit an existing pair, select its row, review the populated fields, change only the intended values, and click **Save / Update Pair**. Confirm that the intended pair is enabled and selected before a new design.
 
-1. A conda installation that provides the `conda` command.
-2. Git for source acquisition.
-3. Network access while creating the environment.
-4. Local storage for genome FASTA files and generated Bowtie2/BLAST indexes.
-   Required capacity depends on the chosen genome; no universal storage or
-   memory minimum has been qualified.
-5. Write permission for the checkout, export destinations, and the default
-   application data directory `~/.split-probe-designer`.
+SPD validates canonical DNA, correct sides, and the required terminal lowercase two-nucleotide spacer for new adaptor captures. Registration checks format and identity, not experimental suitability. Registered assets and adaptor pairs persist. The adaptor pair captured for a run is part of that design; changing the current selection does not rewrite an old result.
 
-The supplied conda environment provides Python 3.11, PyQt 5.15, SQLite,
-Bowtie2 2.5.5, BLAST+, Primer3 2.6.1, primer3-py 2.3.0, ViennaRNA, and
-openpyxl. RNAstructure is optional and must be supplied separately when that
-structure engine is selected.
+### 3.3 Setup Verification
 
-### Tool purposes
+Before designing, confirm:
 
-| Tool | Purpose |
-| --- | --- |
-| Bowtie2 | Fast combined-tile genomic screening |
-| BLAST+ | Per-arm returned-HSP genomic locus screening |
-| Primer3 / primer3-py | Thermodynamic and oligonucleotide constraints |
-| ViennaRNA | Optional post-selection structure QC |
-| RNAstructure | Alternative optional post-selection structure QC |
-| openpyxl | XLSX ordering-file generation and verification |
+- the correct external-tool profile is selected, **Test All** has completed, and required statuses are ready;
+- target reference FASTA and Bowtie2/BLASTN indexes refer to the intended reference;
+- an enabled, correctly oriented adaptor pair is selected;
+- the target FASTA is valid and non-sensitive;
+- per-design lengths, Tm, GC, specificity, and structure settings are reviewed.
 
-## 3. Installation and First Launch
+Tool profiles, registered assets, adaptor pairs, table widths, and history persist as application data. Loaded target sequences and design parameters are per-design settings captured when a run starts.
 
-### 3.1 Acquire the source
+## Chapter 4. Designing HCR Probes
 
-The verified acquisition route is the Git repository:
+On **Run Setup**, choose **Load FASTA...** or **Paste Sequence...**. Use **Design Parameters...** to review the implemented settings. Fixed-length design uses equal minimum and maximum arm lengths. Variable-length design uses distinct minimum and maximum values; left and right arm lengths are enumerated independently. The RC4 defaults are 23–27 nt per arm, 2-nt gap, and 1-nt step.
 
-```bash
-git clone https://github.com/cricket-neuroethology-lab/split-probe-designer.git
-cd split-probe-designer
+Review minimum, preferred, and maximum Tm; GC limits; specificity options; references; and secondary-structure mode. Standard chemistry values are displayed read-only. They are fixed in this release. Bowtie2 and BLASTN perform reference-dependent specificity screening. Choose ViennaRNA, RNAstructure, or explicit none only according to your validated workflow.
+
+Click **Run Design**. Progress and messages appear in the window. During an active job the stop control appears as **Stop Run** or **Stop Batch**. Stopping preserves the distinction between completed, failed, and cancelled work; do not treat partial output as a completed design.
+
+## Chapter 5. Reviewing Design Results
+
+Open **Results / Viewer** after completion. The results table and viewer show candidate identity, target position, arm sequences, Tm and scoring information. Final selected probe pairs are the non-overlapping set chosen after all enabled gates; preliminary candidates are not equivalent to final pairs. Check the design summary and exported scope before ordering.
+
+A zero-result design means no pair survived the active constraints and available evidence. Confirm input validity, reference/tool readiness, logs, Tm and GC bounds, specificity results, structure mode, and target length. Do not loosen constraints without understanding their scientific effect.
+
+## Chapter 6. Exporting Probe Sequences
+
+Use **Export** from the results workflow. Choose **All displayed** or **Checked only**, then select **FASTA** or **SVG** as offered. Review header options and destination, then click **Export**. The exporter refuses unsafe output collisions and writes provenance sidecars where required. Recalculate file hashes or use the supplied verification command before transferring sequences.
+
+For vendor-neutral plate files, use `split-probe-plate-export`. CSV/TSV create numbered plate files, XLSX creates a workbook, and all modes create an **Export Manifest** plus **Export Provenance**. A dry run previews the plan without writing outputs. Keep sidecars with the exported files.
+
+## Chapter 7. Probe Plate Layout Designer
+
+PPLD 0.4.0 is bundled with the v2.1.0 release while remaining a separate application. Open **Probe Plate Layout Designer.app** on macOS or run `probe-plate-layout-designer` after installing the supplied PPLD wheel. The main window is **Probe Plate Layout Designer**, with **Working Layout** and **History** tabs.
+
+On **Working Layout**, click **Import FASTA…**. Files must be UTF-8 FASTA whose headers identify a target/candidate and P1 or P2 arm. Each pair must contain exactly one P1 and one P2; incomplete pairs are rejected. Multiple FASTA files and multiple genes are supported. Same-gene arm interleave and P2-first records are accepted. Interleaving arms across different genes is rejected because it would break gene-block placement. Record order is preserved; PPLD does not sort records by the P1/P2 suffix.
+
+Use **Global naming…** or **Selected FASTA naming…** for species/gene naming where needed. Choose **Horizontal** or **Vertical** orientation, **Target-separated** or **Continuous** allocation, and **Allow** or **Disallow** spanning. Click **Validate** and inspect the automatic preview. PPLD assigns up to 48 complete pairs per 96-well plate and creates additional plates as needed. It does not support manual well placement or drag-and-drop editing.
+
+Click **Save Layout** to create a saved snapshot. Use **Export…** for `CSV + TSV + XLSX`, `CSV`, `TSV`, or `XLSX`. Saving and exporting are separate operations.
+
+On **History**, **Layouts (saved snapshots)** can be opened with **Open read-only** or copied with **Edit as New**. **Exports (verified events)** supports **Re-export…** and **Verify export**. **Delete…** is a soft deletion; use **Storage Management…** to **Restore**, **Permanently Delete…**, or **Compact Database…**. **Backup history…** creates a history backup.
+
+## Chapter 8. Headless Operation and Automation
+
+Use headless operation for repeated designs after configuring and checking the same resources in the GUI.
+
+### Export the current configuration
+
+In **Run Setup**, choose the Adaptor Pair and Genome Resource, review **Design Parameters...**, and ensure the external tools are configured. In **Run Configuration**, select **CLI Batch Design → Export Settings...**. The action is available before the first run and does not start a run or change profiles, adaptors, history, or defaults. If required information is missing, SPD names the field that must be completed.
+
+The saved `spd_config.json` contains the effective design parameters, adaptor sequences, reference/index locations, and external-tool locations. It does not contain target sequences, run identifiers, timestamps, result hashes, or qualification records.
+
+You may create an editable starting file from the command line:
+
+```sh
+split-probe-headless init --output spd_config.json
 ```
 
-No published v2.0.0-rc1 archive, installer, tag, URL, or checksum is assumed by
-these instructions.
+The template contains approved portable defaults. Complete the blank resource, adaptor, and tool fields before running it.
 
-### 3.2 Create the environment
+### Run one or more FASTA files
 
-From the repository root:
-
-```bash
-conda env create -f environment.yml
-conda activate split-probe-designer
+```sh
+split-probe-headless design   --config spd_config.json   --fasta targets.fa   --output results/
 ```
 
-The environment name in `environment.yml` is `split-probe-designer`. To check
-an existing environment before launching, run:
+For several files:
 
-```bash
-bash scripts/ensure_runtime_environment.sh
+```sh
+split-probe-headless design   --config spd_config.json   --fasta gene1.fa gene2.fa gene3.fa   --output results/
 ```
 
-The helper does not install conda, delete environments, or run a blanket
-environment update. If creation or a known narrow repair is required, it asks
-for confirmation. Review the proposed conda command before accepting it.
+All FASTA records are processed sequentially in file and record order. Every record receives a separate output directory, even when filenames or record identifiers repeat. Existing output directories are refused rather than overwritten.
 
-### 3.3 Launch from source
-
-```bash
-conda activate split-probe-designer
-python3 scripts/launch_app.py
-```
-
-Expected confirmation: a window opens with the tabs `Run Setup`,
-`Results / Viewer`, and `Assets / Settings`.
-
-On first start, the application creates its local settings and history stores
-under `~/.split-probe-designer` unless you choose other locations in the
-`Storage` section. No separate database server is required.
+Read `batch_summary.json` for each input file, original record identifier, execution identity, status, selected-pair count, output location, and error. Individual results are written below the output directory. They are not automatically registered in the GUI SQLite history. A record failure is retained while safe later records continue; the overall command returns nonzero. Configuration errors stop the batch before any scientific job begins.
 
-### 3.4 Register an existing environment in the GUI
+The same JSON format is used on macOS and Ubuntu, but absolute reference, index, database, and executable paths may need editing after transfer. SPD hashes the resolved files when it creates its internal execution request. The user configuration is editable scientific setup; the internal request also contains generated run integrity and provenance data and should not be hand-authored.
 
-Environment creation and environment selection are separate operations. The
-GUI does not create a conda environment.
-
-1. Open `Assets / Settings`.
-2. In `External Tools / Environment + Tool Paths / Status`, set
-   `Resolution Mode` to `Conda Environment`.
-3. Confirm or browse to `Conda Executable`.
-4. Enter the `Conda Environment Name`.
-5. Optionally provide `Env Python Path (optional)`.
-6. Use `Auto Detect` if appropriate, then `Test All`.
-7. Review each visible tool status and click `Save`.
+The legacy `--request/--workspace/--attempt-id` interface remains available for compatibility. The GUI and `design` command both feed the same existing scientific request validator and engine. No stable Python API, scheduler, parallel execution, automatic reference download, or index builder is provided.
 
-Expected confirmation: the configured tools report a usable status. If they do
-not, correct the executable, environment name, or tool paths; do not proceed to
-a scientific run with missing required tools.
+See [Headless Quick Start](HEADLESS_QUICK_START.md) and [Headless Interface Audit](HEADLESS_INTERFACE_AUDIT.md).
 
-### 3.5 Optional launchers
+## Chapter 9. Saved Results and History
 
-These commands first check the environment and may ask before creating or
-repairing it:
+### SPD
 
-```bash
-bash scripts/install_macos_launcher.sh
-bash scripts/install_ubuntu_launcher.sh
-```
+Click **Saved Results...** to browse prior designs. Use **Target search:** to filter, select entries, and reopen results. **Check all** and **Clear checks** manage selection. **Set Run ID** and **Append Targets** support the implemented multi-target workflow. **Design Parameters...** shows captured settings. Re-exporting creates a new destination and new sidecars; it does not repair an old missing export. **Delete checked** removes the selected saved results. SPD deletion is not documented as PPLD-style soft deletion.
 
-The macOS script supports Apple Silicon only and defaults to
-`~/Applications/Split Probe Designer.app`. The Ubuntu script installs the
-desktop entry in the current user's XDG data directories. Neither script uses
-`sudo`. Real native-desktop acceptance remains pending; source launch is the
-fallback if an installed launcher does not start.
+### PPLD
 
-## 4. Initial Setup
+**Save Layout** stores a snapshot independently from export. The **History** tab distinguishes saved layouts from verified export events. Open snapshots read-only or use **Edit as New**. Delete moves supported items into managed deleted storage; permanent deletion is available only through **Storage Management…**.
 
-### 4.1 Choose storage locations
+## Chapter 10. Troubleshooting
 
-1. Open `Assets / Settings` and find `Storage`.
-2. Review the asset-store and run-history locations.
-3. Keep the defaults or select writable local directories.
-4. Avoid removable or network-mounted locations unless they will remain
-   available for every run and later result review.
+For detailed remedies, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md). Common checks are: verify the selected Conda executable and environment; correct stale manual paths; rerun **Test All** after a profile change; confirm that application data is writable if settings do not return; validate UTF-8 FASTA and headers; inspect active constraints when no pair survives; allow long external searches to finish or stop them through the GUI; choose a fresh export destination; and correct incomplete or cross-gene-interleaved PPLD pairs before import.
 
-Changing a storage location does not move an existing store. Keep a backup of
-the previous location before switching.
+## Appendix A. Scientific Design Parameters
 
-### 4.2 Register a genome FASTA
+Arm length, gap, step, Tm bounds, GC bounds, specificity thresholds, reference/index identity, structure mode, and selected adaptor sequences affect results. The standard Primer3 chemistry display is fixed at 50 mM monovalent salt, 1.5 mM divalent salt, 0.6 mM dNTP, 50 nM DNA, with method enums 1/1. Structure calculations and specificity searches are predictive. Record tool versions and effective settings with each experiment.
 
-Registration records the FASTA identity; it does not build indexes
-automatically.
+## Appendix B. Input and Output File Formats
 
-1. In `Assets / Settings`, open `Genome Assets`.
-2. Enter a stable `Genome ID` and a useful `Display Name`.
-3. Choose a local genomic nucleotide FASTA in `Genome FASTA`.
-4. Click `Register / Update Genome`.
-5. Wait for the `Genome Registered` confirmation.
+SPD accepts target FASTA and registered sequence-asset FASTA. It outputs selected-probe FASTA, optional SVG, saved-result records, and provenance. Plate Export produces Plate CSV/TSV/XLSX, an Export Manifest, and Export Provenance. PPLD accepts UTF-8 probe FASTA with complete P1/P2 identity in headers and exports CSV/TSV/XLSX plus history records. Nucleotide case is preserved where the format permits it.
 
-The application records the FASTA path, SHA256 checksum, sequence count, and
-base count. It does not infer whether a FASTA is genomic or transcriptomic from
-its letters. Use the intended genomic reference and keep the file at the same
-path.
+## Appendix C. External Tool Requirements
 
-### 4.3 Build both genome resources
-
-1. Select the registered genome row.
-2. Click `Build Bowtie2 Index` and wait for a successful ready status.
-3. Click `Build BLAST DB` and wait for a successful ready status.
-4. Click `Refresh` and confirm that the genome is enabled and both resources
-   are ready.
-
-Only enabled genomes with ready Bowtie2 and BLAST assets appear as a
-`Genome Resource` in `Run Setup`. If the original FASTA changes, its checksum
-no longer represents the registered bytes. Register the intended file again
-and rebuild both resources instead of mixing an old index with a new FASTA.
-
-The current GUI builds resources from a registered FASTA. It does not provide
-a user workflow for linking arbitrary prebuilt Bowtie2 and BLAST resources.
-
-### 4.4 Register sequence assets
-
-1. In `Assets / Settings`, open `Sequence Assets / Adaptor Pairs`.
-2. Under the sequence-asset section, choose `Sequence FASTA`.
-3. Optionally add `Import Notes`, then click `Import FASTA`.
-4. Select an imported item, choose its kind, and click `Apply Kind`.
-5. Edit supported details and click `Save Selected`; enable the assets to make
-   them available for pairing.
-
-Supported kinds include `5' adaptor`, `3' adaptor`, `Initiator`, `Other`, and
-`Unknown`. Adaptor sequences contain A, C, G, and T plus exactly one contiguous
-lowercase spacer block of exactly two nucleotides. The lowercase block marks
-the spacer and is preserved in the assembled output.
-
-To replace an asset, import or edit the intended record, save it, and update
-the adaptor pair that references it. Existing completed runs keep their saved
-asset identity and results.
-
-### 4.5 Create an adaptor pair
-
-1. In the adaptor-pair section, click `New Pair`.
-2. Give the pair a distinct name.
-3. Select one enabled `5' adaptor` and one enabled `3' adaptor`.
-4. Save with `Save / Update Pair`.
-5. Confirm the pair is enabled and complete.
-
-The selected pair contributes adaptor and spacer sequence to exported P1/P2
-oligonucleotides. An incomplete or disabled pair cannot satisfy run preflight.
-
-## 5. First Design Walkthrough
-
-### 5.1 Prepare targets
-
-Prepare a nucleotide FASTA with a unique header for each target. Then:
-
-1. Open `Run Setup`.
-2. Click `Load FASTA...`, or use `Paste Sequence...` for a single sequence.
-3. Review the target rows and use their checkboxes to choose targets.
-4. Use `Check all`, `Clear all`, `Invert checks`, or `Delete checked` when
-   needed.
-
-Invalid or empty FASTA input is rejected. Correct malformed headers,
-unsupported sequence content, or duplicate/empty records and load the file
-again.
-
-### 5.2 Select assets and settings
-
-1. Select an `Adaptor Pair`.
-2. Select a ready `Genome Resource`.
-3. Open `Design Parameters...`.
-4. Choose a preset and inspect the values.
-5. Make any intended changes and click `Apply`.
-
-`Apply` validates and saves the settings that `Run Design` will use. Closing or
-cancelling the dialog does not apply the edits. If a validation message
-appears, correct the displayed values and click `Apply` again.
-
-### 5.3 Run and monitor
-
-1. Confirm at least one target is checked.
-2. Click `Run Design`.
-3. Review the preflight messages. Fix any missing tool, asset, target, or
-   invalid setting and retry.
-4. Monitor the progress and status text.
-
-One checked target creates one run. Multiple checked targets are executed
-sequentially as separate runs. `Stop Run` stops the current run;
-`Stop Batch` also cancels remaining queued targets. Interrupted runs can retain
-partial diagnostic records and must not be treated as finalized probe sets.
-
-### 5.4 Open results
-
-Open `Results / Viewer`. A newly completed run is loaded automatically when
-available. To open another run:
-
-1. Click `Saved Results...`.
-2. Select the desired run.
-3. Click `Set Run ID` and use `Refresh` if needed.
-
-A completed run with zero selected probes is a valid outcome and is labeled
-`Completed run: no suitable probes met all configured selection requirements.`
-A failed run is labeled `FAILED / incomplete`; any retained rows are diagnostic
-evidence, not a finalized successful set.
-
-### 5.5 Export
-
-1. Check result rows, or leave them unchecked to export all displayed rows.
-2. Click `Export...`.
-3. Choose `All displayed` or `Checked only`.
-4. Choose `FASTA` or `SVG`, review the preview, and click `Export`.
-5. Choose a writable destination.
-
-FASTA export writes both the FASTA and a `.provenance.json` sidecar. Keep them
-together. SVG export produces a stacked SVG for the selected scope.
-
-## 6. Design Parameter Reference
-
-Defaults below apply to a new current preset. A legacy preset may show its
-stored historical values until you apply current settings for a new run.
-
-| Area | Current default or rule | Meaning |
-| --- | --- | --- |
-| Arm length | 23 to 27 nt per side | Every integer length in the range is considered. |
-| Gap | 2 nt | Unprobed target bases between arms. |
-| Scan step | 1 | Distance between adjacent candidate positions. |
-| GC | 40% to 65% | Hard candidate filter. |
-| Maximum homopolymer | 4 nt | Rejects longer homopolymer runs. |
-| Minimum entropy | 1.50 | Low-complexity filter. |
-| Repeat thresholds | 2-mer: 4; 3-mer: 3; 4-mer: 3 | Repeat-complexity filters. |
-| Tm | min 58, preferred 60, max 64 C | Primer3/Tm constraints and quality. |
-| BLAST identity | 85% minimum | Returned HSPs below this value do not qualify. |
-| BLAST query coverage | 100% minimum | Coverage is measured against arm query length. |
-| Maximum qualifying loci | 1 or greater | More qualifying returned loci reject the arm. |
-
-### Fixed Primer3 chemistry
-
-New runs use fixed chemistry values: 50 mM monovalent salt, 1.5 mM divalent
-salt, 0.6 mM dNTP, 50 nM DNA concentration, Tm formula 1, and salt corrections
-1. These values are recorded but are not editable run parameters. Unsupported
-overrides are rejected rather than silently changing the calculation.
-
-### Genomic screening
-
-Bowtie2 first screens a representative combined tile at each anchor using the
-selected alignment mode and sensitivity controls. BLAST then evaluates each
-distinct arm sequence and counts distinct qualifying loci among the HSPs it
-actually returns.
-
-Lowering the identity or query-coverage minimum generally lets more returned
-HSPs qualify and may reject more candidates. Increasing either minimum
-generally lets fewer returned HSPs qualify. The maximum-loci value must be an
-integer of at least 1. No presumed self hit is subtracted, and a passing single
-locus is not proof that the locus is the intended target.
-
-BLAST is heuristic. Its returned HSPs are not guaranteed to enumerate every
-genomic match satisfying the displayed percentages. The result is therefore a
-screening decision conditional on returned evidence, not an exhaustive
-off-target guarantee.
-
-### Scoring and selection
-
-Tm quality, Primer3 structure quality, and repeat/complexity quality are
-normalized and combined as a weighted average. Each weight accepts 0 through
-100; weights do not need to total 1 or 100. At least one of these three weights
-must be greater than zero. A structure-only configuration is rejected for a
-new run.
-
-Candidates are selected by score while enforcing non-overlap between their
-1-based inclusive target intervals. Full-probe structure QC is supplementary:
-it runs after selection, can add a separate structure-adjusted score and alert,
-and does not change the selected set, selection score, or rank.
-
-## 7. Results and Output
-
-### Reading results
-
-`Rank` applies to the selected, overlap-free set for each target. A higher
-selection score reflects the configured balance of Tm, Primer3, and
-repeat/complexity quality. It is not an experimental success probability.
-
-P1 and P2 are the two oligonucleotides for one ranked candidate. Use the
-graphical viewer and row details to inspect placement and sequence before
-ordering.
-
-### FASTA and SVG
-
-The export dialog can use all displayed rows or checked rows. FASTA headers can
-include rank, candidate, target, tile, penalty, and adaptor information. Arm
-suffixes `P1` and `P2` are always appended. Re-exporting a saved run uses its
-stored rows; it does not recalculate rank or sequence.
-
-### IDT ordering files
-
-Convert one or more exported FASTA files from the repository root:
-
-```bash
-python3 scripts/split_probe_fasta_to_idt_plate.py \
-  target_a.fasta target_b.fasta \
-  --format xlsx --output HCR_IDT
-```
-
-Use `--format csv` or `--format tsv` for one delimited file per plate. Every
-format also writes `<output>_manifest.csv`. Use `--dry-run` to preview the
-mapping without writing files.
-
-A full 96-well plate contains 48 P1/P2 pairs. Pair members remain adjacent in
-the deterministic well assignment. For identical ordered input and settings,
-the XLSX export is byte-identical as well as scientifically identical.
-
-Keep an exported FASTA with its `.provenance.json` file. When that record is
-present, the converter checks the FASTA checksum and stops if the sequence file
-has changed. Older FASTA exports without this record remain usable, but do not
-carry the same recorded source traceability.
-
-## 8. Saved Runs and Compatibility
-
-`Saved Results...` browses the run-history store. Opening a historical run
-loads its saved candidate IDs, sequences, rank, score, and status. It does not
-rescore the run using current defaults.
-
-Historical runs created before current scoring may display `Legacy` and use
-their stored historical order. This is expected. Execute a new run only when
-you intentionally want current settings and current design rules.
-
-Legacy presets remain loadable, while current required values are validated
-before a new run starts. In particular, the current arm default is 23-27 nt
-and maximum qualifying genomic loci must be at least 1. Applying current
-settings does not rewrite an old completed run.
-
-Before moving or replacing the local application-data directory, close the
-application and copy the whole directory as a backup. Do not edit SQLite files
-manually. If a migration warning appears, retain the backup and stop using the
-affected store until the warning is resolved.
-
-## 9. Reproducibility and Records
-
-New runs record the applied parameters, selected assets, software and external
-tools, reference identities and checksums, candidate decisions, and source-run
-information for exports. Successful current runs retain deterministic
-gzip-compressed Bowtie2 SAM and BLAST TSV evidence together with the decisions
-derived from it. A reviewer can use that saved evidence to recalculate the
-screening decisions from the HSPs and alignments that were returned.
-
-The retained evidence cannot prove that a heuristic search found every
-possible genomic match. Failed or interrupted runs may contain partial
-evidence or may not have reached a given stage; their visible status must be
-preserved when interpreting the record.
-
-Final run records and exports use SHA256 checksums to detect changed or missing
-files. A successful integrity check means that the saved files still match the
-recorded checksums and source relationships. It does not authenticate who
-created the files, prove scientific correctness, or turn a failed run into a
-successful one.
-
-The GUI creates the `.provenance.json` record automatically when it exports
-FASTA. The IDT converter checks that record when available and records
-checksums for its own outputs. Keep each run directory intact so that its saved
-evidence and checksums remain available for review.
-
-## 10. Troubleshooting
-
-### Conda or tools are missing
-
-Run `bash scripts/ensure_runtime_environment.sh` from the repository root and
-review the reported status. In `Assets / Settings`, verify `Conda Executable`,
-`Conda Environment Name`, and optional Python path, then click `Test All` and
-`Save`. The helper does not install conda itself.
-
-### A genome cannot be selected
-
-Open `Genome Assets`, select the genome, and confirm it is enabled with both a
-ready Bowtie2 index and ready BLAST database. If the FASTA was moved,
-unmounted, or changed, restore the registered file or register the intended
-file and rebuild both resources.
-
-### FASTA registration or target import fails
-
-Use a readable nucleotide FASTA with non-empty, distinct headers. Confirm the
-path exists and the file is not on an unavailable mount. For adaptor assets,
-use only A/C/G/T and exactly one two-nucleotide lowercase spacer block.
-
-### Design settings will not apply
-
-Read the validation message. Ensure minimum values do not exceed maximum
-values, maximum qualifying loci is at least 1, all weights are finite and in
-0-100, and at least one Tm, Primer3, or Repeat weight is positive. Click
-`Apply` after correcting the values.
-
-### No candidates are selected
-
-First distinguish a completed zero-result run from a failed run. For a
-completed run, inspect target length and sequence quality, then review arm,
-GC, complexity, Tm, and genomic-screening settings. Relax settings only when
-scientifically justified; do not assume zero results indicate a software
-failure.
-
-### A run is failed or incomplete
-
-Treat retained rows as diagnostics only. Review the visible status and tool
-messages, correct missing tools, unavailable references, invalid settings, or
-write-permission problems, and start a new run. Do not present partial rows as
-a finalized selected set.
-
-### Export or provenance verification fails
-
-Choose a writable destination and keep the source FASTA beside its provenance
-sidecar. A checksum mismatch means recorded bytes changed; return to the saved
-run and export again rather than editing the sidecar. Do not bypass the error
-for ordering-file generation.
-
-### Output or history cannot be found
-
-Check `Storage` in `Assets / Settings` and the read-only `History DB` path in
-`Results / Viewer`. Ensure the configured directory is mounted and writable.
-Changing storage settings does not move old data automatically.
-
-### A native launcher fails
-
-Activate the conda environment and run `python3 scripts/launch_app.py` from the
-repository root. On macOS, the installer supports only `arm64`. On Ubuntu,
-verify the current user's XDG data directory and environment registration.
-Native desktop acceptance is still pending for this prerelease.
-
-## 11. Limitations, Citation, and Support
-
-- Genomic screening is heuristic and conditional on returned alignments/HSPs.
-- There is no exact on-target attribution or self-hit subtraction.
-- Computational rank is not an experimental performance guarantee.
-- Real native-desktop acceptance and installed-package metadata checks are
-  deferred until after prerelease publication.
-- Windows is unsupported.
-- RNAstructure is optional and not supplied by `environment.yml`.
-- Checksums detect byte changes but do not provide authorship authentication.
-
-No formal citation record is supplied yet. Cite Split Probe Designer, version
-2.0.0, the authorship supplied with the distribution, and the exact Git commit
-used.
-
-The software is distributed under the [MIT License](../LICENSE). Report issues
-through the repository's GitHub issue tracker.
+The prepared environment uses Bowtie2, BLASTN, Primer3/primer3-py, and a supported structure tool. ViennaRNA provides `RNAfold`; RNAstructure uses `Fold` and `efn2` with compatible data tables. The package does not install all external scientific executables. Configure them in **External Tools / Environment**, verify versions with **Test All**, and retain the versions and reference identities used for each run.

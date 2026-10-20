@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -42,8 +43,16 @@ class AuditOrchestrationTests(unittest.TestCase):
 
     def _run_with_mocks(self, *, env_exists=True, python_version="3.11.15", checks=None):
         checks = _passing_checks() if checks is None else checks
-        with patch.object(
-            rt, "discover_conda_executable", return_value=("/fake/conda", "conda 24.0.0")
+        with patch.dict(os.environ, {}, clear=True), patch.object(
+            tool_resolver, "find_conda_candidates", return_value=[Path("/fake/conda")]
+        ), patch.object(
+            tool_resolver, "validate_conda_executable", return_value=(True, "conda 24.0.0")
+        ), patch.object(
+            rt, "_standard_environment_prefix", return_value=Path("/fake/env") if env_exists else None
+        ), patch.object(
+            rt, "_conda_path_is_executable", return_value=True
+        ), patch.object(
+            rt, "_environment_python_is_executable", return_value=True
         ), patch.object(
             rt, "conda_environment_exists", return_value=env_exists
         ), patch.object(
@@ -138,7 +147,9 @@ class AuditOrchestrationTests(unittest.TestCase):
         self.assertEqual(result.env_status, STATUS_INCOMPATIBLE)
 
     def test_conda_not_found_yields_explicit_failure(self) -> None:
-        with patch.object(rt, "discover_conda_executable", return_value=("", "")):
+        with patch.dict(os.environ, {}, clear=True), patch.object(
+            tool_resolver, "find_conda_candidates", return_value=[]
+        ):
             result = audit_runtime_environment(env_name="split-probe-designer")
         self.assertEqual(result.env_status, STATUS_CONDA_NOT_FOUND)
         self.assertEqual(result.exit_code, 4)

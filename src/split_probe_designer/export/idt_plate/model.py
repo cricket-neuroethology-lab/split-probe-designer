@@ -1,4 +1,4 @@
-"""Data model for the split-probe-designer FASTA -> IDT 96-well plate converter.
+"""Data model for the split-probe-designer FASTA -> 96-well plate converter.
 
 [P326B] Pure data types only -- no I/O, no parsing logic. See
 split_probe_fasta.py (FASTA -> ProbePair) and plate_layout.py (ProbePair ->

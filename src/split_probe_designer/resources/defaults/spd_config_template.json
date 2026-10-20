@@ -1,0 +1,106 @@
+{
+  "schema": "SPD_USER_CONFIG_V1",
+  "design_defaults": {
+    "scientific_selection_mode": "structure_aware_uncapped_v1",
+    "design_parameter_source": "packaged_defaults",
+    "design_parameter_preset_id": "default_23_27",
+    "full_probe_qc_engine": "viennarna",
+    "candidate_generation": {
+      "anchor_step_nt": 1,
+      "gap_nt": 2,
+      "half_len_min_nt": 23,
+      "half_len_max_nt": 27,
+      "gc_min_fraction": 0.4,
+      "gc_max_fraction": 0.65,
+      "max_homopolymer_nt": 4,
+      "low_complexity_entropy_min": 1.5,
+      "repeat_motif_min_repeats_2mer": 4,
+      "repeat_motif_min_repeats_3mer": 3,
+      "repeat_motif_min_repeats_4mer": 3
+    },
+    "sweep": {
+      "gap_nt": 2,
+      "half_len_min": 23,
+      "half_len_max": 27,
+      "scan_step": 1
+    },
+    "primer3": {
+      "tm_min": 61.5,
+      "tm_pref": 64.0,
+      "tm_max": 66.5,
+      "gc_min": 40.0,
+      "gc_max": 65.0,
+      "salt_monovalent_mM": 50.0,
+      "salt_divalent_mM": 1.5,
+      "dntp_mM": 0.6,
+      "dna_concentration_nM": 50.0,
+      "tm_formula": 1,
+      "salt_corrections": 1
+    },
+    "search": {
+      "bt2_enabled": true,
+      "blast_enabled": true,
+      "full_length_mode": true,
+      "max_qualifying_loci": 1,
+      "percent_identity": 85.0,
+      "query_coverage": 100.0,
+      "bowtie2_alignment_mode": "end-to-end",
+      "bowtie2_sensitivity_preset": "very-sensitive",
+      "bowtie2_no_unaligned": true,
+      "blast_dust": "no",
+      "blast_soft_masking": "false"
+    },
+    "search_defaults": {
+      "bowtie2": {
+        "alignment_mode": "end-to-end",
+        "sensitivity_preset": "very-sensitive",
+        "no_unaligned": true
+      },
+      "blast_short": {
+        "task": "blastn-short",
+        "dust": "no",
+        "soft_masking": "false",
+        "outfmt": "6 qseqid sseqid sstart send sstrand length pident mismatch gapopen qstart qend evalue bitscore",
+        "perc_identity": 85.0,
+        "qcov_hsp_perc": 100.0,
+        "max_qualifying_loci": 1
+      }
+    },
+    "scoring": {
+      "score_contract_version": "weighted_score_v1",
+      "tm_quality_weight": 1.0,
+      "repeat_quality_weight": 1.0,
+      "primer3_quality_weight": 1.0,
+      "structure_quality_weight": 1.0,
+      "structure_alert_threshold": 3.0,
+      "structure_score_reference": 8.0,
+      "primer3_normalization_method": "fixed_reference",
+      "primer3_penalty_reference_max": 150.0,
+      "primer3_reference_basis": "empirical_multi_run_p95_v1"
+    }
+  },
+  "resources": {
+    "asset_db_path": "",
+    "genome": {
+      "genome_id": "",
+      "fasta_path": "",
+      "bowtie2_index_id": "",
+      "bowtie2_index_prefix": "",
+      "blast_db_id": "",
+      "blast_db_prefix": ""
+    },
+    "adaptor_pair": {
+      "pair_id": "",
+      "pair": {},
+      "records": [],
+      "ids": {},
+      "sequence_assets": []
+    },
+    "external_tools": {
+      "bowtie2": "",
+      "blastn": "",
+      "primer3_core": "",
+      "RNAfold": ""
+    }
+  }
+}

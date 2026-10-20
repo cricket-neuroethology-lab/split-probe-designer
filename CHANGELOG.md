@@ -1,62 +1,31 @@
 # Changelog
 
-This file records user-visible changes. Historical entries describe the
-behavior of their release period and are not instructions for new runs.
+## 2.1.0 — release candidate, 2026-10-20
 
-## 2.0.0 - Prerelease Candidate
+- Preserve the v2.0.0-rc4 qualified scientific implementation and defaults.
+- Add complete researcher-facing documentation for SPD and the separate PPLD companion.
+- Align Python package and macOS bundle metadata at 2.1.0.
+- Expose the existing SPD GUI through the `split-probe-designer` package entry point.
+- Keep PPLD outside the SPD package pending an owner distribution decision.
 
-### User workflow
 
-- Consolidated the GUI into `Run Setup`, `Results / Viewer`, and
-  `Assets / Settings` workflows.
-- Added explicit conda-environment selection and external-tool status checks.
-- Added GUI registration of genome FASTA files, separate Bowtie2/BLAST index
-  building, reusable sequence assets, and adaptor pairs.
-- Added sequential one-target-per-run batch execution and clearer completed,
-  zero-result, failed, and incomplete result states.
-- Added FASTA/SVG export plus a FASTA-to-IDT converter for deterministic XLSX,
-  CSV, and TSV plate-ordering outputs.
+## 2.0.0-rc3 — 2026-10-19 prerelease
 
-### Scientific selection corrections
+This prerelease integrates the qualified 90-file scientific package digest `ab1f1242794ea3d6fb3c27630b6a9acf9364e9aa50bc126e1cb02df71936c929` and the owner-approved macOS GUI refinements.
 
-- Set the new-run target-complementary arm default to 23-27 nt per side.
-- Defined BLAST screening by minimum returned-HSP identity, minimum query
-  coverage, and maximum qualifying genomic loci of at least 1.
-- Removed the inactive legacy HSP-limit control from new settings.
-- Reject new structure-only scoring configurations: at least one Tm, Primer3,
-  or repeat/complexity weight must be positive.
-- Fixed Primer3 chemistry for new runs at 50 mM monovalent salt, 1.5 mM
-  divalent salt, 0.6 mM dNTP, 50 nM DNA, Tm formula 1, and salt corrections 1.
-- Kept full-probe structure QC supplementary and post-selection; it does not
-  alter the selected set or rank.
-- Enforced overlap-free selection on 1-based inclusive candidate intervals.
+- Preserve the GEN29 exceptional-finalization SQLite close correction and existing Strict RN02/public receipt contracts.
+- Replace new-capture A161-only identity binding with a registered DNA terminal-spacer contract. Bind selected pair, distinct oriented assets, sequences, metadata and live records; preserve exact legacy V1/V2 A161 semantics. Full-oligonucleotide QC and reselection remain unchanged.
+- Add focused registry compatibility tests. Owner-provided S23/S45/S41/S73/S72 plus A161 are covered by registration/propagation unit fixtures; actual native structural qualification remains pending. Synthetic fixtures are separately labelled and are not biological qualification.
+- Correct scientific documentation: current Tm61.5/64.0/66.5 defaults, Bowtie2 -k2 and tile gate, exact eight-term Primer3 TH aggregation and150 scaling reference, FASTA penalty versus rank, genomic junction caveat and boundary precision limits.
+- Keep existing fixed-length capability; owner manuscript full-set evaluation uses variable length only, with no new symmetric-only UI.
+- Add a relocatable `--bundle-source` mode to the existing macOS installer while preserving the thin developer-launcher mode and default Conda environment.
+- Keep Portable Snapshot Tier B/C outside supported2.0.0 scope; Ubuntu manuscript production is deferred. Preserve historical evidence and strict comparison failures.
 
-### Integrity and provenance
+Earlier historical records remain in their original evidence roots and are not rewritten by this candidate changelog.
 
-- Added tool, reference, parameter, candidate-decision, and export linkage for
-  current runs.
-- Added deterministic compressed retention of returned Bowtie2 SAM and BLAST
-  TSV evidence for completed current runs.
-- Added integrity verification for final run bytes and export sidecars.
-- Made IDT XLSX output byte-deterministic for identical ordered inputs.
+## Fixed-contract chemistry GUI correction (included in rc3)
 
-### Historical compatibility
-
-- Preserved saved historical candidate sequence, rank, score, and export
-  behavior without recalculation under current defaults.
-- Preserved legacy preset loading and migration behavior while validating
-  current required fields before a new run.
-- Kept failed-run rows available as diagnostic evidence while labeling them
-  as incomplete rather than finalized probe sets.
-
-### Documentation
-
-- Replaced the provisional README with a concise prerelease entry point.
-- Added a complete operational user manual and corrected environment and
-  genomic-screening guidance.
-
-## 1.x - Historical
-
-Earlier source history established the initial desktop workflow and legacy
-run/preset formats. Values or fields stored in those records remain historical
-data and must not be read as current 2.0.0 defaults.
+- Show the six unchanged chemistry settings read-only with units and origin.
+- Supply only missing legacy standard fields in GUI memory; capture insertion metadata in the existing effective snapshot.
+- Preserve and visibly refuse unsupported saved custom/malformed chemistry rather than silently overwriting it.
+- Keep Tm edits, CLI semantics, scientific rules and old identities unchanged. No advanced/custom parameter domain added.

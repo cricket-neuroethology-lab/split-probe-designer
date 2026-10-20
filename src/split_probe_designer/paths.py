@@ -19,6 +19,7 @@ from split_probe_designer.constants import (
     DEFAULT_ASSET_STORE_DIRNAME,
     DEFAULT_HISTORY_STORE_DIRNAME,
 )
+from split_probe_designer.isolation import active_isolation_root
 
 
 def get_app_base_dir() -> Path:
@@ -27,6 +28,9 @@ def get_app_base_dir() -> Path:
     The current implementation prefers a hidden directory under the user's
     home directory, which is simple and portable enough for the current phase.
     """
+    isolation_root = active_isolation_root()
+    if isolation_root is not None:
+        return isolation_root / "app-data"
     return Path.home() / f".{APP_NAME}"
 
 

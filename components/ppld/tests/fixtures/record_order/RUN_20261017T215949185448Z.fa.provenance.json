@@ -1,0 +1,42 @@
+{
+  "adaptor_identity": {
+    "adapter_library_id": "",
+    "selected_adaptor_pair_id": "ISHpalette_A161",
+    "selected_adaptor_pair_name": "ISHpalette A161"
+  },
+  "export_path": "/private/tmp/SPD_RC4_REEXPORT_QUALIFICATION_20261018_082354/real_checks_source/RUN_20261017T215949185448Z.fa",
+  "export_sha256": "206c56f93fed6bea7bce831e253ff3825e806309534857ec946db45cfabd7b47",
+  "export_size_bytes": 3241,
+  "export_type": "FASTA",
+  "header_contract": "R5_FIX2_PERCENT_HEADER_V1",
+  "history_db_path": "/private/tmp/SPD_RC4_QA31_PRIVATE_RC_20261018_000906/native_owner/app_state/app-data/run_history_store/run_history.sqlite3",
+  "publication_contract": "R5_EXPORT_PUBLICATION_V1",
+  "publication_id": "172f320a6ae149ceb85617cd38847377",
+  "publication_root": "/private/tmp/SPD_RC4_REEXPORT_QUALIFICATION_20261018_082354/real_checks_source/RUN_20261017T215949185448Z",
+  "revision": ".provenance-exports/RUN_20261017T215949185448Z.fa.provenance.json-10f5df2d95e0d30ae9cfdce974a231af136a72765a6f8371d62a73697b8fbd3f.json",
+  "row_count": 4,
+  "run_id": "RUN_20261017T215949185448Z",
+  "schema_version": "F6_EXPORT_PROVENANCE_V1",
+  "settings": {
+    "include_adapter": true,
+    "include_candidate_id": true,
+    "include_penalty": true,
+    "include_rank": true,
+    "include_target": true,
+    "include_tile": true,
+    "scope": "all"
+  },
+  "source_candidate_ids": [
+    "T001__A000029__L23_R26",
+    "T001__A000097__L26_R26",
+    "T001__A000153__L24_R25",
+    "T001__A000230__L24_R25"
+  ],
+  "source_candidate_ids_in_export_order": [
+    "T001__A000029__L23_R26",
+    "T001__A000230__L24_R25",
+    "T001__A000097__L26_R26",
+    "T001__A000153__L24_R25"
+  ],
+  "verification_scope": "SAVED_SCIENTIFIC_RESULT_NEW_EXPORT_V1"
+}

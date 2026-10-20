@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from typing import Callable
 
 from PyQt5.QtCore import Qt
@@ -8,10 +9,8 @@ from PyQt5.QtWidgets import (
     QComboBox,
     QFormLayout,
     QGroupBox,
-    QHBoxLayout,
     QLabel,
     QPushButton,
-    QWidget,
     QVBoxLayout,
 )
 
@@ -87,11 +86,17 @@ class RunConfigSelectorPanel(QGroupBox):
         self.annotation_button.clicked.connect(self.open_annotation_editor_dialog)
         self.settings_button = QPushButton("Design Parameters...")
         self.settings_button.clicked.connect(self.open_design_parameters_dialog)
+        self.export_configuration_button = QPushButton("Export Settings...")
+        self.export_configuration_button.setToolTip(
+            "Export the current probe design settings as a JSON file "
+            "for batch processing with the command-line interface (CLI)."
+        )
 
         form_layout.addRow("Adaptor Pair", self.adaptor_pair_combo)
         form_layout.addRow("Genome Resource", self.resource_combo)
         form_layout.addRow("Annotation", self.annotation_button)
         form_layout.addRow("Design Parameters", self.settings_button)
+        form_layout.addRow("CLI Batch Design", self.export_configuration_button)
 
         root_layout.addLayout(form_layout)
 
@@ -177,19 +182,67 @@ class RunConfigSelectorPanel(QGroupBox):
             self.resource_combo.blockSignals(False)
             return
 
+        short_labels = [self._resource_short_label(row) for row in resources]
+        duplicate_labels = {
+            label.casefold()
+            for label in short_labels
+            if sum(value.casefold() == label.casefold() for value in short_labels) > 1
+        }
         selected_index = 0
         for index, row in enumerate(resources):
             resource_id = str(row["resource_id"])
-            display_name = str(row["display_name"])
-            ready_label = str(row["resource_ready_label"])
-            label = f"{display_name} [{resource_id}]"
+            label = short_labels[index]
+            if label.casefold() in duplicate_labels:
+                label = f"{label} [{resource_id}]"
             self.resource_combo.addItem(label, resource_id)
+            self.resource_combo.setItemData(index, self._resource_tooltip(row), Qt.ToolTipRole)
             self._resource_rows[resource_id] = row
             if resource_id == selected_id:
                 selected_index = index
 
         self.resource_combo.setCurrentIndex(selected_index)
         self.resource_combo.blockSignals(False)
+
+    @staticmethod
+    def _resource_accession(row: dict[str, str]) -> str:
+        haystack = " ".join(
+            str(row.get(key) or "")
+            for key in ("display_name", "resource_id", "source_path")
+        )
+        match = re.search(
+            r"(?<![A-Za-z0-9])(GC[AF]_\d+)(?:[._](\d+))?(?=$|[^A-Za-z0-9])",
+            haystack,
+            re.IGNORECASE,
+        )
+        if not match:
+            return ""
+        accession = match.group(1).upper()
+        return f"{accession}.{match.group(2)}" if match.group(2) else accession
+
+    @classmethod
+    def _resource_short_label(cls, row: dict[str, str]) -> str:
+        resource_id = str(row.get("resource_id") or "").strip()
+        display_name = str(row.get("display_name") or resource_id).strip() or resource_id
+        short_name = re.split(r"\s+/\s+", display_name, maxsplit=1)[0].strip()
+        short_name = re.sub(r"^qualified\s+", "", short_name, flags=re.IGNORECASE).strip()
+        if len(short_name) > 36:
+            short_name = short_name[:35].rstrip() + "…"
+        accession = cls._resource_accession(row)
+        if accession and accession.casefold() not in short_name.casefold():
+            return f"{short_name} ({accession})"
+        return short_name or resource_id
+
+    @staticmethod
+    def _resource_tooltip(row: dict[str, str]) -> str:
+        lines = [
+            f"Display name: {row.get('display_name') or 'N/A'}",
+            f"Resource ID: {row.get('resource_id') or 'N/A'}",
+            f"Status: {row.get('resource_ready_label') or 'N/A'}",
+            f"Genome FASTA: {row.get('source_path') or 'N/A'}",
+            f"Bowtie2 index: {row.get('bt2_prefix') or row.get('bt2_id') or 'N/A'}",
+            f"BLAST database: {row.get('blast_prefix') or row.get('blast_id') or 'N/A'}",
+        ]
+        return "\n".join(lines)
 
     def _current_combo_data(self, combo: QComboBox) -> str:
         data = combo.currentData()
@@ -339,7 +392,7 @@ class RunConfigSelectorPanel(QGroupBox):
     def _persist_selected_genome_resource(self) -> None:
         db_path = self._resolve_asset_db_path()
         state = dict(get_run_selector_state(db_path))
-        full_probe_qc_engine = str(state.get("full_probe_qc_engine", "none") or "none").strip() or "none"
+        full_probe_qc_engine = str(state.get("full_probe_qc_engine", "viennarna") or "viennarna").strip() or "viennarna"
         set_run_selector_state(
             db_path,
             selected_genome_id=self._current_combo_data(self.resource_combo),
@@ -388,7 +441,7 @@ class RunConfigSelectorPanel(QGroupBox):
         self._persist_selected_adaptor_pair()
         state = dict(get_run_selector_state(db_path))
         selected_preset_id = str(state.get("selected_sweep_preset", "") or "").strip() or "default"
-        full_probe_qc_engine = str(state.get("full_probe_qc_engine", "none") or "none").strip() or "none"
+        full_probe_qc_engine = str(state.get("full_probe_qc_engine", "viennarna") or "viennarna").strip() or "viennarna"
         set_run_selector_state(
             db_path,
             selected_genome_id=self._current_combo_data(self.resource_combo),
@@ -457,7 +510,7 @@ class RunConfigSelectorPanel(QGroupBox):
     def selector_state_summary(self) -> dict[str, str]:
         state = dict(get_run_selector_state(self._resolve_asset_db_path()))
         selected_preset_id = str(state.get("selected_sweep_preset", "") or "").strip() or "default"
-        full_probe_qc_engine = str(state.get("full_probe_qc_engine", "none") or "none").strip() or "none"
+        full_probe_qc_engine = str(state.get("full_probe_qc_engine", "viennarna") or "viennarna").strip() or "viennarna"
         return {
             "adaptor_pair": self.adaptor_pair_combo.currentText().strip(),
             "genome_resource": self.resource_combo.currentText().strip(),
@@ -473,7 +526,7 @@ class RunConfigSelectorPanel(QGroupBox):
         resource_id = self._current_combo_data(self.resource_combo)
         selected_adaptor_pair_id = self._current_combo_data(self.adaptor_pair_combo)
         selected_preset_id = str(state.get("selected_sweep_preset", "") or "").strip() or "default"
-        full_probe_qc_engine = str(state.get("full_probe_qc_engine", "none") or "none").strip() or "none"
+        full_probe_qc_engine = str(state.get("full_probe_qc_engine", "viennarna") or "viennarna").strip() or "viennarna"
 
         row = self._resource_rows.get(resource_id, {})
         source_ready = row.get("source_ready") == "1"

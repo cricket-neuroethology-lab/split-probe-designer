@@ -1,6 +1,6 @@
 # XLSX determinism contract
 
-IDT XLSX exports are byte-deterministic for identical ordered well assignments
+Plate Export XLSX exports are byte-deterministic for identical ordered well assignments
 when produced by the same supported application/runtime. Sheet order, cells,
 types, formulas, styles, relationships and package member order remain ordinary
 OOXML content. The writer normalizes only two volatile package properties:

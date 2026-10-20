@@ -1,4 +1,4 @@
-"""Format-independent serialization support shared by every IDT plate writer.
+"""Format-independent serialization support shared by every Plate Export writer.
 
 [P326D] Deliberately stdlib-only (csv, re, pathlib, dataclasses) -- no
 pandas / numpy / openpyxl / xlsxwriter reference anywhere in this module
@@ -26,6 +26,7 @@ submission. What IS confirmed: a "Well Position" / "Sequence Name" /
 from __future__ import annotations
 
 import csv
+import io
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -144,25 +145,28 @@ def group_by_plate_sorted(assignments: list[WellAssignment]) -> dict[str, list[W
 
 
 def write_manifest_csv(assignments: list[WellAssignment], output_path: str | Path) -> None:
-    with open(output_path, "w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=MANIFEST_COLUMNS)
-        writer.writeheader()
-        for assignment in assignments:
-            writer.writerow(
-                {
-                    "source_fasta": assignment.source_fasta,
-                    "target_label": assignment.target_label,
-                    "pair_index": assignment.pair_index,
-                    "rank": assignment.rank or "",
-                    "candidate_id": assignment.candidate_id,
-                    "side": assignment.side,
-                    "plate": assignment.plate,
-                    "well": assignment.well,
-                    "sequence_name": assignment.sequence_name,
-                    "sequence_length": assignment.sequence_length,
-                    "original_header": assignment.original_header,
-                }
-            )
+    handle = io.StringIO(newline="")
+    writer = csv.DictWriter(handle, fieldnames=MANIFEST_COLUMNS)
+    writer.writeheader()
+    for assignment in assignments:
+        writer.writerow(
+            {
+                "source_fasta": assignment.source_fasta,
+                "target_label": assignment.target_label,
+                "pair_index": assignment.pair_index,
+                "rank": assignment.rank or "",
+                "candidate_id": assignment.candidate_id,
+                "side": assignment.side,
+                "plate": assignment.plate,
+                "well": assignment.well,
+                "sequence_name": assignment.sequence_name,
+                "sequence_length": assignment.sequence_length,
+                "original_header": assignment.original_header,
+            }
+        )
+
+    from split_probe_designer.export.plate_transaction import publish_bytes
+    publish_bytes({Path(output_path): handle.getvalue().encode('utf-8')})
 
 
 def manifest_output_path(output_stem: str | Path) -> Path:

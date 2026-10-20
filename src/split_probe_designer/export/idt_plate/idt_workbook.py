@@ -1,4 +1,4 @@
-"""IDT 96-well plate ordering workbook (XLSX) reader/writer.
+"""96-well plate ordering workbook (XLSX) reader/writer.
 
 [P326D] XLSX-only. This module is the sole place openpyxl is imported
 in this package -- it must never be imported by code that only needs
@@ -35,8 +35,8 @@ except ImportError as exc:  # pragma: no cover - exercised only without openpyxl
     # bare ModuleNotFoundError traceback from deep inside openpyxl's own
     # import machinery.
     raise ImportError(
-        "openpyxl is required for XLSX IDT plate workbook read/write "
-        "(split_probe_designer.export.idt_plate.idt_workbook) but is not "
+        "openpyxl is required for XLSX Plate Export workbook read/write "
+        "but is not "
         "installed in this Python environment. CSV/TSV output "
         "(--format csv / --format tsv) does not need openpyxl. To enable "
         "XLSX, install it via 'pip install -r requirements.txt' or "
@@ -109,7 +109,8 @@ def _save_deterministic_workbook(workbook: Workbook, output_path: Path) -> None:
 
         workbook.save(str(raw_path))
         _write_canonical_xlsx(raw_path, canonical_path)
-        os.replace(canonical_path, output_path)
+        os.link(canonical_path, output_path, follow_symlinks=False)
+        canonical_path.unlink()
         canonical_path = None
     finally:
         for temporary_path in (raw_path, canonical_path):

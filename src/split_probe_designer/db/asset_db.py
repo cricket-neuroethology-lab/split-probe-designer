@@ -2,15 +2,24 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import os
 import re
 import shutil
 import sqlite3
 import subprocess
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
 from split_probe_designer.io.annotation_csv import parse_annotation_csv_text
+from split_probe_designer.external.tool_profile import (
+    PROFILE_SCHEMA_VERSION,
+    configuration_fingerprint,
+    profile_json as serialize_external_tool_profile,
+    validate_profile as validate_external_tool_profile,
+)
 
 
 # [P0006] begin
@@ -1722,6 +1731,11 @@ def _s1_v200_current_default_sections() -> dict[str, dict[str, object]]:
 
 def _current_design_parameter_default_sections() -> dict[str, dict[str, object]]:
     sections = _s1_v200_current_default_sections()
+    sections["primer3"].update(
+        tm_min=61.5,
+        tm_pref=64.0,
+        tm_max=66.5,
+    )
     sections["search"].pop("max_hsps", None)
     sections["search"]["max_qualifying_loci"] = 1
     for stale_key in ("probe_len_min", "probe_len_pref", "probe_len_max", "half_len_pref"):
@@ -1864,6 +1878,8 @@ def _s1_create_migration_audit_schema(connection: sqlite3.Connection) -> None:
 
 
 def _s1_read_app_setting_from_connection(connection: sqlite3.Connection, key: str) -> str | None:
+    if not _s1_table_exists(connection, "app_setting"):
+        return None
     row = connection.execute(
         "SELECT setting_value FROM app_setting WHERE setting_key = ?",
         (key,),
@@ -1903,17 +1919,41 @@ def _s1_backup_sqlite_db(db_path: Path, backup_dir: Path | None = None) -> Path:
     destination_dir = backup_dir or db_path.parent
     destination_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    backup_path = destination_dir / f"{db_path.stem}.{S1_V200_ARM_DEFAULTS_MIGRATION_ID}.{stamp}.sqlite3"
-    source = sqlite3.connect(str(db_path))
-    destination = sqlite3.connect(str(backup_path))
+    # Reserve a unique name, including retries in the same second. Never
+    # overwrite an earlier recovery image.
+    with tempfile.NamedTemporaryFile(
+        prefix=f"{db_path.stem}.{S1_V200_ARM_DEFAULTS_MIGRATION_ID}.{stamp}.",
+        suffix=".sqlite3", dir=destination_dir, delete=False,
+    ) as reserved:
+        backup_path = Path(reserved.name)
     try:
-        source.backup(destination)
-        destination.commit()
-    finally:
-        destination.close()
-        source.close()
-    if not backup_path.exists() or backup_path.stat().st_size <= 0:
-        raise RuntimeError(f"SQLite backup failed: {backup_path}")
+        # A separate reader includes committed WAL frames. The migration holds
+        # BEGIN IMMEDIATE against other writers before reading/planning.
+        source = sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)
+        try:
+            destination = sqlite3.connect(str(backup_path))
+            try:
+                source.backup(destination)
+                destination.commit()
+                if destination.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                    raise RuntimeError(f"SQLite backup integrity check failed: {backup_path}")
+            finally:
+                destination.close()
+        finally:
+            source.close()
+        with backup_path.open("rb") as durable:
+            os.fsync(durable.fileno())
+        directory_fd = os.open(destination_dir, os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except BaseException:
+        try:
+            backup_path.unlink()
+        except OSError as cleanup_error:
+            logging.getLogger(__name__).warning("Could not remove incomplete migration backup %s: %s", backup_path, cleanup_error)
+        raise
     return backup_path
 
 
@@ -2019,8 +2059,9 @@ def migrate_s1_v200_arm_defaults(
     """Migrate exact-match legacy S1 arm-length defaults to v2.0.0 defaults.
 
     Dry-run is strictly read-only: it does not create schema, markers, backups,
-    or audit rows. Non-dry runs are idempotent and use a SQLite backup before
-    the first mutating migration transaction.
+    or audit rows. Non-dry runs are idempotent. A write reservation stabilizes
+    planning and the committed preimage; when requested, a durable SQLite
+    backup precedes all schema/data changes, which share one transaction.
     """
     path = Path(db_path).expanduser().resolve()
     report: dict[str, object] = {
@@ -2039,10 +2080,10 @@ def migrate_s1_v200_arm_defaults(
         if dry_run:
             connection = _s1_open_db_for_dry_run(path)
         else:
-            initialize_asset_db(path)
             connection = connect_asset_db(path)
-            _s1_create_migration_audit_schema(connection)
-            connection.commit()
+            # Lock out competing writers before planning, but do not prepare
+            # or commit schema until the committed preimage is durable.
+            connection.execute("BEGIN IMMEDIATE")
             marker = _s1_migration_marker(connection)
         app_changes, app_skipped = _s1_plan_app_setting_migration(connection)
         preset_changes, preset_skipped = _s1_plan_preset_migration(connection)
@@ -2070,7 +2111,16 @@ def migrate_s1_v200_arm_defaults(
             report["backup_path"] = backup_path
         now = _utc_now_iso()
         changed: list[dict[str, object]] = []
-        connection.execute("BEGIN")
+        # executescript would implicitly commit the outer transaction. Execute
+        # complete schema statements individually so DDL and data roll back
+        # together, including an interrupted first migration of a legacy DB.
+        statement = ""
+        for line in Path(__file__).with_name("asset_schema.sql").read_text(encoding="utf-8").splitlines(keepends=True):
+            statement += line
+            if sqlite3.complete_statement(statement):
+                connection.execute(statement)
+                statement = ""
+        _s1_create_migration_audit_schema(connection)
         for change in planned_changes:
             _s1_apply_change(connection, change, now)
             changed.append(change)
@@ -2153,7 +2203,7 @@ def ensure_design_run_defaults(db_path: str | Path) -> None:
 
     # [P0060b-r4] begin
     if get_app_setting(db_path, "full_probe_qc_engine", None) is None:
-        set_app_setting(db_path, "full_probe_qc_engine", "none")
+        set_app_setting(db_path, "full_probe_qc_engine", "viennarna")
     # [P0060b-r4] end
     migrate_s1_v200_arm_defaults(db_path)
 
@@ -2310,6 +2360,102 @@ def set_environment_config(
                 _utc_now_iso(),
             ),
         )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+_EXTERNAL_PROFILE_COLUMNS = {
+    "profile_schema_version": "INTEGER",
+    "config_fingerprint": "TEXT",
+    "profile_json": "TEXT",
+    "verified_fingerprint": "TEXT",
+    "last_verified_at": "TEXT",
+    "validation_method": "TEXT",
+}
+
+
+def _environment_config_columns(connection: sqlite3.Connection) -> set[str]:
+    return {
+        str(row["name"])
+        for row in connection.execute("PRAGMA table_info(environment_config)").fetchall()
+    }
+
+
+def get_external_tool_profile(
+    db_path: str | Path,
+    config_name: str = "default",
+) -> dict[str, Any] | None:
+    """Read a v2 profile without mutating a legacy database."""
+    connection = connect_asset_db(db_path)
+    try:
+        columns = _environment_config_columns(connection)
+        if not set(_EXTERNAL_PROFILE_COLUMNS).issubset(columns):
+            return None
+        row = connection.execute(
+            """
+            SELECT profile_schema_version, config_fingerprint, profile_json,
+                   verified_fingerprint, last_verified_at, validation_method
+            FROM environment_config WHERE config_name = ?
+            """,
+            (config_name,),
+        ).fetchone()
+        if row is None or not str(row["profile_json"] or "").strip():
+            return None
+        payload = json.loads(str(row["profile_json"]))
+        profile = validate_external_tool_profile(payload)
+        profile["verified_fingerprint"] = str(row["verified_fingerprint"] or "")
+        profile["last_verified_at"] = str(row["last_verified_at"] or "")
+        profile["validation_method"] = str(row["validation_method"] or "")
+        return profile
+    finally:
+        connection.close()
+
+
+def save_external_tool_profile(
+    db_path: str | Path,
+    profile: dict[str, Any],
+) -> None:
+    """Explicitly migrate/write one named profile; callers invoke this on Save only."""
+    payload = validate_external_tool_profile(profile)
+    config_name = str(payload.get("config_name") or "default").strip() or "default"
+    fingerprint = str(payload["configuration_fingerprint"])
+    validation = dict(payload.get("validation") or {})
+    verified_fingerprint = str(validation.get("verified_fingerprint") or "")
+    last_verified_at = str(validation.get("last_verified_at") or "")
+    validation_method = str(validation.get("validation_method") or "")
+
+    connection = connect_asset_db(db_path)
+    try:
+        columns = _environment_config_columns(connection)
+        for column_name, column_type in _EXTERNAL_PROFILE_COLUMNS.items():
+            if column_name not in columns:
+                connection.execute(
+                    f"ALTER TABLE environment_config ADD COLUMN {column_name} {column_type}"
+                )
+        cursor = connection.execute(
+            """
+            UPDATE environment_config
+            SET profile_schema_version = ?, config_fingerprint = ?, profile_json = ?,
+                verified_fingerprint = ?, last_verified_at = ?, validation_method = ?,
+                updated_at = ?
+            WHERE config_name = ?
+            """,
+            (
+                PROFILE_SCHEMA_VERSION,
+                fingerprint,
+                serialize_external_tool_profile(payload),
+                verified_fingerprint,
+                last_verified_at,
+                validation_method,
+                _utc_now_iso(),
+                config_name,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise ValueError(
+                f"Environment configuration must be saved before its profile: {config_name}"
+            )
         connection.commit()
     finally:
         connection.close()
@@ -2763,6 +2909,7 @@ def _resolve_external_tool_request(tool_name: str) -> tuple[str, str]:
 def resolve_external_tool_executable(db_path: str | Path, tool_name: str) -> str:
     environment = get_environment_config(db_path)
     tool_configs = get_external_tool_configs(db_path)
+    profile = get_external_tool_profile(db_path)
     logical_tool_id, executable_id = _resolve_external_tool_request(tool_name)
     logical_tool = tool_configs.get(logical_tool_id)
     if logical_tool is None:
@@ -2776,6 +2923,82 @@ def resolve_external_tool_executable(db_path: str | Path, tool_name: str) -> str
     install_mode = str(logical_tool.get("install_mode") or logical_tool.get("default_mode") or "").strip()
     allowed_modes = set(str(mode) for mode in logical_tool.get("allowed_modes") or [])
     executable_name = str(executable_info.get("executable_name") or executable_id)
+
+    if profile is not None:
+        fingerprint = str(profile.get("configuration_fingerprint") or "")
+        verified_fingerprint = str(profile.get("verified_fingerprint") or "")
+        profile_configuration = dict(profile.get("configuration") or {})
+        current_environment = {
+            key: environment.get(key, "")
+            for key in (
+                "resolution_mode",
+                "conda_executable_path",
+                "conda_env_name",
+                "env_python_path",
+            )
+        }
+        raw_rows = _read_external_tool_config_rows(db_path)
+        current_tool_forms: dict[str, dict[str, Any]] = {}
+        for saved_tool_id in dict(profile_configuration.get("tools") or {}):
+            current_config = tool_configs.get(saved_tool_id)
+            if current_config is None and saved_tool_id in {"RNAfold", "RNAduplex"}:
+                current_config = tool_configs.get("viennarna")
+            current_config = dict(current_config or {})
+            executable_info = dict(
+                dict(current_config.get("executables") or {}).get(saved_tool_id) or {}
+            )
+            raw_row = dict(raw_rows.get(saved_tool_id) or {})
+            current_tool_forms[saved_tool_id] = {
+                "executable_path": str(executable_info.get("executable_path") or ""),
+                "resolution_mode": str(current_config.get("install_mode") or ""),
+                "is_enabled": int(raw_row.get("is_enabled", 1) or 0),
+            }
+
+        current_rna_forms: dict[str, dict[str, Any]] = {}
+        for saved_logical_id in dict(profile_configuration.get("rna_tools") or {}):
+            current_config = dict(tool_configs.get(saved_logical_id) or {})
+            executable_paths = {
+                str(executable_id): str(executable_info.get("executable_path") or "")
+                for executable_id, executable_info in dict(
+                    current_config.get("executables") or {}
+                ).items()
+            }
+            if "__executable_dir__" in dict(
+                (profile_configuration.get("rna_tools") or {})
+                .get(saved_logical_id, {})
+                .get("executable_paths", {})
+            ):
+                executable_paths["__executable_dir__"] = str(
+                    current_config.get("executable_dir") or ""
+                )
+            current_rna_forms[saved_logical_id] = {
+                "install_mode": str(current_config.get("install_mode") or ""),
+                "conda_env_name": str(current_config.get("conda_env_name") or ""),
+                "executable_paths": executable_paths,
+            }
+        current_fingerprint = configuration_fingerprint(
+            current_environment,
+            current_tool_forms,
+            current_rna_forms,
+        )
+        if (
+            fingerprint
+            and fingerprint == verified_fingerprint
+            and fingerprint == current_fingerprint
+        ):
+            if logical_tool_id == "rnastructure":
+                saved_result = dict(
+                    (profile.get("resolved_rna_tools") or {})
+                    .get(logical_tool_id, {})
+                    .get(executable_id, {})
+                )
+            else:
+                saved_result = dict((profile.get("resolved_tools") or {}).get(executable_id, {}))
+            saved_path = str(saved_result.get("resolved_path") or "").strip()
+            if saved_path:
+                saved_candidate = Path(saved_path).expanduser().resolve()
+                if saved_candidate.is_file() and os.access(saved_candidate, os.X_OK):
+                    return str(saved_candidate)
 
     if install_mode == "external_path" and explicit_path:
         return str(Path(explicit_path).expanduser().resolve())
@@ -2958,7 +3181,7 @@ def get_run_selector_state(db_path: str | Path) -> dict[str, str]:
         "selected_annotation_mode": str(get_app_setting(db_path, "selected_annotation_mode", "none") or "none"),
         "selected_sweep_preset": str(get_app_setting(db_path, "selected_sweep_preset", "") or ""),
         # [P0060b-r4] begin
-        "full_probe_qc_engine": str(get_app_setting(db_path, "full_probe_qc_engine", "none") or "none"),
+        "full_probe_qc_engine": str(get_app_setting(db_path, "full_probe_qc_engine", "viennarna") or "viennarna"),
         # [P0060b-r4] end
     }
 # [P0017] end
@@ -2974,7 +3197,7 @@ def set_run_selector_state(
     selected_primer3_profile_id: str,
     selected_annotation_mode: str,
     selected_sweep_preset: str,
-    full_probe_qc_engine: str = "none",
+    full_probe_qc_engine: str = "viennarna",
 ) -> None:
     values = {
         "selected_genome_id": str(selected_genome_id or ""),
@@ -2984,7 +3207,7 @@ def set_run_selector_state(
         "selected_annotation_mode": str(selected_annotation_mode or "none"),
         "selected_sweep_preset": str(selected_sweep_preset or ""),
         # [P0060b-r4] begin
-        "full_probe_qc_engine": str(full_probe_qc_engine or "none"),
+        "full_probe_qc_engine": str(full_probe_qc_engine or "viennarna"),
         # [P0060b-r4] end
     }
 

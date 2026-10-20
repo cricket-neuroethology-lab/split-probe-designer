@@ -1,0 +1,166 @@
+{
+  "p2first": {
+    "layout": {
+      "layout_id": "21565a89ba00414e9083b7f2c7159bba",
+      "created_at": "2026-10-18T00:18:43.526380Z",
+      "snapshot_json": "{\"algorithm_version\":\"PPLD_PLACEMENT_V1\",\"application_version\":\"0.4.0\",\"assignments\":[{\"candidate\":\"C1\",\"original_name\":\"GeneA|candidate=C1|P1\",\"output_name\":\"GeneA|candidate=C1|P1\",\"plate\":\"Plate_01\",\"record_ordinal\":1,\"sequence\":\"aaCG\",\"side\":\"P1\",\"source_id\":\"source\",\"target\":\"GeneA\",\"well\":\"A1\"},{\"candidate\":\"C1\",\"original_name\":\"GeneA|candidate=C1|P2\",\"output_name\":\"GeneA|candidate=C1|P2\",\"plate\":\"Plate_01\",\"record_ordinal\":0,\"sequence\":\"TTgg\",\"side\":\"P2\",\"source_id\":\"source\",\"target\":\"GeneA\",\"well\":\"B1\"},{\"candidate\":\"C2\",\"original_name\":\"GeneB|candidate=C2|P1\",\"output_name\":\"GeneB|candidate=C2|P1\",\"plate\":\"Plate_01\",\"record_ordinal\":2,\"sequence\":\"ACGT\",\"side\":\"P1\",\"source_id\":\"source\",\"target\":\"GeneB\",\"well\":\"C1\"},{\"candidate\":\"C2\",\"original_name\":\"GeneB|candidate=C2|P2\",\"output_name\":\"GeneB|candidate=C2|P2\",\"plate\":\"Plate_01\",\"record_ordinal\":3,\"sequence\":\"GGtt\",\"side\":\"P2\",\"source_id\":\"source\",\"target\":\"GeneB\",\"well\":\"D1\"}],\"naming\":{\"include_adapter\":true,\"include_candidate_id\":true,\"include_penalty\":true,\"include_rank\":true,\"include_target\":true,\"include_tile\":true,\"normalized_target_name\":\"\",\"prefix\":\"\",\"preserve_original\":true,\"use_normalized_target_name\":false},\"overrides\":[],\"policy\":{\"allocation\":\"Target-separated\",\"orientation\":\"Horizontal\",\"spanning\":\"Allow\"},\"schema\":\"PPLD_HISTORY_SNAPSHOT_V2\",\"schema_version\":2,\"sources\":[{\"filename\":\"input.fa\",\"header_contract\":null,\"instance_id\":\"source\",\"path\":\"/private/tmp/PPLD_V04_RECORD_ORDER_20261018_091804/baseline_trace_v2/input.fa\",\"raw_base64\":\"PkdlbmVBfGNhbmRpZGF0ZT1DMXxQMgpUVGdnCj5HZW5lQXxjYW5kaWRhdGU9QzF8UDEKYWFDRwo+R2VuZUJ8Y2FuZGlkYXRlPUMyfFAxCkFDR1QKPkdlbmVCfGNhbmRpZGF0ZT1DMnxQMgpHR3R0Cg==\",\"records\":[{\"candidate\":\"C1\",\"fields\":[[\"candidate\",\"C1\"]],\"ordinal\":0,\"original_header\":\">GeneA|candidate=C1|P2\",\"sequence\":\"TTgg\",\"side\":\"P2\",\"target\":\"GeneA\"},{\"candidate\":\"C1\",\"fields\":[[\"candidate\",\"C1\"]],\"ordinal\":1,\"original_header\":\">GeneA|candidate=C1|P1\",\"sequence\":\"aaCG\",\"side\":\"P1\",\"target\":\"GeneA\"},{\"candidate\":\"C2\",\"fields\":[[\"candidate\",\"C2\"]],\"ordinal\":2,\"original_header\":\">GeneB|candidate=C2|P1\",\"sequence\":\"ACGT\",\"side\":\"P1\",\"target\":\"GeneB\"},{\"candidate\":\"C2\",\"fields\":[[\"candidate\",\"C2\"]],\"ordinal\":3,\"original_header\":\">GeneB|candidate=C2|P2\",\"sequence\":\"GGtt\",\"side\":\"P2\",\"target\":\"GeneB\"}],\"sha256\":\"23a87330f0d57d9382938b85aae07c493b7e7ce660fc5d361dc428a9c0588ccd\",\"sidecar_base64\":null}]}",
+      "snapshot_sha256": "58b6beb4743b5b51dc3e215946cf5e1283f2746296afd529642e5d3c59d326d7",
+      "application_version": "0.4.0",
+      "algorithm_version": "PPLD_PLACEMENT_V1",
+      "schema_version": 2,
+      "parent_layout_id": null,
+      "saved_at": "2026-10-18T00:18:43.526380Z",
+      "visible": 1,
+      "origin": "EXPLICIT",
+      "deleted_at": null,
+      "deleted_reason": null,
+      "restored_at": null
+    },
+    "indexes": {
+      "history_sources": [
+        {
+          "layout_id": "21565a89ba00414e9083b7f2c7159bba",
+          "source_order": 0,
+          "source_id": "source",
+          "filename": "input.fa",
+          "original_path": "/private/tmp/PPLD_V04_RECORD_ORDER_20261018_091804/baseline_trace_v2/input.fa",
+          "source_sha256": "23a87330f0d57d9382938b85aae07c493b7e7ce660fc5d361dc428a9c0588ccd"
+        }
+      ],
+      "history_targets": [
+        {
+          "layout_id": "21565a89ba00414e9083b7f2c7159bba",
+          "target": "GeneA"
+        },
+        {
+          "layout_id": "21565a89ba00414e9083b7f2c7159bba",
+          "target": "GeneB"
+        }
+      ],
+      "history_assignments": [
+        {
+          "layout_id": "21565a89ba00414e9083b7f2c7159bba",
+          "assignment_order": 0,
+          "source_id": "source",
+          "candidate": "C1",
+          "side": "P1",
+          "plate": "Plate_01",
+          "well": "A1",
+          "assignment_sha256": "6df1268b0010b96788e59e286fd2bcdc2bf097f90410cddb92bea46689c72a6c"
+        },
+        {
+          "layout_id": "21565a89ba00414e9083b7f2c7159bba",
+          "assignment_order": 1,
+          "source_id": "source",
+          "candidate": "C1",
+          "side": "P2",
+          "plate": "Plate_01",
+          "well": "B1",
+          "assignment_sha256": "cd1135cc24f47222eaf79586a53b792df5dde1709bc82f80a6f0cfe89f29be91"
+        },
+        {
+          "layout_id": "21565a89ba00414e9083b7f2c7159bba",
+          "assignment_order": 2,
+          "source_id": "source",
+          "candidate": "C2",
+          "side": "P1",
+          "plate": "Plate_01",
+          "well": "C1",
+          "assignment_sha256": "e691a8b47ab81b015cb1534b1da1312acecfdf2887b769d902a3258d43a7aceb"
+        },
+        {
+          "layout_id": "21565a89ba00414e9083b7f2c7159bba",
+          "assignment_order": 3,
+          "source_id": "source",
+          "candidate": "C2",
+          "side": "P2",
+          "plate": "Plate_01",
+          "well": "D1",
+          "assignment_sha256": "024ef1786f4067666bcfb7c95674c236292e28839f7dd90d14ce4482eeb54d0a"
+        }
+      ]
+    }
+  },
+  "crossgene": {
+    "layout": {
+      "layout_id": "4cfee16d40e64a219b15f40f9c03530d",
+      "created_at": "2026-10-18T00:26:23.274612Z",
+      "snapshot_json": "{\"algorithm_version\":\"PPLD_PLACEMENT_V1\",\"application_version\":\"0.4.0\",\"assignments\":[{\"candidate\":\"C1\",\"original_name\":\"A|candidate=C1|P1\",\"output_name\":\"A|candidate=C1|P1\",\"plate\":\"Plate_01\",\"record_ordinal\":0,\"sequence\":\"aaCG\",\"side\":\"P1\",\"source_id\":\"cross\",\"target\":\"A\",\"well\":\"A1\"},{\"candidate\":\"C1\",\"original_name\":\"A|candidate=C1|P2\",\"output_name\":\"A|candidate=C1|P2\",\"plate\":\"Plate_01\",\"record_ordinal\":2,\"sequence\":\"TTgg\",\"side\":\"P2\",\"source_id\":\"cross\",\"target\":\"A\",\"well\":\"B1\"},{\"candidate\":\"C2\",\"original_name\":\"B|candidate=C2|P1\",\"output_name\":\"B|candidate=C2|P1\",\"plate\":\"Plate_01\",\"record_ordinal\":1,\"sequence\":\"aaCG\",\"side\":\"P1\",\"source_id\":\"cross\",\"target\":\"B\",\"well\":\"C1\"},{\"candidate\":\"C2\",\"original_name\":\"B|candidate=C2|P2\",\"output_name\":\"B|candidate=C2|P2\",\"plate\":\"Plate_01\",\"record_ordinal\":3,\"sequence\":\"TTgg\",\"side\":\"P2\",\"source_id\":\"cross\",\"target\":\"B\",\"well\":\"D1\"}],\"naming\":{\"include_adapter\":true,\"include_candidate_id\":true,\"include_penalty\":true,\"include_rank\":true,\"include_target\":true,\"include_tile\":true,\"normalized_target_name\":\"\",\"prefix\":\"\",\"preserve_original\":true,\"use_normalized_target_name\":false},\"overrides\":[],\"policy\":{\"allocation\":\"Target-separated\",\"orientation\":\"Horizontal\",\"spanning\":\"Allow\"},\"schema\":\"PPLD_HISTORY_SNAPSHOT_V2\",\"schema_version\":2,\"sources\":[{\"filename\":\"cross.fa\",\"header_contract\":null,\"instance_id\":\"cross\",\"path\":\"/private/tmp/PPLD_V04_RECORD_ORDER_20261018_091804/legacy_cross/cross.fa\",\"raw_base64\":\"PkF8Y2FuZGlkYXRlPUMxfFAxCmFhQ0cKPkJ8Y2FuZGlkYXRlPUMyfFAxCmFhQ0cKPkF8Y2FuZGlkYXRlPUMxfFAyClRUZ2cKPkJ8Y2FuZGlkYXRlPUMyfFAyClRUZ2cK\",\"records\":[{\"candidate\":\"C1\",\"fields\":[[\"candidate\",\"C1\"]],\"ordinal\":0,\"original_header\":\">A|candidate=C1|P1\",\"sequence\":\"aaCG\",\"side\":\"P1\",\"target\":\"A\"},{\"candidate\":\"C2\",\"fields\":[[\"candidate\",\"C2\"]],\"ordinal\":1,\"original_header\":\">B|candidate=C2|P1\",\"sequence\":\"aaCG\",\"side\":\"P1\",\"target\":\"B\"},{\"candidate\":\"C1\",\"fields\":[[\"candidate\",\"C1\"]],\"ordinal\":2,\"original_header\":\">A|candidate=C1|P2\",\"sequence\":\"TTgg\",\"side\":\"P2\",\"target\":\"A\"},{\"candidate\":\"C2\",\"fields\":[[\"candidate\",\"C2\"]],\"ordinal\":3,\"original_header\":\">B|candidate=C2|P2\",\"sequence\":\"TTgg\",\"side\":\"P2\",\"target\":\"B\"}],\"sha256\":\"b57a4bc59a350a66a49486f4b16dceb66acd58f6940e0788e050bfae3138562b\",\"sidecar_base64\":null}]}",
+      "snapshot_sha256": "3a877709d77377262c48546061c4afa40e44b72bdf1759a3fc4b629ad2358df1",
+      "application_version": "0.4.0",
+      "algorithm_version": "PPLD_PLACEMENT_V1",
+      "schema_version": 2,
+      "parent_layout_id": null,
+      "saved_at": "2026-10-18T00:26:23.274612Z",
+      "visible": 1,
+      "origin": "EXPLICIT",
+      "deleted_at": null,
+      "deleted_reason": null,
+      "restored_at": null
+    },
+    "indexes": {
+      "history_sources": [
+        {
+          "layout_id": "4cfee16d40e64a219b15f40f9c03530d",
+          "source_order": 0,
+          "source_id": "cross",
+          "filename": "cross.fa",
+          "original_path": "/private/tmp/PPLD_V04_RECORD_ORDER_20261018_091804/legacy_cross/cross.fa",
+          "source_sha256": "b57a4bc59a350a66a49486f4b16dceb66acd58f6940e0788e050bfae3138562b"
+        }
+      ],
+      "history_targets": [
+        {
+          "layout_id": "4cfee16d40e64a219b15f40f9c03530d",
+          "target": "A"
+        },
+        {
+          "layout_id": "4cfee16d40e64a219b15f40f9c03530d",
+          "target": "B"
+        }
+      ],
+      "history_assignments": [
+        {
+          "layout_id": "4cfee16d40e64a219b15f40f9c03530d",
+          "assignment_order": 0,
+          "source_id": "cross",
+          "candidate": "C1",
+          "side": "P1",
+          "plate": "Plate_01",
+          "well": "A1",
+          "assignment_sha256": "7c2525c86f66bb18832d22a59aeca193c3bf299d5b88b8b1aed8212572b0ccdc"
+        },
+        {
+          "layout_id": "4cfee16d40e64a219b15f40f9c03530d",
+          "assignment_order": 1,
+          "source_id": "cross",
+          "candidate": "C1",
+          "side": "P2",
+          "plate": "Plate_01",
+          "well": "B1",
+          "assignment_sha256": "93aafaad325389a5b888cddda54ff8469e27212b9e42a09f7c703955c49c5ac9"
+        },
+        {
+          "layout_id": "4cfee16d40e64a219b15f40f9c03530d",
+          "assignment_order": 2,
+          "source_id": "cross",
+          "candidate": "C2",
+          "side": "P1",
+          "plate": "Plate_01",
+          "well": "C1",
+          "assignment_sha256": "fb864e7570e01240100a263f1b130b082efdf9c83438c43ee6935cabff20ea6c"
+        },
+        {
+          "layout_id": "4cfee16d40e64a219b15f40f9c03530d",
+          "assignment_order": 3,
+          "source_id": "cross",
+          "candidate": "C2",
+          "side": "P2",
+          "plate": "Plate_01",
+          "well": "D1",
+          "assignment_sha256": "5bdef8e8f2d65a88cf6c5bb4eee87b8743f761634c3defc29277c2bf650618c2"
+        }
+      ]
+    }
+  }
+}

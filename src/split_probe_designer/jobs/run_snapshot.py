@@ -7,6 +7,7 @@ from split_probe_designer.scientific_contracts import (
     validate_blast_outfmt,
     validate_new_run_policy,
 )
+from split_probe_designer.application.structure_qc_contract import effective_r5_structure_qc_settings
 
 
 def validate_snapshot(
@@ -47,6 +48,8 @@ def validate_snapshot(
     engine = context.get('full_probe_qc_engine', snapshot.get('full_probe_qc_engine', 'none'))
     if not isinstance(engine, str) or engine.strip().lower() not in {'none', 'viennarna', 'rnastructure'}:
         raise ValueError(f'Unsupported full_probe_qc_engine for a new run: {engine!r}')
+    if snapshot.get('scientific_selection_mode') == 'structure_aware_uncapped_v1':
+        effective_r5_structure_qc_settings(context)
     for key in ('gap_nt', 'anchor_step_nt', 'half_len_min_nt', 'half_len_max_nt',
                 'max_homopolymer_nt', 'repeat_motif_min_repeats_2mer',
                 'repeat_motif_min_repeats_3mer', 'repeat_motif_min_repeats_4mer'):
@@ -103,6 +106,8 @@ def validate_snapshot(
         number(score, 'structure_score_reference', 'scoring', 0)
         if score['structure_score_reference'] <= 0:
             raise ValueError('scoring.structure_score_reference must be positive')
+        if score['structure_alert_threshold'] > score['structure_score_reference']:
+            raise ValueError('scoring.structure_alert_threshold must be <= structure_score_reference')
     if 'score_contract_version' in score and score['score_contract_version'] != 'weighted_score_v1':
         raise ValueError('Unsupported scoring contract')
 

@@ -4,12 +4,13 @@ from typing import Any
 
 from PyQt5.QtCore import Qt, QRectF, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPen, QBrush, QFontDatabase
-from PyQt5.QtWidgets import QWidget
+from PyQt5.QtWidgets import QToolTip, QWidget
 
 from split_probe_designer.ui.widgets.results_minimap_contract import (
     annotation_color_hex,
     annotation_label_rect,
     annotation_label_fits,
+    candidate_summary_text,
     minimap_scale_length,
 )
 
@@ -28,6 +29,7 @@ class ResultsMinimapWidget(QWidget):
         self._checked_candidate_ids: set[str] = set()
         self._hit_regions: list[tuple[QRectF, str]] = []
         self.setMinimumHeight(92)
+        self.setMouseTracking(True)
 
     def set_rows(
         self,
@@ -230,3 +232,26 @@ class ResultsMinimapWidget(QWidget):
                     event.accept()
                     return
         super().mousePressEvent(event)
+
+    def _record_for_candidate(self, candidate_id: str) -> dict[str, Any]:
+        candidate_id = str(candidate_id or "").strip()
+        for row in self._rows:
+            if str(row.get("candidate_id") or "").strip() == candidate_id:
+                return dict(row)
+        return {}
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        pos = event.localPos() if hasattr(event, "localPos") else event.pos()
+        for rect, candidate_id in reversed(self._hit_regions):
+            if not rect.contains(pos):
+                continue
+            record = self._record_for_candidate(candidate_id)
+            QToolTip.showText(event.globalPos(), candidate_summary_text(record), self)
+            event.accept()
+            return
+        QToolTip.hideText()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        QToolTip.hideText()
+        super().leaveEvent(event)

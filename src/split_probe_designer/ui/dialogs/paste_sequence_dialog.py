@@ -10,6 +10,7 @@ from PyQt5.QtWidgets import (
     QMessageBox,
     QTextEdit,
     QVBoxLayout,
+    QSizePolicy,
 )
 
 from split_probe_designer.io.fasta_io import TargetRecord, make_target_record
@@ -36,11 +37,14 @@ class PasteSequenceDialog(QDialog):
         root_layout.addWidget(description)
 
         form_layout = QFormLayout()
+        form_layout.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         self.target_name_edit = QLineEdit()
+        self.target_name_edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.target_name_edit.setPlaceholderText("target_name")
         form_layout.addRow("Target Name", self.target_name_edit)
 
         self.sequence_edit = QTextEdit()
+        self.sequence_edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.sequence_edit.setPlaceholderText("Paste sequence here")
         form_layout.addRow("Sequence", self.sequence_edit)
         root_layout.addLayout(form_layout)
