@@ -64,14 +64,14 @@ the archive against the matching line in the manifest, then run:
 ```bash
 tar -xzf split-probe-designer-2.0.0-source-63863c3.tar.gz
 cd split-probe-designer-2.0.0
-conda env create -f environment.yml
-conda activate split-probe-designer
-python3 scripts/launch_app.py
+bash scripts/install_macos_launcher.sh
 ```
 
-The environment installs the required external tools from the configured Conda channels and
-keeps them outside the release archive. RNAstructure is optional and must be installed separately
-if that evaluation mode is selected. See [Installation](docs/INSTALLATION.md) and
+The installer checks or creates the `split-probe-designer` Conda environment and then creates
+`~/Applications/Split Probe Designer.app`. It downloads required external tools from the
+configured Conda channels and keeps them outside the release archive. A manual source launch is
+also documented. RNAstructure is optional and must be installed separately if that evaluation
+mode is selected. See [Installation](docs/INSTALLATION.md) and
 [Environment setup](docs/environment_setup.md).
 
 ## Quick start

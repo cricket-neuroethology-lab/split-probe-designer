@@ -27,18 +27,27 @@ The release archive contains SPD source, environment definitions, application re
 installation/launcher scripts. It does not contain Python, Conda package archives, Qt/PyQt
 runtimes, primer3-py, or scientific executables.
 
-## Create the environment
+## Install the macOS launcher
 
 ```bash
 tar -xzf split-probe-designer-2.0.0-source-63863c3.tar.gz
 cd split-probe-designer-2.0.0
+bash scripts/install_macos_launcher.sh
+```
+
+The installer audits the `split-probe-designer` environment, asks before creating it when it is
+missing, and creates `~/Applications/Split Probe Designer.app` only after the environment reports
+ready. The first environment creation downloads dependencies from the configured channels. The
+installer does not download Conda itself and does not require administrator access.
+
+Do not use `--no-deps`, substitute unreviewed versions, or continue after a dependency-resolution
+error. For a manual source launch instead of the macOS application launcher:
+
+```bash
 conda env create -f environment.yml
 conda activate split-probe-designer
 python3 scripts/launch_app.py
 ```
-
-The first environment creation downloads dependencies from the configured channels. Do not use
-`--no-deps`, substitute unreviewed versions, or continue after a dependency-resolution error.
 
 ## First launch
 
