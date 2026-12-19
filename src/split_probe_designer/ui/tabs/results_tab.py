@@ -658,11 +658,11 @@ class ResultsTab(QWidget):
         root_layout.setContentsMargins(12, 12, 12, 12)
         root_layout.setSpacing(8)
 
-        splitter = QSplitter(Qt.Orientation.Vertical, self)
-        splitter.setChildrenCollapsible(False)
-        root_layout.addWidget(splitter, 1)
+        self._workspace_splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        self._workspace_splitter.setChildrenCollapsible(False)
+        root_layout.addWidget(self._workspace_splitter, 1)
 
-        top_panel = QWidget(splitter)
+        top_panel = QWidget(self._workspace_splitter)
         top_layout = QVBoxLayout(top_panel)
         top_layout.setContentsMargins(0, 0, 0, 0)
         top_layout.setSpacing(8)
@@ -756,7 +756,7 @@ class ResultsTab(QWidget):
 
         top_layout.addWidget(results_group, 1)
 
-        bottom_panel = QWidget(splitter)
+        bottom_panel = QWidget(self._workspace_splitter)
         bottom_layout = QVBoxLayout(bottom_panel)
         bottom_layout.setContentsMargins(0, 0, 0, 0)
         bottom_layout.setSpacing(8)
@@ -789,9 +789,25 @@ class ResultsTab(QWidget):
         viewer_layout.addWidget(self._viewer_splitter, 1)
         bottom_layout.addWidget(viewer_group, 1)
 
-        splitter.addWidget(top_panel)
-        splitter.addWidget(bottom_panel)
-        splitter.setSizes([420, 320])
+        self._workspace_splitter.addWidget(top_panel)
+        self._workspace_splitter.addWidget(bottom_panel)
+        self._workspace_splitter.setStretchFactor(0, 3)
+        self._workspace_splitter.setStretchFactor(1, 2)
+        self._workspace_splitter.setSizes([760, 500])
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._update_responsive_layout()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._update_responsive_layout()
+
+    def _update_responsive_layout(self) -> None:
+        desired = Qt.Orientation.Horizontal if self.width() >= 1120 else Qt.Orientation.Vertical
+        if self._workspace_splitter.orientation() != desired:
+            self._workspace_splitter.setOrientation(desired)
+            self._workspace_splitter.setSizes([760, 500] if desired == Qt.Orientation.Horizontal else [420, 340])
 
 
     def _apply_table_columns(self) -> None:

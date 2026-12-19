@@ -1,7 +1,15 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QSettings, Qt
-from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox, QTabWidget
+from PyQt6.QtWidgets import (
+    QApplication,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from split_probe_designer.ui.tabs.assets_tab import AssetsTab
 from split_probe_designer.ui.tabs.results_tab import ResultsTab
@@ -31,11 +39,26 @@ class MainWindow(QMainWindow):
         self._results_tab = ResultsTab(self)
         self._assets_tab = AssetsTab(self)
 
-        self._tab_widget.addTab(self._run_setup_tab, "Run Setup")
-        self._tab_widget.addTab(self._results_tab, "Results / Viewer")
-        self._tab_widget.addTab(self._assets_tab, "Assets / Settings")
+        self._tab_widget.addTab(self._assets_tab, "1  Inputs & References")
+        self._tab_widget.addTab(self._run_setup_tab, "2  Design & Run")
+        self._tab_widget.addTab(self._results_tab, "3  Results, Export & History")
+        self._tab_widget.setCurrentWidget(self._run_setup_tab)
 
-        self.setCentralWidget(self._tab_widget)
+        workspace = QWidget(self)
+        workspace_layout = QVBoxLayout(workspace)
+        workspace_layout.setContentsMargins(16, 12, 16, 16)
+        workspace_layout.setSpacing(8)
+        heading = QLabel("Split Probe Designer", workspace)
+        heading.setProperty("d1Heading", True)
+        subtitle = QLabel(
+            "Prepare references, configure a design run, then inspect and export verified results.",
+            workspace,
+        )
+        subtitle.setProperty("d1Secondary", True)
+        workspace_layout.addWidget(heading)
+        workspace_layout.addWidget(subtitle)
+        workspace_layout.addWidget(self._tab_widget, 1)
+        self.setCentralWidget(workspace)
         self._tab_widget.currentChanged.connect(self._on_tab_changed)
         app = QApplication.instance()
         if app is not None:

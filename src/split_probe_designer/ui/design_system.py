@@ -142,6 +142,7 @@ def _stylesheet(c: dict[str, str]) -> str:
         QMainWindow, QDialog {{ background: {c['window']}; color: {c['text']}; }}
         QWidget[d1Card="true"] {{ background: {c['surface']}; border: 1px solid {c['border']}; border-radius: {METRICS.surface_radius}px; }}
         QLabel[d1Heading="true"] {{ font-size: 15px; font-weight: 600; color: {c['text']}; }}
+        QLabel[d1Secondary="true"] {{ color: {c['text_secondary']}; }}
         QLabel[statusRole="success"] {{ color: {c['success']}; }} QLabel[statusRole="warning"] {{ color: {c['warning']}; }} QLabel[statusRole="error"] {{ color: {c['error']}; }}
         QPushButton, QToolButton {{ min-height: {METRICS.control_height}px; padding: 0 {METRICS.spacing_m}px; background: {c['surface']}; color: {c['text']}; border: 1px solid {c['border']}; border-radius: {METRICS.control_radius}px; }}
         QPushButton:hover, QToolButton:hover {{ border-color: {c['border_strong']}; background: {c['surface_alt']}; }}

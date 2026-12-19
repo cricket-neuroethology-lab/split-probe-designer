@@ -12,6 +12,7 @@ from probe_plate_layout.domain_palettes import (
     PLATE_TARGET_COLORS, PUBLICATION_PLATE_PALETTE_V1, plate_display_palette,
 )
 from probe_plate_layout.placement import build_plan
+from probe_plate_layout.gui import MainWindow
 from .helpers import source
 
 
@@ -69,6 +70,25 @@ class DesignSystemTests(unittest.TestCase):
         apply_theme(APP, 'dark')
         after = build_plan([item]).assignments
         self.assertEqual(before, after)
+
+    def test_workspace_is_responsive_and_theme_preserves_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            window = MainWindow(Path(tmp) / "history.sqlite3")
+            try:
+                window.show()
+                window.resize(1300, 800)
+                APP.processEvents()
+                self.assertEqual(window.workspace_splitter.orientation(), QtCore.Qt.Orientation.Horizontal)
+                window.resize(900, 700)
+                APP.processEvents()
+                self.assertEqual(window.workspace_splitter.orientation(), QtCore.Qt.Orientation.Vertical)
+                window.tabs.setCurrentIndex(1)
+                before = window.workspace_splitter.sizes()
+                apply_theme(APP, "dark")
+                self.assertEqual(window.tabs.currentIndex(), 1)
+                self.assertEqual(window.workspace_splitter.sizes(), before)
+            finally:
+                window.close()
 
 
 if __name__ == '__main__':

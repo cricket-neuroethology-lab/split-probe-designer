@@ -147,13 +147,13 @@ class RunSetupTab(QWidget):
         root_layout.setContentsMargins(12, 12, 12, 12)
         root_layout.setSpacing(12)
 
-        self.main_splitter = QSplitter(Qt.Orientation.Vertical)
+        self.main_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.main_splitter.addWidget(self._build_target_input_group())
         self.main_splitter.addWidget(self._build_lower_panel())
-        self.main_splitter.setStretchFactor(0, 5)
-        self.main_splitter.setStretchFactor(1, 1)
+        self.main_splitter.setStretchFactor(0, 3)
+        self.main_splitter.setStretchFactor(1, 2)
         self.main_splitter.setChildrenCollapsible(False)
-        self.main_splitter.setSizes([560, 180])
+        self.main_splitter.setSizes([720, 460])
 
         root_layout.addWidget(self.main_splitter, 1)
         root_layout.addWidget(self._build_action_row(), 0)
@@ -257,7 +257,7 @@ class RunSetupTab(QWidget):
 
     def _build_lower_panel(self) -> QWidget:
         container = QWidget()
-        layout = QHBoxLayout(container)
+        layout = QVBoxLayout(container)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
 
@@ -269,8 +269,15 @@ class RunSetupTab(QWidget):
 
         self.validation_group = self._build_validation_group()
         layout.addWidget(self.run_config_panel, 1)
-        layout.addWidget(self.validation_group, 2)
+        layout.addWidget(self.validation_group, 1)
         return container
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        desired = Qt.Orientation.Horizontal if self.width() >= 1120 else Qt.Orientation.Vertical
+        if self.main_splitter.orientation() != desired:
+            self.main_splitter.setOrientation(desired)
+            self.main_splitter.setSizes([720, 460] if desired == Qt.Orientation.Horizontal else [500, 300])
 
     def _open_design_parameters_dialog(self) -> None:
         from split_probe_designer.ui.dialogs.design_parameters_dialog import DesignParametersDialog

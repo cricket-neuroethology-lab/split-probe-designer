@@ -8,6 +8,7 @@ from PyQt6.QtCore import Qt, QAbstractTableModel, QModelIndex, QMimeData, QSetti
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QTableView, QAbstractItemView, QPushButton, QLabel,
     QComboBox, QSplitter, QPlainTextEdit, QFileDialog, QMessageBox, QDialog,
+    QGridLayout, QSizePolicy,
     QDialogButtonBox, QFormLayout, QCheckBox, QLineEdit, QInputDialog,
     QTabWidget, QTableWidget, QTableWidgetItem, QHeaderView)
 from .models import ContractError, ExportPlan, NamingPolicy
@@ -370,9 +371,11 @@ class MainWindow(QMainWindow):
         working = QWidget()
         self.tabs.addTab(working, 'Working Layout')
         layout = QVBoxLayout(working)
-        splitter = QSplitter(Qt.Orientation.Vertical)
+        self.workspace_splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter = self.workspace_splitter
         layout.addWidget(splitter, 1)
         upper = QWidget()
+        upper.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         mark_card(upper)
         top = QVBoxLayout(upper)
         buttons = QHBoxLayout()
@@ -390,7 +393,7 @@ class MainWindow(QMainWindow):
         self.table.horizontalHeader().setStretchLastSection(True)
         top.addWidget(self.table)
         splitter.addWidget(upper)
-        controls = QHBoxLayout()
+        controls = QGridLayout()
         self.orientation = QComboBox()
         self.orientation.addItems(['Horizontal', 'Vertical'])
         self.allocation = QComboBox()
@@ -399,15 +402,16 @@ class MainWindow(QMainWindow):
         self.spanning.addItems(['Allow', 'Disallow'])
         self.source_span = QComboBox()
         self.source_span.addItems(['Global', 'Allow', 'Disallow'])
-        for label, widget in [('Orientation', self.orientation), ('Allocation', self.allocation), ('Spanning', self.spanning), ('Selected FASTA spanning', self.source_span)]:
-            controls.addWidget(QLabel(label))
-            controls.addWidget(widget)
+        for column, (label, widget) in enumerate((('Orientation', self.orientation), ('Allocation', self.allocation), ('Spanning', self.spanning), ('Selected FASTA spanning', self.source_span))):
+            controls.addWidget(QLabel(label), 0, column)
+            controls.addWidget(widget, 1, column)
         self.global_naming = QPushButton('Global naming…')
         self.source_naming = QPushButton('Selected FASTA naming…')
-        controls.addWidget(self.global_naming)
-        controls.addWidget(self.source_naming)
+        controls.addWidget(self.global_naming, 2, 0, 1, 2)
+        controls.addWidget(self.source_naming, 2, 2, 1, 2)
         top.addLayout(controls)
         lower = QWidget()
+        lower.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         mark_card(lower)
         lower_layout = QVBoxLayout(lower)
         navigation = QHBoxLayout()
@@ -427,7 +431,9 @@ class MainWindow(QMainWindow):
         self.details.setMaximumHeight(135)
         lower_layout.addWidget(self.details)
         splitter.addWidget(lower)
-        splitter.setSizes([280, 520])
+        splitter.setStretchFactor(0, 2)
+        splitter.setStretchFactor(1, 3)
+        splitter.setSizes([480, 820])
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
@@ -473,6 +479,13 @@ class MainWindow(QMainWindow):
         if self.history_error:
             QTimer.singleShot(0, self._show_history_startup_error)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        desired = Qt.Orientation.Horizontal if self.width() >= 1100 else Qt.Orientation.Vertical
+        if self.workspace_splitter.orientation() != desired:
+            self.workspace_splitter.setOrientation(desired)
+            self.workspace_splitter.setSizes([480, 820] if desired == Qt.Orientation.Horizontal else [300, 520])
+
     def _build_history_tab(self):
         tab = QWidget()
         self.tabs.addTab(tab, 'History')
@@ -483,7 +496,7 @@ class MainWindow(QMainWindow):
             self.history_mode.setText('STARTUP RECOVERY — ' + recovery + ' — historical data remains read-only')
         self.history_mode.setProperty('statusRole', 'warning')
         outer.addWidget(self.history_mode)
-        filters = QHBoxLayout()
+        filters = QGridLayout()
         self.history_date = QLineEdit()
         self.history_date.setPlaceholderText('UTC date/time')
         self.history_target = QLineEdit()
@@ -492,11 +505,11 @@ class MainWindow(QMainWindow):
         self.history_filename.setPlaceholderText('FASTA filename')
         self.history_search_button = QPushButton('Search')
         self.history_clear_button = QPushButton('Clear filters')
-        for label, widget in [('Date', self.history_date), ('Target', self.history_target), ('FASTA', self.history_filename)]:
-            filters.addWidget(QLabel(label))
-            filters.addWidget(widget)
-        filters.addWidget(self.history_search_button)
-        filters.addWidget(self.history_clear_button)
+        for column, (label, widget) in enumerate((('Date', self.history_date), ('Target', self.history_target), ('FASTA', self.history_filename))):
+            filters.addWidget(QLabel(label), 0, column)
+            filters.addWidget(widget, 1, column)
+        filters.addWidget(self.history_search_button, 0, 3)
+        filters.addWidget(self.history_clear_button, 1, 3)
         outer.addLayout(filters)
         self.history_views = QTabWidget()
         self.layout_table = QTableWidget(0, 8)
@@ -516,7 +529,7 @@ class MainWindow(QMainWindow):
         self.history_table.horizontalHeader().setStretchLastSection(True)
         self.history_views.addTab(self.history_table, 'Exports (verified events)')
         outer.addWidget(self.history_views, 1)
-        actions = QHBoxLayout()
+        actions = QGridLayout()
         self.history_open_button = QPushButton('Open read-only')
         self.history_edit_button = QPushButton('Edit as New')
         self.history_reexport_button = QPushButton('Re-export…')
@@ -528,11 +541,10 @@ class MainWindow(QMainWindow):
             'History database: ' + (str(self.history.path) if self.history else
                                     f'{self.history_path} — {self.history_error}'))
         self.history_db_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        for button in (self.history_open_button, self.history_edit_button, self.history_reexport_button,
-                       self.history_verify_button, self.history_delete_button,
-                       self.history_storage_button, self.history_backup_button):
-            actions.addWidget(button)
-        actions.addStretch()
+        for index, button in enumerate((self.history_open_button, self.history_edit_button, self.history_reexport_button,
+                                        self.history_verify_button, self.history_delete_button,
+                                        self.history_storage_button, self.history_backup_button)):
+            actions.addWidget(button, index // 4, index % 4)
         outer.addLayout(actions)
         outer.addWidget(self.history_db_label)
         navigation = QHBoxLayout()
