@@ -6,10 +6,10 @@ For first-run asset registration and operation, use the
 
 ## Qualification Status
 
-The repository provides tooling for macOS Apple Silicon and Ubuntu desktop.
-Automated source, offscreen GUI, and launcher checks have passed. Real native
-desktop acceptance and installed 2.0.0 metadata checks remain pending until a
-post-prerelease phase. Windows is not supported.
+The v2.0.0 source, installed package metadata, scientific workflows, and native
+desktop launcher are qualified on Apple Silicon macOS 14 or newer. Ubuntu
+x86_64 dependency acquisition has passed, but native runtime qualification is
+pending. Windows is not supported.
 
 ## Create the Conda Environment
 
@@ -25,9 +25,9 @@ The environment definition supplies:
 - Python 3.11
 - PyQt 5.15 and SQLite
 - Bowtie2 2.5.5
-- BLAST+
+- BLAST+ 2.16.0
 - Primer3 2.6.1 and primer3-py 2.3.0
-- ViennaRNA
+- ViennaRNA 2.7.2
 - openpyxl 3.1 or later through `requirements.txt`
 
 RNAstructure is optional and is not installed by `environment.yml`.
@@ -120,8 +120,8 @@ under the current user's XDG data directories. Both call the environment audit
 first and neither requires `sudo`.
 
 If a launcher fails, activate the environment and use the source launch
-command above. Do not interpret the presence of these scripts as completed
-real-desktop acceptance for this prerelease.
+command above. Ubuntu users should not interpret the presence of its launcher
+script as completed native qualification.
 
 ## Public Distribution Safety
 

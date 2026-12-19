@@ -90,8 +90,8 @@ python3 scripts/launch_app.py
 7. Export full-oligonucleotide FASTA and, when needed, Plate CSV/XLSX/TSV.
 
 Invalid or unresolved adaptor definitions are rejected. SPD does not silently
-substitute the historical A161 pair for another selected pair. A run freezes
-its adaptor definitions and scientific settings so later registry edits cannot
+substitute one registered pair for another selected pair. A run freezes its
+adaptor definitions and scientific settings so later registry edits cannot
 change the in-progress or saved result.
 
 ## Headless workflow
