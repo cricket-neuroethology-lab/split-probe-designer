@@ -1,6 +1,10 @@
 # Probe Plate Layout Designer 0.4.0
 
-Probe Plate Layout Designer (PPLD) imports one or more compatible probe FASTA files, preserves record order, validates complete P1/P2 pairs, places pairs automatically on 96-well plates, and exports Plate CSV, TSV, or XLSX files. It is bundled with Split Probe Designer 2.1.0 as a separate application with its own environment and history database.
+Probe Plate Layout Designer (PPLD) imports one or more compatible probe FASTA
+files, preserves record order, validates complete P1/P2 pairs, places pairs
+automatically on 96-well plates, and exports Plate CSV, TSV, or XLSX files. It
+is a separate companion application with its own environment and history
+database.
 
 ## Installation
 
