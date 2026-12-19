@@ -592,13 +592,24 @@ def _split_query_id(query_id: str) -> tuple[str, str]:
     return query, ""
 
 
+def _cigar_consumption(cigar: str) -> tuple[int, int]:
+    if not re.fullmatch(r'(?:[1-9][0-9]*[MIDNSHP=X])+', str(cigar)):
+        raise ValueError('Malformed mapped SAM CIGAR')
+    operations = [(int(n), op) for n, op in re.findall(r'([0-9]+)([MIDNSHP=X])', cigar)]
+    for i, (_n, op) in enumerate(operations):
+        if op == 'H' and i not in (0, len(operations)-1):
+            raise ValueError('SAM hard clipping must be terminal')
+        if op == 'S' and any(o not in {'H', 'S'} for _, o in operations[:i]) and any(o not in {'H', 'S'} for _, o in operations[i+1:]):
+            raise ValueError('SAM soft clipping must be terminal inside optional hard clipping')
+    query = sum(n for n, op in operations if op in 'MIS=X')
+    reference = sum(n for n, op in operations if op in 'MDN=X')
+    if query <= 0 or reference <= 0:
+        raise ValueError('Mapped SAM CIGAR must consume query and reference')
+    return query, reference
+
+
 def _cigar_query_consumed(cigar: str) -> int:
-    total = 0
-    for length_text, op in re.findall(r"(\d+)([MIDNSHP=X])", str(cigar)):
-        length = int(length_text)
-        if op in {"M", "I", "S", "=", "X"}:
-            total += length
-    return total
+    return _cigar_consumption(cigar)[0]
 
 
 def _sam_optional_nm(fields: list[str]) -> int | None:
@@ -6159,15 +6170,40 @@ def _parse_bowtie2_sam(sam_path: Path) -> tuple[list[dict[str, object]], dict[st
             cigar = fields[5]
             seq = fields[9] if len(fields) > 9 else ""
             query_length = len(seq) if seq != "*" else 0
-            query_consumed_length = _cigar_query_consumed(cigar)
             mismatch_count = _sam_optional_nm(fields)
 
-            if rname == "*" or (flag & 4):
+            # SAM v1.6 section 1.4: validate mandatory field domains before
+            # interpreting 0x4. Reserved FLAG bits are ignored, not rejected.
+            # An unmapped read may retain its mate's reference/coordinate.
+            reference_name = r'[0-9A-Za-z!#$%&+./:;?@^_|~-][0-9A-Za-z!#$%&*+./:;=?@^_|~-]*'
+            if (not re.fullmatch(r'[!-?A-~]{1,254}', qname)
+                    or not 0 <= flag <= 65535
+                    or not 0 <= pos_1based <= 2147483647
+                    or not 0 <= mapq <= 255
+                    or not 0 <= int(fields[7]) <= 2147483647
+                    or not -2147483647 <= int(fields[8]) <= 2147483647
+                    or not re.fullmatch(r'\*|' + reference_name, rname)
+                    or not re.fullmatch(r'\*|=|' + reference_name, fields[6])
+                    or not re.fullmatch(r'\*|(?:[0-9]+[MIDNSHP=X])+', cigar)
+                    or not re.fullmatch(r'\*|[A-Za-z=.]+', seq)
+                    or not re.fullmatch(r'[!-~]+', fields[10])
+                    or (fields[10] != '*' and (seq == '*' or len(fields[10]) != query_length))):
+                raise ValueError(f'Malformed SAM mandatory field at line {line_number}')
+            if flag & 4:
                 continue
-
+            # Bowtie2 hit evidence needs a usable location when 0x4 is unset.
+            if rname == '*' or pos_1based == 0:
+                raise ValueError(f'Mapped Bowtie2 SAM row lacks a location at line {line_number}')
+            query_consumed_length, reference_consumed_length = _cigar_consumption(cigar)
+            if seq != '*' and query_length != query_consumed_length:
+                raise ValueError(f'SAM sequence/CIGAR query length mismatch at line {line_number}')
+            if fields[10] != '*' and len(fields[10]) != query_length:
+                raise ValueError(f'SAM quality/sequence length mismatch at line {line_number}')
             candidate_id, query_side = _split_query_id(qname)
             strand = "-" if (flag & 16) else "+"
-            end_1based = pos_1based + max(query_consumed_length, 1) - 1
+            end_1based = pos_1based + reference_consumed_length - 1
+            if end_1based > 2147483647:
+                raise ValueError('SAM reference endpoint out of range')
             row = {
                 "target_id": qname,
                 "candidate_id": candidate_id,

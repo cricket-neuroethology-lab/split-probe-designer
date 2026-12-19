@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 
-POLICY_VERSION = "F5_RETURNED_HSP_LOCI_V1"
+POLICY_VERSION = "F5_RETURNED_HSP_LOCI_CONSERVATIVE_OVERLAP_V2"
 SUBJECT_REPORT_LIMIT = 10000
 
 
@@ -67,7 +67,11 @@ def assess(hits: list[dict], query_lengths: dict[str, int], values: dict) -> dic
         if lower > limit:
             decision, reason = "REJECT", "qualifying_loci_exceed_maximum"
         elif upper > limit:
-            decision, reason = "INDETERMINATE", "overlapping_nonidentical_loci_affect_decision"
+            # OD-02: distinct returned genomic intervals cannot be treated as a
+            # unique binding locus merely because they overlap.  This is a
+            # scientifically conclusive conservative rejection, not a blanket
+            # conversion of other INDETERMINATE states.
+            decision, reason = "REJECT", "overlapping_nonidentical_loci_conservative_reject"
         elif saturated:
             decision, reason = "INDETERMINATE", "subject_reporting_limit_reached"
         else:

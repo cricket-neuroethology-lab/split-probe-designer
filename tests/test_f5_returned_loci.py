@@ -38,7 +38,9 @@ class LocusTests(unittest.TestCase):
         self.assertEqual(result["decision"],"REJECT")
         self.assertIn(["chr1",1,25,"minus"],result["loci"])
         rows=[hit(),hit(2,26)]
-        self.assertEqual(assess(rows,{QUERY:25},{})[QUERY]["decision"],"INDETERMINATE")
+        conservative=assess(rows,{QUERY:25},{})[QUERY]
+        self.assertEqual(conservative["decision"],"REJECT")
+        self.assertEqual(conservative["reason"],"overlapping_nonidentical_loci_conservative_reject")
         self.assertEqual(assess(rows,{QUERY:25},{"max_qualifying_loci":2})[QUERY]["decision"],"PASS")
         self.assertEqual(assess(rows+[hit(100,124)],{QUERY:25},{})[QUERY]["decision"],"REJECT")
 

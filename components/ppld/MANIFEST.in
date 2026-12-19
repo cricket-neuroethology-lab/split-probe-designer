@@ -1,5 +1,7 @@
 include LICENSE COPYRIGHT LICENSE_SCOPE.md THIRD_PARTY_NOTICES.md CORRESPONDING_SOURCE.md THIRD_PARTY_SPD_LICENSE.txt README.md
 recursive-include docs *.md
+exclude docs/B07_F2_CONTRACT.md
+exclude docs/QUALIFICATION.md
 recursive-include assets *.svg *.png *.icns
 recursive-include scripts *.py *.c
 recursive-include tests *.py *.json

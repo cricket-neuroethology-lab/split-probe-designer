@@ -2,7 +2,7 @@
 
 ## Installation
 
-PPLD is installed with the Split Probe Designer 2.1.0 unified macOS installer. After the installer reports `READY`, open **Probe Plate Layout Designer.app** from `~/Applications/Split Probe Designer 2.1.0/Applications`. The installer supplies a dedicated environment; no manual interpreter configuration is needed.
+PPLD v0.4.0 is included with the Split Probe Designer v2.0.0 source distribution as a separate companion application. Follow the top-level `docs/INSTALLATION.md`, then open **Probe Plate Layout Designer.app**. PPLD uses its own PyQt6 environment; do not install it into SPD's PyQt5 environment.
 
 For advanced manual package installation, PPLD requires Python 3.11 or newer, PyQt6 6.6 or newer and below 7, and openpyxl 3.1 or newer. Install `probe_plate_layout_designer-0.4.0-py3-none-any.whl` in its own environment and run `probe-plate-layout-designer`.
 

@@ -2,7 +2,7 @@
 # [P324M] Uninstalls the split-probe-designer Ubuntu/Linux desktop launcher.
 #
 # Removes ONLY:
-#   - the installed launcher directory (${XDG_DATA_HOME:-~/.local/share}/split-probe-designer/)
+#   - launcher-owned files in (${XDG_DATA_HOME:-~/.local/share}/split-probe-designer/)
 #   - the .desktop entry (.../applications/split-probe-designer.desktop)
 #   - the installed icon(s) (.../icons/hicolor/<size>x<size>/apps/split-probe-designer.png)
 #
@@ -61,10 +61,19 @@ REMOVED_SOMETHING=0
 # if it actually looks like our own install (contains our launcher
 # script), so a misconfigured XDG_DATA_HOME can never delete an unrelated
 # directory that merely happens to share the app id.
-if [ -d "${LAUNCHER_DIR}" ]; then
-  if [ -f "${LAUNCHER_DIR}/${LINUX_LAUNCHER_NAME}" ]; then
-    rm -rf "${LAUNCHER_DIR}"
-    echo "Removed: ${LAUNCHER_DIR}"
+if [ -L "${LAUNCHER_DIR}" ]; then
+  echo "Refusing to use symlinked launcher directory: ${LAUNCHER_DIR}" >&2
+  exit 1
+elif [ -d "${LAUNCHER_DIR}" ]; then
+  if [ -f "${LAUNCHER_DIR}/${LINUX_LAUNCHER_NAME}" ] && [ ! -L "${LAUNCHER_DIR}/${LINUX_LAUNCHER_NAME}" ]; then
+    if [ -L "${LAUNCHER_DIR}/repo_root.txt" ] || [ -L "${LAUNCHER_DIR}/env_name.txt" ]; then
+      echo "Refusing to remove symlinked launcher configuration." >&2
+      exit 1
+    fi
+    rm -f "${LAUNCHER_DIR}/${LINUX_LAUNCHER_NAME}" "${LAUNCHER_DIR}/repo_root.txt" "${LAUNCHER_DIR}/env_name.txt" || exit 1
+    # Preserve all other files including potentially user-managed data.
+    rmdir "${LAUNCHER_DIR}" 2>/dev/null || true
+    echo "Removed launcher-owned files from: ${LAUNCHER_DIR}"
     REMOVED_SOMETHING=1
   else
     echo "Refusing to remove ${LAUNCHER_DIR}: it does not look like a Split Probe Designer launcher directory (missing ${LINUX_LAUNCHER_NAME})." >&2

@@ -79,6 +79,7 @@ def _native_service_for_gui(controller):
     # Same GUI DB/provenance dependencies, including existing test seams.
     service._lookup_output=get_run_output_dir
     service._verify_run=verify_run
+    service._independent_export=True
     return service
 
 
@@ -1962,11 +1963,6 @@ class ResultsTab(QWidget):
 
 
     def _open_export_dialog(self) -> None:
-        try:
-            self._recover_fasta_export_publications()
-        except (OSError, ValueError, sqlite3.Error, RuntimeError) as exc:
-            QMessageBox.critical(self, "Export", f"Export recovery failed: {exc}")
-            return
         sample_record: dict[str, Any] = {}
 
         selected_ranges = self._table.selectedRanges()
@@ -2121,6 +2117,51 @@ class ResultsTab(QWidget):
         return self._sanitize_export_filename_component(base) + ".svg"
 
     def _export_rows_to_stacked_svg(self, rows: list[dict[str, Any]], settings: dict[str, Any], out_path: Path) -> None:
+        import os
+        import tempfile
+        import xml.etree.ElementTree as ET
+
+        out_path = Path(out_path)
+        if out_path.exists() or out_path.is_symlink():
+            raise FileExistsError("SVG destination exists; choose a new filename")
+        fd, name = tempfile.mkstemp(prefix=".spd-svg-", suffix=".svg", dir=out_path.parent)
+        os.close(fd)
+        temporary = Path(name)
+        try:
+            self._render_rows_to_stacked_svg(rows, settings, temporary)
+            try:
+                svg_tag = ET.parse(temporary).getroot().tag
+            except ET.ParseError as exc:
+                raise ValueError("Invalid SVG output") from exc
+            if svg_tag != "{http://www.w3.org/2000/svg}svg":
+                raise ValueError("Invalid SVG output")
+            with temporary.open("rb") as stream:
+                os.fsync(stream.fileno())
+            from split_probe_designer.export.plate_transaction import publish_bytes
+
+            data = temporary.read_bytes()
+            sidecar = out_path.with_suffix(out_path.suffix + ".provenance.json")
+            payload = dict(
+                schema="SPD_SAVED_RESULT_SVG_V1",
+                export_type="SVG",
+                export_path=str(out_path.absolute()),
+                export_sha256=hashlib.sha256(data).hexdigest(),
+                export_size_bytes=len(data),
+                run_id=str(self._run_id or ""),
+                source_candidate_ids=[str(row.get("candidate_id") or "") for row in rows],
+                settings=dict(settings),
+                verification_scope="VISUAL_EXPORT_FROM_SAVED_RESULTS_NOT_STRICT_RN02",
+            )
+            publish_bytes(
+                {
+                    out_path: data,
+                    sidecar: (json.dumps(payload, sort_keys=True, indent=2) + "\n").encode(),
+                }
+            )
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def _render_rows_to_stacked_svg(self, rows: list[dict[str, Any]], settings: dict[str, Any], out_path: Path) -> None:
         panel_spacing = 16
         panel_width = max(1, self._base_viewer_widget.width())
         panel_height = max(1, self._base_viewer_widget.height())

@@ -26,13 +26,14 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 ENSURE_SCRIPT="${SCRIPT_DIR}/ensure_runtime_environment.sh"
+UBUNTU_ENVIRONMENT_YML="${REPO_ROOT}/environment-ubuntu-x86_64.yml"
 LINUX_LAUNCHER_SOURCE="${SCRIPT_DIR}/launch_split_probe_designer_linux.sh"
 ICON_SOURCE_PNG="${REPO_ROOT}/assets/app_icon/split_probe_designer_icon.png"
 
 APP_ID="split-probe-designer"
 APP_DISPLAY_NAME="Split Probe Designer"
 LINUX_LAUNCHER_NAME="launch_split_probe_designer_linux.sh"
-ENV_NAME="split-probe-designer"
+ENV_NAME="split-probe-designer-v2.0.0"
 ASSUME_YES=0
 NON_INTERACTIVE=0
 
@@ -57,7 +58,8 @@ proceed with an UNVALIDATED warning rather than being rejected).
 
   --yes               Passed through to ensure_runtime_environment.sh.
   --non-interactive    Passed through to ensure_runtime_environment.sh.
-  --env-name NAME      Conda environment name (default: split-probe-designer).
+  --env-name NAME      Conda environment name
+                       (default: split-probe-designer-v2.0.0).
 EOF
 }
 
@@ -137,12 +139,17 @@ if [ ! -f "${ENSURE_SCRIPT}" ]; then
   exit 1
 fi
 
+if [ ! -f "${UBUNTU_ENVIRONMENT_YML}" ] || [ -L "${UBUNTU_ENVIRONMENT_YML}" ]; then
+  echo "FAIL: Ubuntu environment definition not found or unsafe: ${UBUNTU_ENVIRONMENT_YML}" >&2
+  exit 1
+fi
+
 # --- Environment setup integration ---------------------------------------
 # [P322 reuse] All create/repair decision logic lives in
 # ensure_runtime_environment.sh / runtime_environment.py, unchanged from
 # the macOS installer's use of the same contract. This installer never
 # assembles its own `conda create`/`conda install` command.
-ENSURE_ARGS=("--env-name" "${ENV_NAME}")
+ENSURE_ARGS=("--env-name" "${ENV_NAME}" "--environment-file" "${UBUNTU_ENVIRONMENT_YML}" "--no-repair-existing")
 if [ "${ASSUME_YES}" -eq 1 ]; then
   ENSURE_ARGS+=("--yes")
 fi
@@ -272,7 +279,57 @@ quote_desktop_exec_arg() {
 # below passes, so a failed/interrupted install never leaves a
 # half-written launcher, desktop entry, or icon set live.
 STAGING_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/split-probe-designer-install.XXXXXX")"
-trap 'rm -rf "${STAGING_ROOT}"' EXIT
+BACKUP_ROOT="${STAGING_ROOT}/previous-install"
+DEPLOYMENT_STARTED=0
+DEPLOYMENT_COMMITTED=0
+
+backup_owned_file() {
+  local destination="$1"
+  local key="$2"
+  if [ -L "${destination}" ]; then
+    echo "FAIL: installer-owned destination is a symlink: ${destination}" >&2
+    return 1
+  fi
+  if [ -e "${destination}" ]; then
+    mkdir -p "${BACKUP_ROOT}/$(dirname "${key}")" || return 1
+    cp -p "${destination}" "${BACKUP_ROOT}/${key}" || return 1
+  fi
+}
+
+restore_owned_file() {
+  local destination="$1"
+  local key="$2"
+  rm -f "${destination}" 2>/dev/null || true
+  if [ -f "${BACKUP_ROOT}/${key}" ]; then
+    mkdir -p "$(dirname "${destination}")" 2>/dev/null || true
+    cp -p "${BACKUP_ROOT}/${key}" "${destination}" 2>/dev/null || \
+      echo "ROLLBACK WARNING: could not restore ${destination}" >&2
+  fi
+}
+
+rollback_deployment() {
+  local size
+  echo "Desktop launcher: rolling back interrupted/failed deployment" >&2
+  restore_owned_file "${LAUNCHER_DIR}/repo_root.txt" "launcher/repo_root.txt"
+  restore_owned_file "${LAUNCHER_DIR}/env_name.txt" "launcher/env_name.txt"
+  restore_owned_file "${LAUNCHER_DIR}/${LINUX_LAUNCHER_NAME}" "launcher/${LINUX_LAUNCHER_NAME}"
+  restore_owned_file "${DESKTOP_FILE}" "desktop/${APP_ID}.desktop"
+  for size in "${ICON_SIZES[@]}"; do
+    restore_owned_file "${ICON_BASE_DIR}/${size}x${size}/apps/${APP_ID}.png" "icons/${size}.png"
+  done
+}
+
+cleanup_install() {
+  local status=$?
+  if [ "${DEPLOYMENT_STARTED}" -eq 1 ] && [ "${DEPLOYMENT_COMMITTED}" -ne 1 ]; then
+    rollback_deployment
+  fi
+  rm -rf "${STAGING_ROOT}"
+  return "${status}"
+}
+
+trap cleanup_install EXIT
+trap 'exit 130' HUP INT TERM
 
 STAGED_LAUNCHER_DIR="${STAGING_ROOT}/launcher"
 STAGED_ICON_DIR="${STAGING_ROOT}/icons"
@@ -282,6 +339,7 @@ mkdir -p "${STAGED_LAUNCHER_DIR}" "${STAGED_ICON_DIR}"
 # reinstall, and avoids shell-quoting hazards from hardcoding a path
 # (possibly containing spaces) directly into the launcher script.
 printf '%s' "${REPO_ROOT}" > "${STAGED_LAUNCHER_DIR}/repo_root.txt"
+printf '%s' "${ENV_NAME}" > "${STAGED_LAUNCHER_DIR}/env_name.txt"
 
 # [P324B/H] The full Linux launcher (conda discovery / environment audit
 # / conda run / logging) is copied into the install dir; the .desktop
@@ -329,6 +387,10 @@ if [ "$(cat "${STAGED_LAUNCHER_DIR}/repo_root.txt")" != "${REPO_ROOT}" ]; then
   SMOKE_OK=0
   SMOKE_REASON="repo_root.txt content mismatch"
 fi
+if [ "$(cat "${STAGED_LAUNCHER_DIR}/env_name.txt")" != "${ENV_NAME}" ]; then
+  SMOKE_OK=0
+  SMOKE_REASON="env_name.txt content mismatch"
+fi
 for size in "${ICON_SIZES[@]}"; do
   if [ ! -s "${STAGED_ICON_DIR}/${size}x${size}/apps/${APP_ID}.png" ]; then
     SMOKE_OK=0
@@ -360,27 +422,52 @@ if [ "${SMOKE_OK}" -ne 1 ]; then
 fi
 
 # --- Place into the real XDG locations -----------------------------------
-mkdir -p "$(dirname "${LAUNCHER_DIR}")" "${DESKTOP_DIR}" "${ICON_BASE_DIR}"
+mkdir -p "$(dirname "${LAUNCHER_DIR}")" "${DESKTOP_DIR}" "${ICON_BASE_DIR}" || { echo "FAIL: cannot create XDG directories" >&2; exit 1; }
 
-# The launcher directory itself is swapped atomically the same way the
-# macOS .app bundle is: build fully off to the side (already done above),
-# then rm -rf the old one and mv the new one into place. There is a brief
-# window where LAUNCHER_DIR does not exist, but it is never observed
-# half-written.
-rm -rf "${LAUNCHER_DIR}"
-mv "${STAGED_LAUNCHER_DIR}" "${LAUNCHER_DIR}"
+# This directory can already contain an application's persistent profile.
+# Replace only the three launcher-owned files; never remove the directory or
+# unrelated contents. Refuse a symlink so installation cannot redirect writes.
+if [ -L "${LAUNCHER_DIR}" ] || { [ -e "${LAUNCHER_DIR}" ] && [ ! -d "${LAUNCHER_DIR}" ]; }; then
+  echo "FAIL: launcher location is not a real directory: ${LAUNCHER_DIR}" >&2
+  exit 1
+fi
+mkdir -p "${LAUNCHER_DIR}" || { echo "FAIL: cannot create launcher directory" >&2; exit 1; }
+
+# Snapshot only installer-owned files. Unrelated files and co-located research
+# profiles are neither copied nor moved. If any later placement fails (or the
+# process receives HUP/INT/TERM), the EXIT trap restores these exact files and
+# removes only newly placed installer-owned files.
+mkdir -p "${BACKUP_ROOT}" || { echo "FAIL: cannot create deployment backup" >&2; exit 1; }
+backup_owned_file "${LAUNCHER_DIR}/repo_root.txt" "launcher/repo_root.txt" || exit 1
+backup_owned_file "${LAUNCHER_DIR}/env_name.txt" "launcher/env_name.txt" || exit 1
+backup_owned_file "${LAUNCHER_DIR}/${LINUX_LAUNCHER_NAME}" "launcher/${LINUX_LAUNCHER_NAME}" || exit 1
+backup_owned_file "${DESKTOP_FILE}" "desktop/${APP_ID}.desktop" || exit 1
+for size in "${ICON_SIZES[@]}"; do
+  backup_owned_file "${ICON_BASE_DIR}/${size}x${size}/apps/${APP_ID}.png" "icons/${size}.png" || exit 1
+done
+DEPLOYMENT_STARTED=1
+
+for owned_file in repo_root.txt env_name.txt "${LINUX_LAUNCHER_NAME}"; do
+  if [ -L "${LAUNCHER_DIR}/${owned_file}" ]; then
+    echo "FAIL: launcher file is a symlink: ${LAUNCHER_DIR}/${owned_file}" >&2
+    exit 1
+  fi
+  mv -f "${STAGED_LAUNCHER_DIR}/${owned_file}" "${LAUNCHER_DIR}/${owned_file}" || {
+    echo "FAIL: could not install launcher file: ${owned_file}" >&2
+    exit 1
+  }
+done
 
 for size in "${ICON_SIZES[@]}"; do
   dest_dir="${ICON_BASE_DIR}/${size}x${size}/apps"
-  mkdir -p "${dest_dir}"
-  mv -f "${STAGED_ICON_DIR}/${size}x${size}/apps/${APP_ID}.png" "${dest_dir}/${APP_ID}.png"
+  mkdir -p "${dest_dir}" || { echo "FAIL: cannot create icon directory ${dest_dir}" >&2; exit 1; }
+  mv -f "${STAGED_ICON_DIR}/${size}x${size}/apps/${APP_ID}.png" "${dest_dir}/${APP_ID}.png" || { echo "FAIL: cannot install icon ${size}" >&2; exit 1; }
 done
 
-mv -f "${STAGED_DESKTOP_FILE}" "${DESKTOP_FILE}"
-chmod 644 "${DESKTOP_FILE}"
+mv -f "${STAGED_DESKTOP_FILE}" "${DESKTOP_FILE}" || { echo "FAIL: cannot install desktop entry" >&2; exit 1; }
+chmod 644 "${DESKTOP_FILE}" || { echo "FAIL: cannot set desktop entry permissions" >&2; exit 1; }
 
-trap - EXIT
-rm -rf "${STAGING_ROOT}"
+DEPLOYMENT_COMMITTED=1
 
 # [P324F] Re-index caches so the new/updated entry and icon are picked up
 # without requiring logout/relogin -- both are optional tooling; their

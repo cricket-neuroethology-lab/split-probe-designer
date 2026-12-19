@@ -164,6 +164,12 @@ class StaticSafetyTests(unittest.TestCase):
         self.assertIn("CONDA_EXECUTABLE=", code)
         self.assertNotIn("audit_runtime_environment.py\" --env-name", code)
 
+    def test_installer_uses_version_pinned_isolated_environment(self) -> None:
+        text = INSTALL_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('ENV_NAME="split-probe-designer-v2.0.0"', text)
+        self.assertIn("environment-ubuntu-x86_64.yml", text)
+        self.assertIn("--no-repair-existing", text)
+
     def test_desktop_exec_has_no_conda_activate_or_bashrc(self) -> None:
         # [P324I, P324Q-9] Static check on the installer's own Exec=
         # generation template -- it must only ever resolve to the
@@ -405,6 +411,11 @@ class RealInstallTests(unittest.TestCase):
         repo_root_file = self.launcher_dir / "repo_root.txt"
         self.assertTrue(repo_root_file.exists())
         self.assertEqual(repo_root_file.read_text(encoding="utf-8").strip(), str(REPO_ROOT))
+
+    def test_environment_name_config_generated_correctly(self) -> None:
+        env_name_file = self.launcher_dir / "env_name.txt"
+        self.assertTrue(env_name_file.exists())
+        self.assertEqual(env_name_file.read_text(encoding="utf-8").strip(), REAL_ENV_NAME)
 
     def test_launcher_executable(self) -> None:
         # [P324Q-6]

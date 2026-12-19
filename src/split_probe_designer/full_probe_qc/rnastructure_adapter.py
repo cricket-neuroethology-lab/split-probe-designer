@@ -218,48 +218,8 @@ def _ct_to_dot_bracket(ct_path: Path) -> str:
 
 
 def _structure_metrics_from_dot_bracket(dot_bracket: str) -> dict[str, float | int]:
-    structure = str(dot_bracket or "").strip()
-    if not structure:
-        return {
-            "paired_count": 0,
-            "unpaired_count": 0,
-            "paired_fraction": 0.0,
-            "max_stem_bp": 0,
-            "max_loop_nt": 0,
-        }
-
-    length = len(structure)
-    paired_count = sum(1 for ch in structure if ch in "()")
-    unpaired_count = sum(1 for ch in structure if ch == ".")
-    paired_fraction = (paired_count / float(length)) if length > 0 else 0.0
-
-    max_stem_bp = 0
-    current_stem = 0
-    for ch in structure:
-        if ch in "()":
-            current_stem += 1
-            if current_stem > max_stem_bp:
-                max_stem_bp = current_stem
-        else:
-            current_stem = 0
-
-    max_loop_nt = 0
-    current_loop = 0
-    for ch in structure:
-        if ch == ".":
-            current_loop += 1
-            if current_loop > max_loop_nt:
-                max_loop_nt = current_loop
-        else:
-            current_loop = 0
-
-    return {
-        "paired_count": paired_count,
-        "unpaired_count": unpaired_count,
-        "paired_fraction": round(paired_fraction, 6),
-        "max_stem_bp": max_stem_bp,
-        "max_loop_nt": max_loop_nt,
-    }
+    from .structure_metrics import structure_metrics
+    return structure_metrics(dot_bracket)
 
 def _single_alert_level(score_raw: float, config: FullProbeQcConfig) -> str:
     reject_threshold = float(config.get("single_reject_threshold", 8.0))

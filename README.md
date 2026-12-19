@@ -7,7 +7,10 @@ thermodynamic evaluation, reference-genome screening, secondary-structure
 evaluation, non-overlapping probe-pair selection, and reproducible export.
 
 SPD is research software. Computational designs require researcher review and
-experimental validation.
+experimental validation. It designs probes; it does not automate an HCR
+experiment or establish experimental sensitivity or specificity.
+
+![SPD Run Setup](docs/screenshots/spd_run_setup.png)
 
 ## Key features
 
@@ -29,17 +32,18 @@ experimental validation.
   96-well ordering files in XLSX, CSV, or TSV format.
 - Preserve checksummed run records and compressed search evidence.
 
-The companion Probe Plate Layout Designer (PPLD) is operational plate-layout
-software. It does not change SPD candidate generation, scientific screening,
-or selection. PPLD source is maintained separately from the SPD v2.0.0 release
-source.
+The included Probe Plate Layout Designer (PPLD) v0.4.0 is a companion
+application for automatic 96-well plate layout. It does not change SPD
+candidate generation, scientific screening, or selection.
+
+![PPLD Working Layout](docs/screenshots/ppld_main.png)
 
 ## Supported platforms
 
 - Apple Silicon macOS 14 or newer: qualified with Python 3.11 and the
   documented Conda environment.
-- Ubuntu x86_64: native qualification is pending; this release does not claim
-  validated Ubuntu support.
+- Ubuntu x86_64: a thin installer and research-aligned dependency definition
+  are provided. Native Ubuntu execution was not performed for this release.
 - Intel macOS and Windows: not supported.
 
 ## Requirements
@@ -57,9 +61,14 @@ The qualified macOS environment uses Python 3.11, PyQt5 5.15, Bowtie2 2.5.5,
 BLAST+ 2.16.0, Primer3 2.6.1, primer3-py 2.3.0, ViennaRNA 2.7.2, and openpyxl
 3.1.5. RNAstructure 6.6 is optional and must be installed separately.
 
+The Ubuntu x86_64 definition pins Python 3.11, PyQt5 5.15, Bowtie2 2.5.5,
+BLAST+ 2.17.0, Primer3 2.6.1, primer3-py 2.2.0, ViennaRNA 2.7.2, and openpyxl
+3.1.5. Package availability and solver compatibility were checked, but the
+environment was not executed on an Ubuntu host for this release.
+
 ## Installation
 
-For the release source archive:
+For the release source archive on Apple Silicon macOS:
 
 ```bash
 tar -xzf split-probe-designer-2.0.0-source-<commit>.tar.gz
@@ -79,6 +88,11 @@ conda activate split-probe-designer
 python3 scripts/launch_app.py
 ```
 
+PPLD uses a separate Python environment because its approved v0.4.0 source
+uses PyQt6 while SPD v2.0.0 uses PyQt5. See the
+[Installation Guide](docs/INSTALLATION.md) for macOS, Ubuntu,
+updating, uninstalling, and user-data preservation.
+
 ## Quick start
 
 1. Open **Assets / Settings** and verify the external tools.
@@ -96,10 +110,13 @@ change the in-progress or saved result.
 
 ## Headless workflow
 
-The supported CLI accepts a prepared JSON request:
+The supported CLI accepts a qualified JSON request and explicit execution
+paths:
 
 ```bash
-split-probe-headless request.json
+split-probe-headless --request request.json \
+  --workspace /absolute/new/attempt-workspace \
+  --attempt-id example-001
 ```
 
 GUI and headless preparation use the same adaptor-resolution, scientific
@@ -115,10 +132,13 @@ sidecars, SVG views, Plate CSV/XLSX/TSV files, and export manifests.
 
 ## Documentation
 
-- [User Manual](docs/user_manual.md)
-- [Environment Setup](docs/environment_setup.md)
-- [Scientific Algorithm](docs/algorithm_description_for_experimental_researchers.md)
-- [Genomic Reference Screening](docs/f5_returned_hsp_screening.md)
+- [Installation Guide](docs/INSTALLATION.md)
+- [SPD User Manual](docs/user_manual.md)
+- [PPLD User Manual](components/ppld/docs/USER_MANUAL.md)
+- [CLI Reference](docs/CLI_REFERENCE.md)
+- [Scientific Design Guide](docs/SCIENTIFIC_DESIGN_GUIDE.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [Examples](examples/README.md)
 - [Changelog](CHANGELOG.md)
 
 ## Known limitations
@@ -126,8 +146,9 @@ sidecars, SVG views, Plate CSV/XLSX/TSV files, and export manifests.
 Specificity screening is a staged computational process and is not proof of
 exhaustive off-target exclusion. Results depend on the selected reference,
 indexes, external-tool versions, settings, and input sequences. RNAstructure
-is optional and must be configured separately. Native Ubuntu qualification is
-pending. SPD does not predict experimental assay success.
+is optional and must be configured separately. The Ubuntu dependency set was
+not natively executed for this release. SPD does not predict experimental
+assay success.
 
 ## License
 
@@ -141,9 +162,8 @@ MIT permissions remain valid as described in `LICENSE_SCOPE.md`.
 
 ## Citation
 
-No formal article citation or DOI is currently supplied. Cite “Split Probe
-Designer”, version 2.0.0, Takayuki Watanabe, the repository URL, and the exact
-release tag or commit used. Do not cite an unissued DOI.
+No article DOI is currently supplied. Use [CITATION.cff](CITATION.cff), include
+the exact release tag or commit used, and do not cite an unissued DOI.
 
 ## Contact
 

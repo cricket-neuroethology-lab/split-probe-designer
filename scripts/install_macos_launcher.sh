@@ -505,9 +505,43 @@ if [ "${SMOKE_OK}" -ne 1 ]; then
   exit 1
 fi
 
-# --- Swap into place -----------------------------------------------------
-rm -rf "${APP_BUNDLE}"
-mv "${STAGING_DIR}/${APP_NAME}.app" "${APP_BUNDLE}"
+# --- Swap into place with rollback --------------------------------------
+# Treat an existing bundle as installer-owned only when its identifier
+# matches.  Preserve it beside the destination until the new bundle is in
+# place; an interrupted/failed move restores the previous working install.
+if [ -e "${APP_BUNDLE}" ] && { [ ! -f "${APP_BUNDLE}/Contents/Info.plist" ] || ! grep -q "${BUNDLE_IDENTIFIER}" "${APP_BUNDLE}/Contents/Info.plist"; }; then
+  echo "Application bundle: FAILED (existing destination is not an owned ${APP_NAME} bundle)" >&2
+  exit 1
+fi
+
+ROLLBACK_BUNDLE="${INSTALL_DIR}/.${APP_NAME}.rollback.$$"
+if [ -e "${ROLLBACK_BUNDLE}" ]; then
+  echo "Application bundle: FAILED (rollback path already exists: ${ROLLBACK_BUNDLE})" >&2
+  exit 1
+fi
+
+restore_previous_bundle() {
+  if [ -d "${ROLLBACK_BUNDLE}" ] && [ ! -e "${APP_BUNDLE}" ]; then
+    mv "${ROLLBACK_BUNDLE}" "${APP_BUNDLE}" 2>/dev/null || true
+  fi
+}
+
+if [ -d "${APP_BUNDLE}" ]; then
+  mv "${APP_BUNDLE}" "${ROLLBACK_BUNDLE}" || {
+    echo "Application bundle: FAILED (could not preserve existing bundle)" >&2
+    exit 1
+  }
+fi
+
+if ! mv "${STAGING_DIR}/${APP_NAME}.app" "${APP_BUNDLE}"; then
+  echo "Application bundle: FAILED (deployment failed; restoring previous bundle)" >&2
+  restore_previous_bundle
+  exit 1
+fi
+
+if [ -d "${ROLLBACK_BUNDLE}" ]; then
+  rm -rf "${ROLLBACK_BUNDLE}"
+fi
 trap - EXIT
 rm -rf "${STAGING_DIR}"
 

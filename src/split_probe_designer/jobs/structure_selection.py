@@ -22,6 +22,77 @@ class StructureSelectionError(ValueError):
     """Indeterminate scientific eligibility; no final selection is permitted."""
 
 
+from contextvars import ContextVar
+_metric_validation_profile = ContextVar('spd_persisted_metric_profile', default='NESTED_BASE_PAIR')
+
+
+def _source_metric_profile(recorded, execution_schema, engine):
+    """Classify only exact code bytes inside an already qualified source digest."""
+    from split_probe_designer.source_identity import verify_qualified_source
+    proof = verify_qualified_source(recorded, execution_schema, 'F6_FINAL_BYTES_V1')
+    if proof.get('status') != 'SOURCE_VERIFIED':
+        raise StructureSelectionError(str(proof.get('status') or 'SOURCE_IDENTITY_UNAVAILABLE'))
+    source = recorded.get('package_digest') or recorded.get('executed_source_digest')
+    if source.get('schema') == 'SPD_EXECUTED_SOURCE_DIGEST_V1':
+        prefix = 'src/split_probe_designer/'
+    elif source.get('schema') == 'SPD_PACKAGE_SOURCE_DIGEST_V3':
+        prefix = ''
+    else:
+        raise StructureSelectionError('Unknown metric source manifest schema')
+    files = {}
+    for row in source['files']:
+        if type(row) is not list or len(row) != 2 or any(type(x) is not str for x in row):
+            raise StructureSelectionError('Ambiguous metric source inventory')
+        if prefix and row[0] in {'pyproject.toml', 'requirements.txt'}:
+            name = row[0]  # V1 also binds these project inputs outside the package.
+        elif row[0].startswith(prefix):
+            name = row[0][len(prefix):]
+        else:
+            raise StructureSelectionError('Ambiguous metric source inventory')
+        if name in files or not name or name.startswith('/') or '..' in Path(name).parts:
+            raise StructureSelectionError('Ambiguous metric source inventory')
+        files[name] = row[1]
+    adapter = {'viennarna':'viennarna_adapter.py', 'rnastructure':'rnastructure_adapter.py'}.get(engine)
+    if adapter is None:
+        raise StructureSelectionError('Unknown metric engine')
+    adapter_hash = files.get('full_probe_qc/' + adapter)
+    shared = files.get('full_probe_qc/structure_metrics.py')
+    historical = {
+        'viennarna': {'a74a7a203e79f15d5deae1675efe73d3a118f1e831006511263b0071692e1ba1'},
+        'rnastructure': {'4491875ffbc4941a7e8575211cf590050c467184bb4dd3214fb7d35e2ae9d6b1',
+                         'af2b06e561a448755955ba4abe3c826b8d30929f89351ae99397e428976de7ff'},
+    }
+    corrected = {
+        'viennarna':'5ea01ecf3b152f00090c9f9438657c211400282019b99474ade084ba28e80c07',
+        'rnastructure':'c6c39b481b3fde390615a666dcdd6fc21203b0f47acf19301d306081101e0bda',
+    }
+    if shared is None and adapter_hash in historical[engine]:
+        return 'LEGACY_PAREN_RUN'
+    if (shared == '5eed2371ed79b199a52db89186ed43765b338f51719f5780ef61616b29492260'
+            and adapter_hash == corrected[engine]):
+        return 'NESTED_BASE_PAIR'
+    raise StructureSelectionError('Unknown/mixed metric source implementation; qualification alone is insufficient')
+
+
+def _persisted_metric_profile(root, run_id, engine):
+    from split_probe_designer.provenance import contained_path, _verify_source_identity_contract
+    payload = json.loads(contained_path(root, 'execution_contract.json').read_text())
+    if payload.get('run_id') != run_id:
+        raise StructureSelectionError('Metric source attempt identity mismatch')
+    proof = _verify_source_identity_contract(root, payload)
+    if proof.get('status') != 'SOURCE_VERIFIED':
+        raise StructureSelectionError(str(proof.get('status') or 'SOURCE_IDENTITY_UNAVAILABLE'))
+    return _source_metric_profile(payload['source_identity'], payload['schema'], engine)
+
+
+def _checked_structure_metrics(structure):
+    from split_probe_designer.full_probe_qc.structure_metrics import structure_metrics
+    metrics = structure_metrics(structure)  # Retain alphabet/balance and every other metric check.
+    if _metric_validation_profile.get() == 'LEGACY_PAREN_RUN':
+        metrics['max_stem_bp'] = max((len(x) for x in re.findall(r'[()]+', structure)), default=0)
+    return metrics
+
+
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
 
@@ -110,7 +181,7 @@ def validate_single(result, sequence, contract):
     if isinstance(result, dict) and result.get('engine') == 'rnastructure':
         return validate_rnastructure_single(result, sequence, contract)
     from split_probe_designer.full_probe_qc.viennarna_adapter import (
-        _parse_dot_bracket_from_stdout, _parse_energy_from_stdout,
+        _parse_single_record,
     )
     if not isinstance(result, dict) or result.get('engine') != 'viennarna':
         raise StructureSelectionError('Missing/unsupported structure evidence')
@@ -137,8 +208,7 @@ def validate_single(result, sequence, contract):
             raise StructureSelectionError('Unbalanced structure')
     if balance or detail.get('structure_dot_bracket') != db:
         raise StructureSelectionError('Unbalanced/inconsistent structure')
-    from split_probe_designer.full_probe_qc.viennarna_adapter import _structure_metrics_from_dot_bracket
-    metrics=_structure_metrics_from_dot_bracket(db)
+    metrics=_checked_structure_metrics(db)
     for field in ('paired_count','unpaired_count','max_stem_bp','max_loop_nt'):
         if type(result.get(field)) is not int or result[field]!=metrics[field]:
             raise StructureSelectionError('Invalid structure integer metric')
@@ -146,7 +216,8 @@ def validate_single(result, sequence, contract):
         raise StructureSelectionError('Invalid structure paired fraction')
     stdout = detail.get('stdout')
     try:
-        parsed_ok = type(stdout) is str and _parse_dot_bracket_from_stdout(stdout) == db and _parse_energy_from_stdout(stdout) == energy
+        parsed_ok = type(stdout) is str and _parse_single_record(
+            stdout, expected_id=result.get('probe_id'), expected_sequence=sequence) == (db, energy)
     except (RuntimeError, ValueError) as exc:
         raise StructureSelectionError('Malformed structure stdout') from exc
     if not parsed_ok:
@@ -213,7 +284,7 @@ def validate_rnastructure_single(result, sequence, contract):
     db = result.get('structure_dot_bracket')
     if db != ct.dot_bracket or detail.get('structure_dot_bracket') != ct.dot_bracket:
         raise StructureSelectionError('RNAstructure CT/dot-bracket reconstruction mismatch')
-    metrics = _structure_metrics_from_dot_bracket(ct.dot_bracket)
+    metrics = _checked_structure_metrics(ct.dot_bracket)
     for field in ('paired_count','unpaired_count','max_stem_bp','max_loop_nt'):
         if type(result.get(field)) is not int or result[field] != metrics[field]:
             raise StructureSelectionError('Invalid RNAstructure structure metric')
@@ -671,12 +742,18 @@ def verify_persisted(root, conn, context, run_id):
     saved_scores = {r['candidate_id']:r for r in conn.execute('SELECT * FROM candidate_score')}
     if set(saved_scores) != set(by_id) or any(saved_scores[cid]['selection_score'] != row['selection_score'] for cid,row in by_id.items()):
         raise StructureSelectionError('Changed cheap scoring/eligible population')
+    metric_profile = _persisted_metric_profile(root, run_id, engine) if engine != 'none' else 'NESTED_BASE_PAIR'
     outcomes = {}
     for record in conn.execute('SELECT * FROM r5_structure_outcome'):
         cid = record['candidate_id'];row = by_id.get(cid)
         if row is None or record['target_id'] != row['target_id'] or record['anchor_id'] != row['anchor_id']:
             raise StructureSelectionError('Orphan/mismatched QC parent')
-        ev = json.loads(record['evidence_json']);validate_pair(ev,row,contract)
+        ev = json.loads(record['evidence_json'])
+        token = _metric_validation_profile.set(metric_profile)
+        try:
+            validate_pair(ev,row,contract)
+        finally:
+            _metric_validation_profile.reset(token)
         if record['outcome'] != ev['outcome']:
             raise StructureSelectionError('QC outcome mismatch')
         outcomes[cid] = ev
@@ -835,10 +912,14 @@ def verify_persisted(root, conn, context, run_id):
     return 'VERIFIED_R5_STRUCTURE_AWARE_UNCAPPED_V1'
 
 
-def validate_export_rows(root, rows, settings):
+def validate_export_rows(root, rows, settings, *, independent=False):
     """New-mode export boundary: verify before bytes are written; legacy is untouched."""
-    from split_probe_designer.provenance import verify_run
-    verification=verify_run(root)
+    if independent:
+        from split_probe_designer.provenance import verify_saved_result
+        verification=verify_saved_result(root)
+    else:
+        from split_probe_designer.provenance import verify_run
+        verification=verify_run(root)
     if verification['run_status']!='completed' or verification['scientific_database']!='VERIFIED_R5_STRUCTURE_AWARE_UNCAPPED_V1':
         raise StructureSelectionError('Incomplete/unqualified R5 run cannot export')
     with sqlite3.connect((root/'run_db.sqlite3').as_uri()+'?mode=ro&immutable=1',uri=True) as conn:

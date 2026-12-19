@@ -39,16 +39,26 @@ PYTHON_BIN="${PYTHON_BIN:-python3}"
 ENV_NAME="split-probe-designer"
 ASSUME_YES=0
 NON_INTERACTIVE=0
+ALLOW_REPAIR_EXISTING=1
 
 usage() {
   cat <<'EOF'
-Usage: ensure_runtime_environment.sh [--env-name NAME] [--yes] [--non-interactive]
+Usage: ensure_runtime_environment.sh [--env-name NAME]
+                                     [--environment-file FILE]
+                                     [--no-repair-existing]
+                                     [--yes] [--non-interactive]
 
 Audits, and -- only with confirmation -- creates or repairs the conda
 runtime environment used by split-probe-designer.
 
   --env-name NAME     Conda environment name to audit/create/repair
                        (default: split-probe-designer).
+  --environment-file FILE
+                       Definition used only to create a missing environment
+                       (default: environment.yml).
+  --no-repair-existing
+                       Never modify an existing environment. Stop if its
+                       read-only audit is not READY.
   --yes                Assume "yes" to any confirmation prompt (needed for
                        non-interactive/installer use together with
                        --non-interactive, or on its own to skip prompts in
@@ -69,6 +79,14 @@ while [ $# -gt 0 ]; do
       ENV_NAME="${2:?--env-name requires a value}"
       shift 2
       ;;
+    --environment-file)
+      ENVIRONMENT_YML="${2:?--environment-file requires a value}"
+      shift 2
+      ;;
+    --no-repair-existing)
+      ALLOW_REPAIR_EXISTING=0
+      shift
+      ;;
     --yes)
       ASSUME_YES=1
       shift
@@ -88,6 +106,11 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+
+if [ ! -f "${ENVIRONMENT_YML}" ] || [ -L "${ENVIRONMENT_YML}" ]; then
+  echo "[ensure_runtime_environment] Invalid environment definition: ${ENVIRONMENT_YML}" >&2
+  exit 64
+fi
 
 confirm() {
   local prompt="$1"
@@ -163,6 +186,10 @@ case "${ENV_STATUS}" in
 
   REPAIR_REQUIRED)
     echo "[ensure_runtime_environment] '${ENV_NAME}' exists but is missing required packages/tools."
+    if [ "${ALLOW_REPAIR_EXISTING}" -ne 1 ]; then
+      echo "[ensure_runtime_environment] Existing-environment repair is disabled; no changes made." >&2
+      exit 1
+    fi
     MISSING_PACKAGES="$("${PYTHON_BIN}" "${AUDIT_SCRIPT}" --env-name "${ENV_NAME}" --print-repair-packages)" || true
     if [ -z "${MISSING_PACKAGES}" ]; then
       echo "[ensure_runtime_environment] REPAIR_REQUIRED, but no known conda package maps to the failing check(s) -- see the detail lines above (this commonly means APP_IMPORT failed, which is a source-tree/PYTHONPATH problem, not something 'conda install' can fix). Not attempting automatic repair; please inspect manually." >&2

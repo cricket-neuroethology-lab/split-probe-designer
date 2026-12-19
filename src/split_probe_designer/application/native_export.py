@@ -5,10 +5,11 @@ Scientific checks and the existing private publication journal remain authoritat
 """
 from __future__ import annotations
 import hashlib,json,sqlite3,logging
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
-from split_probe_designer.db.history_db import get_run_output_dir
+from split_probe_designer.db.history_db import get_run_output_dir, get_run_output_dir_readonly
+from split_probe_designer.db.readonly import ReadonlyDatabaseError, readonly_database
 from split_probe_designer.provenance import ProvenanceError,begin_finalization,file_identity,finalize_run,record_export,verify_run
 
 DEFAULT_NATIVE_SETTINGS=dict(scope='all',include_rank=True,include_candidate_id=True,include_target=True,include_tile=True,include_penalty=True,include_adapter=True)
@@ -20,21 +21,43 @@ class NativeExportService:
         self._run_context=dict(run_context or {})
         self._lookup_output=get_run_output_dir
         self._verify_run=verify_run
+        self._verification_readonly=False
+        self._independent_export=False
 
     @classmethod
     def for_run(cls, root: Path):
         root=Path(root).resolve()
         context=json.loads((root/'run_context.json').read_text())
         service=cls(context['run_id'],context['history_db_path'],context)
-        mapped=get_run_output_dir(service._history_db_path,run_id=service._run_id)
+        service._verification_readonly=True
+        service._lookup_output=get_run_output_dir_readonly
+        try:
+            mapped=service._lookup_output(service._history_db_path,run_id=service._run_id)
+        except (ReadonlyDatabaseError, sqlite3.Error, OSError) as exc:
+            raise ProvenanceError('History/run root binding unavailable: '+str(exc)) from exc
         if not mapped or Path(mapped).resolve()!=root:
             raise ProvenanceError('History/run root binding differs')
         return service
 
+    @contextmanager
+    def _projection_connection(self, run_db_path: Path):
+        if self._verification_readonly:
+            with readonly_database(run_db_path) as connection:
+                yield connection
+        else:
+            with closing(sqlite3.connect(str(run_db_path))) as connection:
+                yield connection
+
+    def verify_saved_result(self):
+        from split_probe_designer.provenance import verify_saved_result
+        output=self._lookup_output(self._history_db_path,run_id=self._run_id)
+        if not output: raise ProvenanceError('Missing persisted scientific run')
+        return verify_saved_result(Path(output))
+
     def selected_rows(self) -> list[dict[str, Any]]:
         output=self._lookup_output(self._history_db_path,run_id=self._run_id)
         if not output: raise ProvenanceError('Missing persisted run')
-        verify_run(Path(output))
+        (self.verify_saved_result() if self._independent_export else verify_run(Path(output)))
         raw=self._read_primer3_rows(self._history_db_path,self._run_id)
         subset=self._read_display_subset_index(self._history_db_path,self._run_id)
         scores,exists=self._read_candidate_scores(self._history_db_path,self._run_id)
@@ -47,7 +70,7 @@ class NativeExportService:
         output=self._lookup_output(self._history_db_path,run_id=self._run_id) if self._history_db_path and self._run_id else ""
         if not output:
             raise ProvenanceError('Public native publication requires a qualified persisted run')
-        proof=verify_run(Path(output))
+        proof=self.verify_saved_result() if self._independent_export else verify_run(Path(output))
         if proof.get('run_status')!='completed' or proof.get('scientific_database')!='VERIFIED_R5_STRUCTURE_AWARE_UNCAPPED_V1':
             raise ProvenanceError('Public native publication requires completed R5 science; historical formatting remains read-only')
         settings=dict(DEFAULT_NATIVE_SETTINGS if settings is None else settings)
@@ -90,9 +113,8 @@ class NativeExportService:
 
         run_db_path = Path(output_dir) / "run_db.sqlite3"
         if run_db_path.exists():
-            connection = sqlite3.connect(str(run_db_path))
-            connection.row_factory = sqlite3.Row
-            try:
+            with self._projection_connection(run_db_path) as connection:
+                connection.row_factory = sqlite3.Row
                 table_row = connection.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='candidate_primer3_eval'"
                 ).fetchone()
@@ -144,8 +166,6 @@ class NativeExportService:
                         decorate_probe_pair_sequences(record)
                         normalized.append(record)
                     return normalized
-            finally:
-                connection.close()
 
         return []
 
@@ -175,9 +195,8 @@ class NativeExportService:
         if not run_db_path.exists():
             return {}, False
 
-        connection = sqlite3.connect(str(run_db_path))
-        connection.row_factory = sqlite3.Row
-        try:
+        with self._projection_connection(run_db_path) as connection:
+            connection.row_factory = sqlite3.Row
             exists = connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='candidate_score'"
             ).fetchone()
@@ -215,8 +234,6 @@ class NativeExportService:
                     record["component_weights"] = {}
                 result[candidate_id] = record
             return result, True
-        finally:
-            connection.close()
 
 
     def _read_display_subset_index(self, history_db_path: str, run_id: str) -> dict[str, dict[str, Any]]:
@@ -228,9 +245,8 @@ class NativeExportService:
         if not run_db_path.exists():
             return {}
 
-        connection = sqlite3.connect(str(run_db_path))
-        connection.row_factory = sqlite3.Row
-        try:
+        with self._projection_connection(run_db_path) as connection:
+            connection.row_factory = sqlite3.Row
             exists = connection.execute(
                 """
                 SELECT 1
@@ -261,8 +277,6 @@ class NativeExportService:
                 for row in rows
                 if str(row["candidate_id"] or "").strip()
             }
-        finally:
-            connection.close()
 
 
     def _coerce_int(self, value: Any) -> int | None:
@@ -562,7 +576,8 @@ class NativeExportService:
         if output and (stored_r5 or enabled(actual_context) or enabled(self._run_context)):
             from split_probe_designer.export._publication import _publish
             return _publish(Path(output), Path(out_file), [r["candidate_id"] for r in rows],
-                            settings, fasta_text, self._register_fasta_export_provenance)
+                            settings, fasta_text, self._register_fasta_export_provenance,
+                            independent=self._independent_export)
         # Historical legacy semantics remain weaker and are not promoted to R5.
         return self._register_fasta_export_provenance(out_file, rows, settings, fasta_text)
 
@@ -834,7 +849,7 @@ class NativeExportService:
         if stored_r5 or enabled(self._run_context):
             if not output:
                 raise ProvenanceError("R5 export requires a qualified persisted run")
-            validate_export_rows(Path(output), rows, settings)
+            validate_export_rows(Path(output), rows, settings, independent=self._independent_export)
         records: list[str] = []
 
         arm_specs = [

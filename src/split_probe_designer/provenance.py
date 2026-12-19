@@ -1261,6 +1261,16 @@ def _verify_run_science(root: Path) -> dict:
             "verification_scope": "manifest-listed bytes plus local source trust anchor; not cryptographic authenticity"}
 
 
+def verify_saved_result(root: Path) -> dict:
+    """Verify retained scientific artifacts without requiring prior exports.
+
+    This verifies the original result bytes, databases, source identity, search
+    evidence, chemistry, and scientific invariants. It neither reruns design nor
+    treats an unrelated missing historical export as a saved-result failure.
+    """
+    return _verify_run_science(Path(root))
+
+
 def verify_run(root: Path) -> dict:
     from split_probe_designer.export._publication import _check_run, _metadata_classification
     try:

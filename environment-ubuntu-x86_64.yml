@@ -1,0 +1,21 @@
+name: split-probe-designer-v2.0.0
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+
+dependencies:
+  - python=3.11
+  - pip
+  - pyqt=5.15
+  - sqlite
+  - openpyxl=3.1.5
+
+  # Scientific dependencies for the Ubuntu compatibility target, pinned
+  # against installation-time solver drift.
+  - bowtie2=2.5.5
+  - blast=2.17.0
+  - primer3=2.6.1
+  - primer3-py=2.2.0
+  - viennarna=2.7.2
+

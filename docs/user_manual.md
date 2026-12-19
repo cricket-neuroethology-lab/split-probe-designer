@@ -44,11 +44,10 @@ command-line converter turns exported FASTA into IDT 96-well ordering files.
 
 ### Platform qualification
 
-The repository includes source launch plus installer scripts for macOS Apple
-Silicon and Ubuntu. Automated source, offscreen GUI, and launcher tests have
-passed. Installed wheel metadata and source identity are qualified for 2.0.0.
-Native qualification is asset- and OS-specific and is stated in the release
-notes; do not treat an unqualified installer as validated. Windows is not
+The repository includes thin installer scripts for macOS Apple Silicon and
+Ubuntu x86_64. The macOS application and launcher were natively qualified.
+The Ubuntu dependency definition was solver-checked, but the environment and
+GUI were not executed on an Ubuntu host for this release. Windows is not
 supported.
 
 ### Requirements
@@ -64,11 +63,13 @@ Prepare:
 5. Write permission for the checkout, export destinations, and the default
    application data directory `~/.split-probe-designer`.
 
-The supplied conda environment provides Python 3.11, PyQt 5.15, SQLite,
-Bowtie2 2.5.5, BLAST+, Primer3 2.6.1, primer3-py 2.3.0, ViennaRNA, and
-openpyxl. RNAstructure is optional and must be supplied separately when that
-structure engine is selected. Follow the external installation and `DATAPATH`
-procedure in [Environment Setup](environment_setup.md#install-rnastructure-for-structure-qc).
+The macOS definition provides Python 3.11, PyQt 5.15, SQLite, Bowtie2 2.5.5,
+BLAST+ 2.16.0, Primer3 2.6.1, primer3-py 2.3.0, ViennaRNA 2.7.2, and openpyxl.
+The Ubuntu x86_64 definition uses BLAST+ 2.17.0 and primer3-py 2.2.0 while
+retaining the other listed scientific versions. RNAstructure is optional and
+must be supplied separately when that structure engine is selected. Follow the
+external installation and `DATAPATH` procedure in
+[Environment Setup](environment_setup.md#install-rnastructure-for-structure-qc).
 
 ### Tool purposes
 
@@ -97,7 +98,7 @@ or verify the exact Git commit when installing from a checkout.
 
 ### 3.2 Create the environment
 
-From the repository root:
+For macOS, from the repository root:
 
 ```bash
 conda env create -f environment.yml
@@ -114,6 +115,15 @@ bash scripts/ensure_runtime_environment.sh
 The helper does not install conda, delete environments, or run a blanket
 environment update. If creation or a known narrow repair is required, it asks
 for confirmation. Review the proposed conda command before accepting it.
+
+For Ubuntu x86_64, use the thin installer. It creates a separate environment
+named `split-probe-designer-v2.0.0` from
+`environment-ubuntu-x86_64.yml` when missing and refuses to modify a
+non-ready existing environment:
+
+```bash
+bash scripts/install_ubuntu_launcher.sh --yes --non-interactive
+```
 
 ### 3.3 Launch from source
 
@@ -149,8 +159,7 @@ a scientific run with missing required tools.
 
 ### 3.5 Optional launchers
 
-These commands first check the environment and may ask before creating or
-repairing it:
+These commands first check the environment and may ask before creating it:
 
 ```bash
 bash scripts/install_macos_launcher.sh
@@ -160,8 +169,8 @@ bash scripts/install_ubuntu_launcher.sh
 The macOS script supports Apple Silicon only and defaults to
 `~/Applications/Split Probe Designer.app`. The Ubuntu script installs the
 desktop entry in the current user's XDG data directories. Neither script uses
-`sudo`. Real native-desktop acceptance remains pending; source launch is the
-fallback if an installed launcher does not start.
+`sudo`. Ubuntu native execution was not performed for this release; source
+launch is the fallback if an installed launcher does not start.
 
 ## 4. Initial Setup
 
@@ -519,8 +528,8 @@ Consult the release notes for native qualification of the exact asset used.
 - Genomic screening is heuristic and conditional on returned alignments/HSPs.
 - There is no exact on-target attribution or self-hit subtraction.
 - Computational rank is not an experimental performance guarantee.
-- Native qualification is specific to the published OS asset; unverified
-  platforms and installers are not claimed as validated.
+- Native qualification is specific to the published OS asset. Ubuntu native
+  execution was not performed for this release.
 - Windows is unsupported.
 - RNAstructure is optional and not supplied by `environment.yml`.
 - Checksums detect byte changes but do not provide authorship authentication.

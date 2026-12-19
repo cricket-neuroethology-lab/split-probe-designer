@@ -32,6 +32,23 @@ ENV_NAME="split-probe-designer"
 # [P324B-1] Resolve this script's own installed location.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# Installed launchers persist the environment selected by the installer.
+# Direct source-checkout execution keeps the historical default above.
+ENV_NAME_CONFIG="${SCRIPT_DIR}/env_name.txt"
+if [ -L "${ENV_NAME_CONFIG}" ]; then
+  echo "Unsafe symlinked environment-name configuration: ${ENV_NAME_CONFIG}" >&2
+  exit 1
+elif [ -f "${ENV_NAME_CONFIG}" ]; then
+  RECORDED_ENV_NAME="$(cat "${ENV_NAME_CONFIG}")"
+  case "${RECORDED_ENV_NAME}" in
+    ""|*[!A-Za-z0-9_.-]*)
+      echo "Invalid environment name in ${ENV_NAME_CONFIG}" >&2
+      exit 1
+      ;;
+    *) ENV_NAME="${RECORDED_ENV_NAME}" ;;
+  esac
+fi
+
 # [P324B-1/P324H] Resolve the repository root. When installed by
 # scripts/install_ubuntu_launcher.sh, repo_root.txt sits next to this
 # script in the installed launcher directory and is canonical. When run

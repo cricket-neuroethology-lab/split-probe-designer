@@ -7,9 +7,9 @@ For first-run asset registration and operation, use the
 ## Qualification Status
 
 The v2.0.0 source, installed package metadata, scientific workflows, and native
-desktop launcher are qualified on Apple Silicon macOS 14 or newer. Ubuntu
-x86_64 dependency acquisition has passed, but native runtime qualification is
-pending. Windows is not supported.
+desktop launcher are qualified on Apple Silicon macOS 14 or newer. The Ubuntu
+x86_64 dependency set is pinned and solver-checked, but was not executed on an
+Ubuntu host for this release. Windows is not supported.
 
 ## Create the Conda Environment
 
@@ -31,6 +31,12 @@ The environment definition supplies:
 - openpyxl 3.1 or later through `requirements.txt`
 
 RNAstructure is optional and is not installed by `environment.yml`.
+
+For Ubuntu x86_64, use `environment-ubuntu-x86_64.yml`. It pins primer3-py
+2.2.0, Primer3 2.6.1, Bowtie2 2.5.5, BLAST+ 2.17.0, ViennaRNA 2.7.2, and
+openpyxl 3.1.5. The Ubuntu installer creates an isolated
+`split-probe-designer-v2.0.0` environment and does not modify an existing
+environment.
 
 ## Install RNAstructure for Structure QC
 
@@ -120,8 +126,8 @@ under the current user's XDG data directories. Both call the environment audit
 first and neither requires `sudo`.
 
 If a launcher fails, activate the environment and use the source launch
-command above. Ubuntu users should not interpret the presence of its launcher
-script as completed native qualification.
+command above. The Ubuntu environment and GUI were not natively executed for
+this release.
 
 ## Public Distribution Safety
 

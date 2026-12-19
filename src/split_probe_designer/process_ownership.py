@@ -6,12 +6,23 @@ KILL. No global process-name matching is used.
 """
 from __future__ import annotations
 import os
+import logging
 from pathlib import Path
 import signal
 import subprocess
 import sys
 import threading
 import time
+
+def _close_owned_pipes(process):
+    """Close Popen-owned streams without hiding the original failure."""
+    for name in ('stdin', 'stdout', 'stderr'):
+        stream = getattr(process, name, None)
+        if stream is not None:
+            try:
+                stream.close()
+            except OSError as error:
+                logging.getLogger(__name__).warning('Failed to close owned process %s: %s', name, error)
 
 def _pidfd_open(pid):
     if hasattr(os, 'pidfd_open'):
@@ -329,8 +340,13 @@ def _run_owned_macos(*popenargs,input=None,capture_output=False,timeout=None,
     try:
         tracker.start()
     except BaseException:
-        process.kill()
-        process.wait(timeout=2)
+        try:
+            process.kill()
+            process.wait(timeout=2)
+        except (OSError, subprocess.TimeoutExpired) as cleanup_error:
+            logging.getLogger(__name__).warning('Owned child cleanup after tracker failure: %s', cleanup_error)
+        finally:
+            _close_owned_pipes(process)
         raise
     try:
         try:
@@ -352,10 +368,13 @@ def _run_owned_macos(*popenargs,input=None,capture_output=False,timeout=None,
             raise subprocess.CalledProcessError(process.returncode,command,output=stdout,stderr=stderr)
         return subprocess.CompletedProcess(command,process.returncode,stdout,stderr)
     finally:
-        if tracker._thread.is_alive():tracker.stop()
-        _terminate_tree_macos(process.pid,include_session=True,
-                              known_identities=tracker.identities)
-        if process.poll() is None:process.wait(timeout=2)
+        try:
+            if tracker._thread.is_alive():tracker.stop()
+            _terminate_tree_macos(process.pid,include_session=True,
+                                  known_identities=tracker.identities)
+            if process.poll() is None:process.wait(timeout=2)
+        finally:
+            _close_owned_pipes(process)
 
 def run_owned(*popenargs, input=None, capture_output=False, timeout=None, check=False, **kwargs):
     """subprocess.run-compatible result/exception with owned-session cleanup."""

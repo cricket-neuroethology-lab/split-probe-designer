@@ -454,9 +454,87 @@
       "source_digest_sha256": "a022becb483b734e27354aebb209acaaae9e36b8fe96edad5f9129f38d5f541c",
       "source_identity_schema": "SPD_SOURCE_IDENTITY_V3",
       "verification_contract": "SPD_V200_DEFINITIVE_REGISTERED_ADAPTOR_V1"
+    },
+    {
+      "assurance": "QUALIFIED_LOCAL_IU03_SOURCE_BYTES_GIT_CLAIMS_INFORMATIONAL",
+      "evidence_schema": "F6_FINAL_BYTES_V1",
+      "execution_contract_schema": "SPD_EXECUTION_CONTRACT_V2",
+      "identity_scheme": "GIT_CHECKOUT",
+      "package_version": "2.0.0",
+      "qualification_status": "QUALIFIED",
+      "release_id": "V210_S1_IU03_READ_ONLY_HISTORY_CHECKOUT",
+      "source_digest_schema": "SPD_PACKAGE_SOURCE_DIGEST_V3",
+      "source_digest_sha256": "4eb4dc1f19067bb3cbfbc26da67e01a7927665d9e659f8a026549c9f404ca3a4",
+      "source_identity_schema": "SPD_SOURCE_IDENTITY_V3",
+      "verification_contract": "SPD_V210_S1_IU03_READ_ONLY_HISTORY_V1"
+    },
+    {
+      "assurance": "QUALIFIED_LOCAL_IU04_SOURCE_BYTES_GIT_CLAIMS_INFORMATIONAL",
+      "evidence_schema": "F6_FINAL_BYTES_V1",
+      "execution_contract_schema": "SPD_EXECUTION_CONTRACT_V2",
+      "identity_scheme": "GIT_CHECKOUT",
+      "package_version": "2.0.0",
+      "qualification_status": "QUALIFIED",
+      "release_id": "V210_S2_IU04_SAVED_RESULT_REEXPORT_CHECKOUT",
+      "source_digest_schema": "SPD_PACKAGE_SOURCE_DIGEST_V3",
+      "source_digest_sha256": "b1463ddfeeaa0d5f5d0094c133c4b87adfb63d6a80e4dee1e99e4c396458fc76",
+      "source_identity_schema": "SPD_SOURCE_IDENTITY_V3",
+      "verification_contract": "SPD_V210_S2_IU04_SAVED_RESULT_REEXPORT_V1"
+    },
+    {
+      "assurance": "QUALIFIED_LOCAL_IU05_SOURCE_BYTES_GIT_CLAIMS_INFORMATIONAL",
+      "evidence_schema": "F6_FINAL_BYTES_V1",
+      "execution_contract_schema": "SPD_EXECUTION_CONTRACT_V2",
+      "identity_scheme": "GIT_CHECKOUT",
+      "package_version": "2.0.0",
+      "qualification_status": "QUALIFIED",
+      "release_id": "V210_S2_IU05_ATOMIC_CAPTURE_RECOVERY_CHECKOUT",
+      "source_digest_schema": "SPD_PACKAGE_SOURCE_DIGEST_V3",
+      "source_digest_sha256": "32695b1ea6e44050ce4b99175814f784c8c8e9b0eb4284c3654ef1efabd34c51",
+      "source_identity_schema": "SPD_SOURCE_IDENTITY_V3",
+      "verification_contract": "SPD_V210_S2_IU05_ATOMIC_CAPTURE_RECOVERY_V1"
+    },
+    {
+      "assurance": "QUALIFIED_LOCAL_IU06_SOURCE_BYTES_GIT_CLAIMS_INFORMATIONAL",
+      "evidence_schema": "F6_FINAL_BYTES_V1",
+      "execution_contract_schema": "SPD_EXECUTION_CONTRACT_V2",
+      "identity_scheme": "GIT_CHECKOUT",
+      "package_version": "2.0.0",
+      "qualification_status": "QUALIFIED",
+      "release_id": "V210_S2_IU06_MANIFEST_RECEIPT_IDENTITY_CHECKOUT",
+      "source_digest_schema": "SPD_PACKAGE_SOURCE_DIGEST_V3",
+      "source_digest_sha256": "4c7c56abd35999b7243cb2ad5c19679414660b1875594bd841e8d92625783882",
+      "source_identity_schema": "SPD_SOURCE_IDENTITY_V3",
+      "verification_contract": "SPD_V210_S2_IU06_MANIFEST_RECEIPT_IDENTITY_V1"
+    },
+    {
+      "assurance": "QUALIFIED_LOCAL_IU07_SOURCE_BYTES_GIT_CLAIMS_INFORMATIONAL",
+      "evidence_schema": "F6_FINAL_BYTES_V1",
+      "execution_contract_schema": "SPD_EXECUTION_CONTRACT_V2",
+      "identity_scheme": "GIT_CHECKOUT",
+      "package_version": "2.0.0",
+      "qualification_status": "QUALIFIED",
+      "release_id": "V210_S2_IU07_PROCESS_OWNERSHIP_CHECKOUT",
+      "source_digest_schema": "SPD_PACKAGE_SOURCE_DIGEST_V3",
+      "source_digest_sha256": "040edd0bc642d7c9223bce61a3c8b69fd5455a6c3c16b3b697e21d8d79c6e28c",
+      "source_identity_schema": "SPD_SOURCE_IDENTITY_V3",
+      "verification_contract": "SPD_V210_S2_IU07_PROCESS_OWNERSHIP_V1"
+    },
+    {
+      "assurance": "QUALIFIED_LOCAL_RESTORATION_C1_SOURCE_BYTES_GIT_CLAIMS_INFORMATIONAL",
+      "evidence_schema": "F6_FINAL_BYTES_V1",
+      "execution_contract_schema": "SPD_EXECUTION_CONTRACT_V2",
+      "identity_scheme": "GIT_CHECKOUT",
+      "package_version": "2.0.0",
+      "qualification_status": "QUALIFIED",
+      "release_id": "SPD_V200_RESTORATION_R1_C1_CHECKOUT",
+      "source_digest_schema": "SPD_PACKAGE_SOURCE_DIGEST_V3",
+      "source_digest_sha256": "6af8926441b8bf733ce5c2ef6dabb28cfadcddfde23a609ad807885d44a7219c",
+      "source_identity_schema": "SPD_SOURCE_IDENTITY_V3",
+      "verification_contract": "SPD_V200_RESTORATION_R1_C1_SOURCE_ADMISSION_V1"
     }
   ],
-  "generation": 20,
+  "generation": 26,
   "schema": "SPD_QUALIFIED_SOURCE_REGISTRY_V1",
   "trust_boundary": "Locally pinned qualification metadata; consistency and release qualification, not third-party cryptographic authorship."
 }

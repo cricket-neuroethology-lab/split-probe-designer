@@ -5,7 +5,7 @@ adds application publication ownership, durable detection and idempotent replay.
 POSIX owner-only writers are the stated threat model; no process is signalled.
 """
 from __future__ import annotations
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
 import fcntl
 import hashlib
@@ -18,6 +18,7 @@ import uuid
 
 _SCHEMA = 'R5_EXPORT_PUBLICATION_V1'
 _IDENTITY = 'H5_FIX1_PUBLICATION_INTENT_V1'
+_SAVED_RESULT = 'SAVED_SCIENTIFIC_RESULT_NEW_EXPORT_V1'
 _FOLDER = '.export_publication'
 _DECLARATION = '.export_publication_contract.json'
 _owner = ContextVar('private_export_registration_owner', default=None)
@@ -78,6 +79,8 @@ def _journal(root, path):
             or any(type(x) is not str or not x for x in j['ids'])
             or type(j.get('settings')) is not dict):
         _error('invalid/cross-run journal identity')
+    if 'verification_scope' in j and j['verification_scope'] != _SAVED_RESULT:
+        _error('unknown export verification scope')
     dest = Path(j['destination'])
     if not dest.is_absolute() or '..' in dest.parts or dest.name in ('', '.', '..'):
         _error('invalid destination')
@@ -101,6 +104,8 @@ def _expected_marker(root, j):
         intent = {key: j[key] for key in ('id', 'run_id', 'destination', 'parent_identity',
                   'context_sha256', 'sha256', 'ids', 'settings', 'stage',
                   'archive_preexisted', 'historical_traces')}
+        if 'verification_scope' in j:
+            intent['verification_scope'] = j['verification_scope']
         marker.update(identity_contract=_IDENTITY, intent_sha256=_sha(
             json.dumps(intent, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()))
     return marker
@@ -114,7 +119,7 @@ def _declaration(root):
 def _traces(root):
     db = root / 'run_db.sqlite3'
     if not db.is_file(): return []
-    with sqlite3.connect(db.as_uri() + '?mode=ro&immutable=1', uri=True) as conn:
+    with closing(sqlite3.connect(db.as_uri() + '?mode=ro&immutable=1', uri=True)) as conn, conn:
         conn.row_factory = sqlite3.Row
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='provenance_export_trace'").fetchone(): return []
         return [dict(x) for x in conn.execute("SELECT * FROM provenance_export_trace WHERE export_type='FASTA'")]
@@ -145,7 +150,8 @@ def _receipt(root, j):
     if (p.get('publication_id') != j['id'] or p.get('publication_root') != str(root)
             or p.get('publication_contract') != _SCHEMA
             or p.get('source_candidate_ids_in_export_order') != j['ids']
-            or p.get('settings') != j['settings']):
+            or p.get('settings') != j['settings']
+            or p.get('verification_scope') != j.get('verification_scope')):
         _error('sidecar publication/settings/identity differs')
     rows = [x for x in _traces(root) if x['export_id'] == str(dest)]
     if (len(rows) != 1 or rows[0]['run_id'] != j['run_id']
@@ -158,7 +164,7 @@ def _receipt(root, j):
     archive = root / ('r5_native_export_' + j['sha256'] + '.fa')
     if archive.is_symlink() or not archive.is_file() or file_identity(archive) != file_identity(dest):
         _error('committed native archive differs')
-    with sqlite3.connect((root/'run_db.sqlite3').as_uri()+'?mode=ro', uri=True) as conn:
+    with closing(sqlite3.connect((root/'run_db.sqlite3').as_uri()+'?mode=ro', uri=True)) as conn, conn:
         conn.row_factory = sqlite3.Row
         native_bytes(root, conn, dest.read_bytes(), j['ids'], j['settings'], p.get('header_contract'))
         native_bytes(root, conn, archive.read_bytes(), j['ids'], j['settings'], p.get('header_contract'))
@@ -228,6 +234,12 @@ def _check_external(dest):
         _error('external marker belongs to another publication')
     if j['state'] != 'COMMITTED': _error('IDT/source publication incomplete')
     _receipt(root, j)
+    if j.get('verification_scope') == _SAVED_RESULT:
+        from split_probe_designer.provenance import verify_saved_result
+        proof = verify_saved_result(root)
+        if (proof.get('run_status') != 'completed'
+                or proof.get('scientific_database') != 'VERIFIED_R5_STRUCTURE_AWARE_UNCAPPED_V1'):
+            _error('saved scientific run is not qualified')
 
 
 def _active(root):
@@ -247,7 +259,11 @@ def _verification_for_registration(root):
 
 def _publication_fields(root):
     owner = _active(root)
-    return dict(publication_contract=_SCHEMA, publication_id=owner['id'], publication_root=owner['root']) if owner else {}
+    if not owner: return {}
+    fields = dict(publication_contract=_SCHEMA, publication_id=owner['id'], publication_root=owner['root'])
+    if owner.get('verification_scope'):
+        fields['verification_scope'] = owner['verification_scope']
+    return fields
 
 
 @contextmanager
@@ -331,7 +347,8 @@ def _advance(root, path, j, register, recovery, fd):
         _fault('after_final_publication')
     finally: os.close(parent_fd)
     _parent(j)
-    token = _owner.set(dict(root=str(root), id=j['id'], fd=fd))
+    token = _owner.set(dict(root=str(root), id=j['id'], fd=fd,
+                            verification_scope=j.get('verification_scope')))
     try:
         if recovery:
             _fault('during_recovery')
@@ -341,14 +358,14 @@ def _advance(root, path, j, register, recovery, fd):
             if archive.exists() and _sha(archive.read_bytes()) != j['sha256']:
                 if j['archive_preexisted']: _error('prior committed archive changed')
                 from split_probe_designer.jobs.annotation_integrity import native_bytes, HEADER_CONTRACT
-                with sqlite3.connect((root/'run_db.sqlite3').as_uri()+'?mode=ro',uri=True) as conn:
+                with closing(sqlite3.connect((root/'run_db.sqlite3').as_uri()+'?mode=ro',uri=True)) as conn, conn:
                     conn.row_factory=sqlite3.Row
                     native_bytes(root,conn,j['text'].encode(),j['ids'],j['settings'],HEADER_CONTRACT)
                 temporary = root / ('.archive-recovery-' + j['id'])
                 with temporary.open('xb') as stream:
                     stream.write(j['text'].encode());stream.flush();os.fsync(stream.fileno())
                 os.replace(temporary, archive);_sync_dir(root)
-            with sqlite3.connect(root / 'run_db.sqlite3') as conn:
+            with closing(sqlite3.connect(root / 'run_db.sqlite3')) as conn, conn:
                 busy, _, _ = conn.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
                 if busy: _error('recovery checkpoint busy')
             from split_probe_designer.provenance import finalize_run
@@ -375,7 +392,10 @@ def _advance(root, path, j, register, recovery, fd):
         _fault('after_commit_receipt_before_journal')
         j = committed; _save(path,j)
     finally:_owner.reset(token)
-    _check_run(root)
+    if j.get('verification_scope') == _SAVED_RESULT:
+        _receipt(root, j)
+    else:
+        _check_run(root)
     return dest.with_suffix(dest.suffix+'.provenance.json')
 
 
@@ -387,6 +407,8 @@ def _recover(root, register):
     with _lease(root) as fd:
         for path in sorted(folder.glob('*.json')):
             j=_journal(root,path)
+            if j.get('verification_scope') == _SAVED_RESULT and j['state'] != 'COMMITTED':
+                _error('interrupted independent save: preserve its evidence and choose a new path; automatic legacy recovery is not authorized')
             if j['state']=='COMMITTED':
                 _receipt(root,j);_fault('during_repeated_recovery');continue
             sealed = _commit_receipt(root, j)
@@ -407,19 +429,23 @@ def _recover(root, register):
     return result
 
 
-def _publish(root, dest, ids, settings, text, register):
+def _publish(root, dest, ids, settings, text, register, *, independent=False):
     from split_probe_designer.provenance import verify_run
     root=Path(root).resolve();dest=Path(dest).absolute()
     if dest.is_symlink(): _error('destination symlink')
     dest=dest.parent.resolve()/dest.name
     if not ids or not text.strip():
         _error('zero selection is VERIFIED_ZERO_NO_EXPORT, not a published FASTA')
-    _recover(root,register)
-    proof=verify_run(root)
+    if independent:
+        from split_probe_designer.provenance import verify_saved_result
+        proof=verify_saved_result(root)
+    else:
+        _recover(root,register)
+        proof=verify_run(root)
     if proof.get('run_status')!='completed' or proof.get('scientific_database')!='VERIFIED_R5_STRUCTURE_AWARE_UNCAPPED_V1':
         _error('scientific run not qualified for publication')
     with _lease(root) as fd:
-        for path in sorted((root/_FOLDER).glob('*.json')):
+        for path in ([] if independent else sorted((root/_FOLDER).glob('*.json'))):
             j=_journal(root,path)
             if j['destination']==str(dest):
                 if j['state']=='COMMITTED' and j['sha256']==_sha(text.encode()) and j['ids']==ids and j['settings']==settings:
@@ -435,5 +461,7 @@ def _publish(root, dest, ids, settings, text, register):
         j=dict(schema=_SCHEMA,identity_contract=_IDENTITY,id=ident,run_id=_context(root)['run_id'],context_sha256=_sha((root/'run_context.json').read_bytes()),
                destination=str(dest),parent_identity=[info.st_dev,info.st_ino],sha256=sha,text=text,ids=list(ids),settings=dict(settings),
                stage='.spd-export-'+ident+'.stage',stage_inode=None,state='INTENT',archive_preexisted=archive.exists(),historical_traces=historical)
+        if independent:
+            j['verification_scope'] = _SAVED_RESULT
         path=root/_FOLDER/(ident+'.json');_save(path,j,immutable=True)
         return _advance(root,path,j,register,False,fd)

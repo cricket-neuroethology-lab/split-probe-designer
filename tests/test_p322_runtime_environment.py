@@ -360,5 +360,32 @@ class EnvironmentYmlContractTests(unittest.TestCase):
         self.assertIn("-r requirements.txt", self.spec["pip"])
 
 
+class UbuntuEnvironmentYmlContractTests(unittest.TestCase):
+    def setUp(self) -> None:
+        path = environment_yml_path().with_name("environment-ubuntu-x86_64.yml")
+        self.spec = parse_environment_yml(path)
+
+    def test_isolated_public_environment_name(self) -> None:
+        self.assertEqual(self.spec["name"], "split-probe-designer-v2.0.0")
+
+    def test_ubuntu_scientific_versions_are_pinned(self) -> None:
+        deps = self.spec["dependencies"]
+        for expected in (
+            "python=3.11",
+            "pyqt=5.15",
+            "openpyxl=3.1.5",
+            "bowtie2=2.5.5",
+            "blast=2.17.0",
+            "primer3=2.6.1",
+            "primer3-py=2.2.0",
+            "viennarna=2.7.2",
+        ):
+            self.assertIn(expected, deps)
+
+    def test_uses_controlled_channels_and_no_pip_override(self) -> None:
+        self.assertEqual(self.spec["channels"], ["conda-forge", "bioconda", "nodefaults"])
+        self.assertEqual(self.spec["pip"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

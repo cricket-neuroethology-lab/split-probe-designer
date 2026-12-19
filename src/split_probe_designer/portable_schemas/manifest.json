@@ -1,0 +1,1039 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "SPD_PORTABLE_SNAPSHOT"
+    },
+    "version": {
+      "const": "1.0.0"
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "const": "SPD_PORTABLE_SNAPSHOT_PAYLOAD_V1"
+        },
+        "snapshot_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "scope": {
+          "enum": [
+            "FROZEN_RUN_BUNDLE",
+            "DATABASE_DIAGNOSTIC"
+          ]
+        },
+        "requested_assurance": {
+          "enum": [
+            "AUTHENTICATED_CAPTURE",
+            "INTEGRITY_ONLY",
+            "COPY_DIAGNOSTIC"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "original": {
+          "$ref": "#/$defs/original"
+        },
+        "capture": {
+          "$ref": "#/$defs/capture"
+        },
+        "database": {
+          "$ref": "#/$defs/database"
+        },
+        "logical_files": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4096,
+          "items": {
+            "$ref": "#/$defs/file"
+          }
+        },
+        "exclusions": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "shm_excluded": {
+              "const": true
+            },
+            "wal_excluded": {
+              "const": true
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "shm_excluded",
+            "wal_excluded",
+            "reason"
+          ]
+        },
+        "portability_boundary": {
+          "const": "ORIGINAL_IDENTITIES_ARE_ATTESTED_NOT_RECREATED;NO_ORIGINAL_PATH_IO_ON_RECEIVER"
+        }
+      },
+      "required": [
+        "domain",
+        "snapshot_id",
+        "scope",
+        "requested_assurance",
+        "source",
+        "original",
+        "capture",
+        "database",
+        "logical_files",
+        "exclusions",
+        "portability_boundary"
+      ]
+    },
+    "authentication": {
+      "$ref": "#/$defs/authentication"
+    }
+  },
+  "required": [
+    "format",
+    "version",
+    "payload",
+    "authentication"
+  ],
+  "$defs": {
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "logical_path": {
+          "type": "string",
+          "pattern": "^objects/[A-Za-z0-9][A-Za-z0-9._/-]*$",
+          "maxLength": 240
+        },
+        "role": {
+          "enum": [
+            "ORIGINAL_RUN_DB",
+            "DERIVED_DB_SNAPSHOT",
+            "RUN_CONTEXT",
+            "EXECUTION_CONTRACT",
+            "RUN_IDENTITY",
+            "RECEIPT",
+            "PUBLICATION_JOURNAL",
+            "PUBLICATION_MARKER",
+            "PROVENANCE_REVISION",
+            "NATIVE_FASTA",
+            "PLATE_CSV",
+            "EXPORT_MANIFEST",
+            "EXPORT_PROVENANCE",
+            "SOURCE_MANIFEST",
+            "QUALIFIED_REGISTRY",
+            "SOURCE_PIN_BYTES",
+            "CAPTURE_REPORT",
+            "SCIENTIFIC_REPORT",
+            "HISTORY_BINDING_REPORT",
+            "OTHER_RETAINED_ARTIFACT"
+          ]
+        },
+        "file_type": {
+          "const": "REGULAR"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "original_path": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "original_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "transformation": {
+          "enum": [
+            "BYTE_COPY",
+            "SQLITE_BACKUP_DERIVED",
+            "GENERATED_CAPTURE_REPORT"
+          ]
+        }
+      },
+      "required": [
+        "logical_path",
+        "role",
+        "file_type",
+        "size_bytes",
+        "sha256",
+        "original_path",
+        "original_sha256",
+        "transformation"
+      ]
+    },
+    "observed_identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "absolute_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "device": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "inode": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "size_bytes": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "mtime_ns": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "ctime_ns": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "uid": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "gid": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "mode_octal": {
+          "type": "string",
+          "pattern": "^0[0-7]+$"
+        }
+      },
+      "required": [
+        "absolute_path",
+        "device",
+        "inode",
+        "size_bytes",
+        "mtime_ns",
+        "ctime_ns",
+        "uid",
+        "gid",
+        "mode_octal"
+      ]
+    },
+    "bound_destination": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "destination": {
+          "$ref": "#/$defs/observed_identity"
+        },
+        "parent": {
+          "$ref": "#/$defs/observed_identity"
+        },
+        "receipt_logical_path": {
+          "type": "string",
+          "pattern": "^objects/[A-Za-z0-9][A-Za-z0-9._/-]*$",
+          "maxLength": 240
+        }
+      },
+      "required": [
+        "destination",
+        "parent",
+        "receipt_logical_path"
+      ]
+    },
+    "original": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "attempt_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "observed_root": {
+          "$ref": "#/$defs/observed_identity"
+        },
+        "bound_destinations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/bound_destination"
+          },
+          "maxItems": 4096
+        },
+        "receipt_logical_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^objects/[A-Za-z0-9][A-Za-z0-9._/-]*$",
+            "maxLength": 240
+          },
+          "uniqueItems": true,
+          "maxItems": 4096
+        },
+        "run_context_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "execution_contract_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "strict_result_at_capture": {
+          "enum": [
+            "STRICT_ORIGINAL_VERIFIED",
+            "NOT_RUN",
+            "FAILED"
+          ]
+        },
+        "strict_capture_report_path": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^objects/[A-Za-z0-9][A-Za-z0-9._/-]*$",
+              "maxLength": 240
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "original_identity_attestation": {
+          "enum": [
+            "TRUSTED_CAPTURE_OBSERVATION",
+            "NO_ORIGINAL_ATTESTATION"
+          ]
+        },
+        "historical_preservation_claim": {
+          "enum": [
+            "FAIL_INHERITED",
+            "NO_HISTORICAL_EXCEPTION_CLAIM"
+          ]
+        },
+        "history_binding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/history_binding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "run_id",
+        "attempt_id",
+        "observed_root",
+        "bound_destinations",
+        "receipt_logical_paths",
+        "run_context_sha256",
+        "execution_contract_sha256",
+        "strict_result_at_capture",
+        "strict_capture_report_path",
+        "original_identity_attestation",
+        "historical_preservation_claim",
+        "history_binding"
+      ]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "digest_schema": {
+          "const": "SPD_PACKAGE_SOURCE_DIGEST_V3"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "digest_file_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "identity_scheme": {
+          "enum": [
+            "GIT_CHECKOUT",
+            "INSTALLED_PACKAGE"
+          ]
+        },
+        "package_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "source_manifest_path": {
+          "type": "string",
+          "pattern": "^objects/[A-Za-z0-9][A-Za-z0-9._/-]*$",
+          "maxLength": 240
+        },
+        "qualified_registry_generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "qualified_registry_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "qualified_pin_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "registry_logical_path": {
+          "type": "string",
+          "pattern": "^objects/[A-Za-z0-9][A-Za-z0-9._/-]*$",
+          "maxLength": 240
+        },
+        "pin_logical_path": {
+          "type": "string",
+          "pattern": "^objects/[A-Za-z0-9][A-Za-z0-9._/-]*$",
+          "maxLength": 240
+        },
+        "qualification_assurance": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "execution_contract_schema": {
+          "const": "SPD_EXECUTION_CONTRACT_V2"
+        },
+        "evidence_schema": {
+          "const": "F6_FINAL_BYTES_V1"
+        },
+        "verification_contract": {
+          "const": "SPD_V210_S2_IU06_MANIFEST_RECEIPT_IDENTITY_V1"
+        }
+      },
+      "required": [
+        "digest_schema",
+        "sha256",
+        "digest_file_count",
+        "identity_scheme",
+        "package_version",
+        "source_manifest_path",
+        "qualified_registry_generation",
+        "qualified_registry_sha256",
+        "qualified_pin_sha256",
+        "registry_logical_path",
+        "pin_logical_path",
+        "qualification_assurance",
+        "execution_contract_schema",
+        "evidence_schema",
+        "verification_contract"
+      ]
+    },
+    "capture": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "started_utc": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,9})?Z$"
+        },
+        "completed_utc": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,9})?Z$"
+        },
+        "capture_authorization_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "authority_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "operator_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "trust_policy_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "authentication_profile": {
+          "enum": [
+            "NONE",
+            "OWNER_PINNED_CATALOG_V1",
+            "ED25519_WITH_CATALOG_V1"
+          ]
+        },
+        "capture_sequence": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nonce_hex": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "application_epoch": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "writer_state": {
+          "enum": [
+            "QUIESCENT_LOCKED",
+            "ACTIVE_DB_ONLY",
+            "UNKNOWN"
+          ]
+        },
+        "bundle_coherence": {
+          "enum": [
+            "PROVEN_SINGLE_EPOCH",
+            "DATABASE_ONLY"
+          ]
+        },
+        "freeze_report_path": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^objects/[A-Za-z0-9][A-Za-z0-9._/-]*$",
+              "maxLength": 240
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "creation_tool_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "creation_tool_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "creation_tool_source_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "host_platform": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "sqlite_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "expires_utc": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,9})?Z$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "started_utc",
+        "completed_utc",
+        "capture_authorization_id",
+        "authority_id",
+        "operator_id",
+        "trust_policy_id",
+        "authentication_profile",
+        "capture_sequence",
+        "nonce_hex",
+        "application_epoch",
+        "writer_state",
+        "bundle_coherence",
+        "freeze_report_path",
+        "creation_tool_name",
+        "creation_tool_version",
+        "creation_tool_source_sha256",
+        "host_platform",
+        "sqlite_version",
+        "expires_utc"
+      ]
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "logical_path": {
+          "type": "string",
+          "pattern": "^objects/[A-Za-z0-9][A-Za-z0-9._/-]*$",
+          "maxLength": 240
+        },
+        "original_db_logical_path": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^objects/[A-Za-z0-9][A-Za-z0-9._/-]*$",
+              "maxLength": 240
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_journal_mode": {
+          "enum": [
+            "WAL",
+            "DELETE",
+            "OTHER"
+          ]
+        },
+        "source_wal_state": {
+          "enum": [
+            "EMPTY",
+            "ABSENT",
+            "COMMITTED_WAL_PRESENT",
+            "UNKNOWN"
+          ]
+        },
+        "source_wal_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "consistency_strategy": {
+          "enum": [
+            "QUIESCENT_CHECKPOINTED_BYTE_COPY",
+            "SQLITE_BACKUP_PINNED_READ_TRANSACTION",
+            "RAW_COPY_DIAGNOSTIC_ONLY"
+          ]
+        },
+        "transport_state": {
+          "const": "STANDALONE_NO_REQUIRED_WAL"
+        },
+        "integrity_check_report_path": {
+          "type": "string",
+          "pattern": "^objects/[A-Za-z0-9][A-Za-z0-9._/-]*$",
+          "maxLength": 240
+        },
+        "domain_validation_report_path": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^objects/[A-Za-z0-9][A-Za-z0-9._/-]*$",
+              "maxLength": 240
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shm_policy": {
+          "const": "EXCLUDED_REBUILDABLE_NONIDENTITY_CACHE"
+        },
+        "wal_policy": {
+          "const": "NO_TRANSPORT_WAL_V1"
+        },
+        "transformation_report_path": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^objects/[A-Za-z0-9][A-Za-z0-9._/-]*$",
+              "maxLength": 240
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "logical_path",
+        "original_db_logical_path",
+        "source_journal_mode",
+        "source_wal_state",
+        "source_wal_sha256",
+        "consistency_strategy",
+        "transport_state",
+        "integrity_check_report_path",
+        "domain_validation_report_path",
+        "shm_policy",
+        "wal_policy",
+        "transformation_report_path"
+      ]
+    },
+    "authentication": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "profile": {
+          "enum": [
+            "NONE",
+            "OWNER_PINNED_CATALOG_V1",
+            "ED25519_WITH_CATALOG_V1"
+          ]
+        },
+        "payload_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "catalog_entry_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "catalog_entry_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "key_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "key_fingerprint_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "signature_base64url": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{86}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "profile",
+        "payload_sha256",
+        "catalog_entry_id",
+        "catalog_entry_sha256",
+        "key_id",
+        "key_fingerprint_sha256",
+        "signature_base64url"
+      ]
+    },
+    "history_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "history_database_original_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "history_database_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "history_run_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "history_record_output_dir": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "history_row_domain_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "capture_binding_report_path": {
+          "type": "string",
+          "pattern": "^objects/[A-Za-z0-9][A-Za-z0-9._/-]*$",
+          "maxLength": 240
+        }
+      },
+      "required": [
+        "history_database_original_path",
+        "history_database_sha256",
+        "history_run_id",
+        "history_record_output_dir",
+        "history_row_domain_sha256",
+        "capture_binding_report_path"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "payload": {
+            "properties": {
+              "requested_assurance": {
+                "const": "AUTHENTICATED_CAPTURE"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "properties": {
+              "scope": {
+                "const": "FROZEN_RUN_BUNDLE"
+              },
+              "original": {
+                "properties": {
+                  "strict_result_at_capture": {
+                    "const": "STRICT_ORIGINAL_VERIFIED"
+                  },
+                  "original_identity_attestation": {
+                    "const": "TRUSTED_CAPTURE_OBSERVATION"
+                  }
+                }
+              },
+              "capture": {
+                "properties": {
+                  "authentication_profile": {
+                    "enum": [
+                      "OWNER_PINNED_CATALOG_V1",
+                      "ED25519_WITH_CATALOG_V1"
+                    ]
+                  },
+                  "writer_state": {
+                    "const": "QUIESCENT_LOCKED"
+                  },
+                  "bundle_coherence": {
+                    "const": "PROVEN_SINGLE_EPOCH"
+                  }
+                }
+              },
+              "database": {
+                "properties": {
+                  "consistency_strategy": {
+                    "const": "QUIESCENT_CHECKPOINTED_BYTE_COPY"
+                  },
+                  "source_wal_state": {
+                    "enum": [
+                      "EMPTY",
+                      "ABSENT"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "authentication": {
+            "properties": {
+              "profile": {
+                "enum": [
+                  "OWNER_PINNED_CATALOG_V1",
+                  "ED25519_WITH_CATALOG_V1"
+                ]
+              },
+              "catalog_entry_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "catalog_entry_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "payload": {
+            "properties": {
+              "capture": {
+                "properties": {
+                  "authentication_profile": {
+                    "const": "NONE"
+                  }
+                }
+              }
+            }
+          },
+          "authentication": {
+            "properties": {
+              "profile": {
+                "const": "NONE"
+              },
+              "catalog_entry_id": {
+                "type": "null"
+              },
+              "catalog_entry_sha256": {
+                "type": "null"
+              },
+              "key_id": {
+                "type": "null"
+              },
+              "key_fingerprint_sha256": {
+                "type": "null"
+              },
+              "signature_base64url": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "authentication": {
+            "properties": {
+              "profile": {
+                "const": "ED25519_WITH_CATALOG_V1"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "authentication": {
+            "properties": {
+              "key_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "key_fingerprint_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "signature_base64url": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{86}$"
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "authentication": {
+            "properties": {
+              "key_id": {
+                "type": "null"
+              },
+              "key_fingerprint_sha256": {
+                "type": "null"
+              },
+              "signature_base64url": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
+
