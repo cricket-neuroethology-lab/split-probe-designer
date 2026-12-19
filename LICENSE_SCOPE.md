@@ -2,9 +2,9 @@
 
 SPDX application distribution identifier: `GPL-3.0-only`
 
-## SPD v2.0.0 application
+## SPD v2.1.0 application
 
-Split Probe Designer v2.0.0 is distributed under the GNU General Public
+Split Probe Designer v2.1.0 is distributed under the GNU General Public
 License version 3 only. The complete terms are in the top-level `LICENSE`.
 Copyright in the original SPD code is held by Takayuki Watanabe.
 

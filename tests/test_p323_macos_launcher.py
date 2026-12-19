@@ -21,7 +21,7 @@ NATIVE_LAUNCHER_SOURCE = REPO_ROOT / "launcher" / "macos" / "native_launcher.c"
 ICON_ASSET = REPO_ROOT / "assets" / "app_icon" / "split_probe_designer_icon.png"
 ICON_ASSET_SHA256 = "7bde1d94dd226bbb1c0c896998b2d49247d508d33fc81aaac600a68f644c95b5"
 
-REAL_ENV_NAME = "split-probe-designer"
+REAL_ENV_NAME = "split-probe-designer-v2.1.0"
 NONEXISTENT_ENV_NAME = "split-probe-designer-p323-does-not-exist"
 
 SHELL_SCRIPTS = [INSTALL_SCRIPT, UNINSTALL_SCRIPT, LAUNCHER_SCRIPT, ENSURE_SCRIPT]
@@ -220,7 +220,7 @@ class LauncherRepoMovedTests(unittest.TestCase):
 
 @unittest.skipUnless(os.uname().sysname == "Darwin", "macOS-only launcher/installer scripts")
 class RealInstallTests(unittest.TestCase):
-    """Uses the real, already-validated 'split-probe-designer' conda
+    """Uses the real, already-validated 'split-probe-designer-v2.1.0' conda
     environment (READY -- confirmed by P322's own real-env audit), so
     ensure_runtime_environment.sh resolves immediately without creating
     or modifying anything. Installs to an isolated temp --install-dir

@@ -102,10 +102,10 @@ For macOS, from the repository root:
 
 ```bash
 conda env create -f environment.yml
-conda activate split-probe-designer
+conda activate split-probe-designer-v2.1.0
 ```
 
-The environment name in `environment.yml` is `split-probe-designer`. To check
+The environment name in `environment.yml` is `split-probe-designer-v2.1.0`. To check
 an existing environment before launching, run:
 
 ```bash
@@ -128,7 +128,7 @@ bash scripts/install_ubuntu_launcher.sh --yes --non-interactive
 ### 3.3 Launch from source
 
 ```bash
-conda activate split-probe-designer
+conda activate split-probe-designer-v2.1.0
 python3 scripts/launch_app.py
 ```
 

@@ -47,7 +47,7 @@ BUNDLE_IDENTIFIER="org.cricketneuroethology.split-probe-designer"
 # the established lab-wide prefix is reused rather than inventing a new
 # one (see docs/macos_launcher_installer_P323.md).
 BUNDLE_VERSION="2.1.0"
-ENV_NAME="split-probe-designer"
+ENV_NAME="split-probe-designer-v2.1.0"
 INSTALL_DIR="${HOME}/Applications"
 ASSUME_YES=0
 NON_INTERACTIVE=0
@@ -69,7 +69,7 @@ chosen --install-dir (default: ~/Applications). Only supports arm64
 
   --yes               Passed through to ensure_runtime_environment.sh.
   --non-interactive    Passed through to ensure_runtime_environment.sh.
-  --env-name NAME      Conda environment name (default: split-probe-designer).
+  --env-name NAME      Conda environment name (default: split-probe-designer-v2.1.0).
   --install-dir DIR    Install parent directory (default: ~/Applications).
   --isolation-root DIR Build a test-only bundle whose writable state is
                        confined to an existing absolute directory outside

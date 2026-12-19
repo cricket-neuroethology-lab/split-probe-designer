@@ -2216,7 +2216,7 @@ def get_environment_config(db_path: str | Path, config_name: str = "default") ->
         "config_name": config_name,
         "resolution_mode": "conda_env",
         "conda_executable_path": "",
-        "conda_env_name": "split-probe-designer",
+        "conda_env_name": "split-probe-designer-v2.1.0",
         "env_python_path": "",
         "auto_detect_on_startup": 1,
         "last_test_status": "",

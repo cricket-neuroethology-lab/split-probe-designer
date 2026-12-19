@@ -36,7 +36,7 @@ ENVIRONMENT_YML="${REPO_ROOT}/environment.yml"
 AUDIT_SCRIPT="${SCRIPT_DIR}/audit_runtime_environment.py"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 
-ENV_NAME="split-probe-designer"
+ENV_NAME="split-probe-designer-v2.1.0"
 ASSUME_YES=0
 NON_INTERACTIVE=0
 ALLOW_REPAIR_EXISTING=1
@@ -52,7 +52,7 @@ Audits, and -- only with confirmation -- creates or repairs the conda
 runtime environment used by split-probe-designer.
 
   --env-name NAME     Conda environment name to audit/create/repair
-                       (default: split-probe-designer).
+                       (default: split-probe-designer-v2.1.0).
   --environment-file FILE
                        Definition used only to create a missing environment
                        (default: environment.yml).

@@ -1,4 +1,4 @@
-name: split-probe-designer
+name: split-probe-designer-v2.1.0
 channels:
   - conda-forge
   - bioconda

@@ -8,5 +8,5 @@ Designer. The applications remain independent:
 
 SPD and PPLD use PyQt6 environments while retaining independent application
 identities, dependency definitions, and history stores. No PPLD installer or
-combined binary distribution is included
-in the SPD v2.0.0 release.
+combined binary distribution is included in the SPD v2.1.0 source
+distribution.

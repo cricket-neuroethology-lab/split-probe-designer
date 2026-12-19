@@ -33,7 +33,7 @@ cd split-probe-designer-2.1.0
 bash scripts/install_macos_launcher.sh
 ```
 
-The installer prepares or checks the `split-probe-designer` environment and
+The installer prepares or checks the `split-probe-designer-v2.1.0` environment and
 creates `~/Applications/Split Probe Designer.app`. It does not use `sudo`.
 
 ## macOS — PPLD

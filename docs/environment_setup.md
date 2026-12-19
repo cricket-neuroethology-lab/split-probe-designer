@@ -17,7 +17,7 @@ From the repository root:
 
 ```bash
 conda env create -f environment.yml
-conda activate split-probe-designer
+conda activate split-probe-designer-v2.1.0
 ```
 
 The environment definition supplies:
@@ -91,7 +91,7 @@ options.
 ## Launch from Source
 
 ```bash
-conda activate split-probe-designer
+conda activate split-probe-designer-v2.1.0
 python3 scripts/launch_app.py
 ```
 

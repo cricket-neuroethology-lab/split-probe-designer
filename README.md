@@ -76,7 +76,7 @@ cd split-probe-designer-2.1.0
 bash scripts/install_macos_launcher.sh
 ```
 
-The thin installer verifies or creates the `split-probe-designer` Conda
+The thin installer verifies or creates the `split-probe-designer-v2.1.0` Conda
 environment and then creates `~/Applications/Split Probe Designer.app`. It does
 not install Conda and does not require administrator privileges.
 
@@ -84,7 +84,7 @@ For a manual source installation:
 
 ```bash
 conda env create -f environment.yml
-conda activate split-probe-designer
+conda activate split-probe-designer-v2.1.0
 python3 scripts/launch_app.py
 ```
 

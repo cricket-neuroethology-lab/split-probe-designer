@@ -25,7 +25,7 @@ set -u
 # fatal shell error (see the guarded invocation near the bottom).
 
 LAUNCHER_VERSION="1"
-ENV_NAME="split-probe-designer"
+ENV_NAME="split-probe-designer-v2.1.0"
 
 # [P323B-1] Resolve this script's own installed location.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -1,7 +1,7 @@
 """[P322] Canonical conda runtime environment audit/repair-planning logic.
 
 This module is the single source of truth for deciding whether the
-`split-probe-designer` conda environment is usable by an OS-native
+`split-probe-designer-v2.1.0` conda environment is usable by an OS-native
 launcher, and for planning (not blindly executing) repairs. It is
 intentionally pure Python / subprocess-based so it can be unit tested
 without a real conda installation, and so shell wrapper scripts
@@ -59,7 +59,7 @@ EXIT_CODES: dict[str, int] = {
 }
 # [P322E] end
 
-CANONICAL_ENV_NAME = "split-probe-designer"
+CANONICAL_ENV_NAME = "split-probe-designer-v2.1.0"
 SUPPORTED_PYTHON_MINOR = (3, 11)
 
 CHECK_STATUS_PASS = "PASS"
