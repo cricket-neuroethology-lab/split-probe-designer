@@ -46,9 +46,10 @@ command-line converter turns exported FASTA into IDT 96-well ordering files.
 
 The repository includes source launch plus installer scripts for macOS Apple
 Silicon and Ubuntu. Automated source, offscreen GUI, and launcher tests have
-passed. Real native-desktop acceptance on macOS and Ubuntu, and installed
-package metadata checks, are still pending. Treat launcher installation as
-prerelease functionality. Windows is not supported.
+passed. Installed wheel metadata and source identity are qualified for 2.0.0.
+Native qualification is asset- and OS-specific and is stated in the release
+notes; do not treat an unqualified installer as validated. Windows is not
+supported.
 
 ### Requirements
 
@@ -91,8 +92,8 @@ git clone https://github.com/cricket-neuroethology-lab/split-probe-designer.git
 cd split-probe-designer
 ```
 
-No published v2.0.0-rc1 archive, installer, tag, URL, or checksum is assumed by
-these instructions.
+Use the immutable v2.0.0 source archive and checksum published by the project,
+or verify the exact Git commit when installing from a checkout.
 
 ### 3.2 Create the environment
 
@@ -511,15 +512,15 @@ Changing storage settings does not move old data automatically.
 Activate the conda environment and run `python3 scripts/launch_app.py` from the
 repository root. On macOS, the installer supports only `arm64`. On Ubuntu,
 verify the current user's XDG data directory and environment registration.
-Native desktop acceptance is still pending for this prerelease.
+Consult the release notes for native qualification of the exact asset used.
 
 ## 11. Limitations, Citation, and Support
 
 - Genomic screening is heuristic and conditional on returned alignments/HSPs.
 - There is no exact on-target attribution or self-hit subtraction.
 - Computational rank is not an experimental performance guarantee.
-- Real native-desktop acceptance and installed-package metadata checks are
-  deferred until after prerelease publication.
+- Native qualification is specific to the published OS asset; unverified
+  platforms and installers are not claimed as validated.
 - Windows is unsupported.
 - RNAstructure is optional and not supplied by `environment.yml`.
 - Checksums detect byte changes but do not provide authorship authentication.
@@ -528,5 +529,8 @@ No formal citation record is supplied yet. Cite Split Probe Designer, version
 2.0.0, the authorship supplied with the distribution, and the exact Git commit
 used.
 
-The software is distributed under the [MIT License](../LICENSE). Report issues
-through the repository's GitHub issue tracker.
+The SPD v2.0.0 application distribution is licensed under
+[GPL-3.0-only](../LICENSE). Existing MIT permission is retained in
+[`LICENSES/MIT.txt`](../LICENSES/MIT.txt), and third-party components keep
+their own licenses. Report issues through the repository's GitHub issue
+tracker.

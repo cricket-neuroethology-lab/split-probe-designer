@@ -1,0 +1,13 @@
+component	declared_version	validated_version	build	channel_or_source	platform	acquisition	bundled_in_spd	license	status
+Python	3.11	3.11.15	h4f1bc5c_0	conda runtime	macOS arm64	user environment	no	PSF	validated
+PyQt5	>=5.15	5.15.11	pypi_0	PyPI	macOS arm64	user environment	no	GPLv3 or commercial	validated
+Qt5	transitive	5.15.18	pypi_0	PyPI via PyQt5-Qt5	macOS arm64	user environment	no	LGPLv3/GPLv3/commercial module-specific	validated
+openpyxl	>=3.1	3.1.5	pypi_0	PyPI	macOS arm64	user environment	no	MIT	validated
+Bowtie2	2.5.5	2.5.5	h9e91881_0	Bioconda	macOS arm64	user Conda environment	no	GPLv3	validated
+BLAST+	unpinned	2.16.0	hb260f6e_5	Bioconda	macOS arm64	user Conda environment	no	Public domain (NCBI notice)	validated; declaration intentionally unpinned
+Primer3	2.6.1	2.6.1	pl5321haef7865_7	Bioconda	macOS arm64	user Conda environment	no	GPL-2.0-or-later	validated
+primer3-py	2.3.0 in environment; >=2.3,<3 package metadata	2.3.0	pypi_0	PyPI	macOS arm64	user environment	no	GPL-2.0-or-later source headers; metadata caveat	validated and retained
+ViennaRNA	unpinned	2.7.2	py311pl5321he2d89e8_1	Bioconda	macOS arm64	user Conda environment	no	Upstream custom license	validated; declaration unpinned
+RNAstructure	optional external	6.6 qualification target	n/a	Upstream RNAstructure	external path	user separate installation	no	GPL version 2	optional; not used in manuscript analyses
+SPD dependencies	per environment.yml	pending exact build capture	pending	Conda/PyPI	Ubuntu	user environment	no	per component	OS-specific final qualification pending
+PPLD	excluded	n/a	n/a	n/a	all	not acquired by SPD v2.0.0	not bundled	separate project	out of release scope

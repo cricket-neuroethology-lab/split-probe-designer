@@ -3,7 +3,7 @@
 This file records user-visible changes. Historical entries describe the
 behavior of their release period and are not instructions for new runs.
 
-## 2.0.0 - Prerelease Candidate
+## 2.0.0
 
 ### User workflow
 
@@ -51,7 +51,7 @@ behavior of their release period and are not instructions for new runs.
 
 ### Documentation
 
-- Replaced the provisional README with a concise prerelease entry point.
+- Replaced the provisional README with a concise public-release entry point.
 - Added a complete operational user manual and corrected environment and
   genomic-screening guidance.
 
