@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from PyQt5.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication
 from split_probe_designer.db.asset_db import (
     initialize_asset_db, get_design_run_defaults, get_default_design_parameter_sections,
     create_design_parameter_preset, get_design_parameter_preset, update_design_parameter_preset,

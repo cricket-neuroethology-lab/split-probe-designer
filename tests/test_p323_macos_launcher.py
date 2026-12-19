@@ -64,6 +64,11 @@ def _isolated_home_env(home_dir: Path) -> dict[str, str]:
     state."""
     env = dict(os.environ)
     env["HOME"] = str(home_dir)
+    # The application launcher deliberately refuses inherited qualification
+    # isolation. Keep the launcher subprocess contract independent from the
+    # parent test runner's data-root isolation.
+    env.pop("SPLIT_PROBE_DESIGNER_ISOLATION", None)
+    env.pop("SPLIT_PROBE_DESIGNER_DATA_ROOT", None)
     return env
 
 

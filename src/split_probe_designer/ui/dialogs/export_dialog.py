@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
@@ -148,15 +148,15 @@ class ExportDialog(QDialog):
         preview_layout = QVBoxLayout(preview_group)
         self._preview = QPlainTextEdit(preview_group)
         self._preview.setReadOnly(True)
-        self._preview.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self._preview.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         preview_layout.addWidget(self._preview, 1)
         root.addWidget(preview_group, 1)
 
-        button_box = QDialogButtonBox(QDialogButtonBox.Close, parent=self)
-        self._export_now_button = button_box.addButton("Export", QDialogButtonBox.AcceptRole)
+        button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, parent=self)
+        self._export_now_button = button_box.addButton("Export", QDialogButtonBox.ButtonRole.AcceptRole)
         button_box.accepted.connect(self.accept)
         button_box.rejected.connect(self.reject)
-        button_box.button(QDialogButtonBox.Close).clicked.connect(self.reject)
+        button_box.button(QDialogButtonBox.StandardButton.Close).clicked.connect(self.reject)
         root.addWidget(button_box)
 
         widgets = [

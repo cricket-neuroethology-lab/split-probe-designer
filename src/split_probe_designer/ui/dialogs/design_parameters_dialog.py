@@ -3,14 +3,14 @@ from __future__ import annotations
 from pathlib import Path
 import math
 
-from PyQt5.QtCore import pyqtSignal
+from PyQt6.QtCore import pyqtSignal
 
 from split_probe_designer.scientific_contracts import (
     SCORING_WEIGHTS, SCORING_WEIGHT_MIN, SCORING_WEIGHT_MAX,
     validate_scoring_weight, validate_scoring_weights,
 )
 
-from PyQt5.QtWidgets import (
+from PyQt6.QtWidgets import (
     QAbstractSpinBox,
     QCheckBox,
     QComboBox,
@@ -98,16 +98,16 @@ class ScoringWeightSpinBox(QAbstractSpinBox):
     def stepEnabled(self):
         value = self.value()
         if not math.isfinite(value) or not self.minimum() <= value <= self.maximum():
-            return QAbstractSpinBox.StepNone
-        flags = QAbstractSpinBox.StepNone
+            return QAbstractSpinBox.StepEnabledFlag.StepNone
+        flags = QAbstractSpinBox.StepEnabledFlag.StepNone
         if value < self.maximum():
-            flags |= QAbstractSpinBox.StepUpEnabled
+            flags |= QAbstractSpinBox.StepEnabledFlag.StepUpEnabled
         if value > self.minimum():
-            flags |= QAbstractSpinBox.StepDownEnabled
+            flags |= QAbstractSpinBox.StepEnabledFlag.StepDownEnabled
         return flags
 
     def stepBy(self, steps):
-        if self.stepEnabled() != QAbstractSpinBox.StepNone:
+        if self.stepEnabled() != QAbstractSpinBox.StepEnabledFlag.StepNone:
             self.setValue(max(self.minimum(), min(self.maximum(), self.value() + steps)))
 
 
@@ -147,16 +147,16 @@ class TmValueSpinBox(QAbstractSpinBox):
     def stepEnabled(self):
         value = self.value()
         if not math.isfinite(value) or not self.minimum() <= value <= self.maximum():
-            return QAbstractSpinBox.StepNone
-        flags = QAbstractSpinBox.StepNone
+            return QAbstractSpinBox.StepEnabledFlag.StepNone
+        flags = QAbstractSpinBox.StepEnabledFlag.StepNone
         if value < self.maximum():
-            flags |= QAbstractSpinBox.StepUpEnabled
+            flags |= QAbstractSpinBox.StepEnabledFlag.StepUpEnabled
         if value > self.minimum():
-            flags |= QAbstractSpinBox.StepDownEnabled
+            flags |= QAbstractSpinBox.StepEnabledFlag.StepDownEnabled
         return flags
 
     def stepBy(self, steps):
-        if self.stepEnabled() != QAbstractSpinBox.StepNone:
+        if self.stepEnabled() != QAbstractSpinBox.StepEnabledFlag.StepNone:
             self.setValue(max(self.minimum(), min(self.maximum(), self.value() + steps)))
 
 
@@ -212,11 +212,11 @@ class DesignParametersDialog(QDialog):
         root.addWidget(scroll, 1)
 
         # [P0060b-r4e] begin
-        buttons = QDialogButtonBox(QDialogButtonBox.Apply | QDialogButtonBox.Cancel, parent=self)
-        apply_button = buttons.button(QDialogButtonBox.Apply)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Cancel, parent=self)
+        apply_button = buttons.button(QDialogButtonBox.StandardButton.Apply)
         apply_button.setText("Apply")
         apply_button.clicked.connect(self._apply_and_close)
-        cancel_button = buttons.button(QDialogButtonBox.Cancel)
+        cancel_button = buttons.button(QDialogButtonBox.StandardButton.Cancel)
         cancel_button.clicked.connect(self.reject)
         root.addWidget(buttons, 0)
         # [P0060b-r4e] end
@@ -1270,7 +1270,7 @@ class DesignParametersDialog(QDialog):
             "Delete Design Parameters Preset",
             f"Delete preset '{self.preset_combo.currentText()}'?",
         )
-        if confirm != QMessageBox.Yes:
+        if confirm != QMessageBox.StandardButton.Yes:
             return
         delete_design_parameter_preset(self._db_path, preset_id)
         self._loaded_preset_id = "default"

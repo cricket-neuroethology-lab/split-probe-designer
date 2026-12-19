@@ -3,7 +3,7 @@ from __future__ import annotations
 import sys
 import traceback
 
-from PyQt5.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from split_probe_designer.bootstrap import initialize_runtime_context
 from split_probe_designer.main_window import MainWindow
@@ -34,6 +34,6 @@ def main() -> int:
     window.set_runtime_context(runtime_context)
     window.show()
 
-    return app.exec_()
+    return app.exec()
 # [P0027c] end
 # [P0007] end

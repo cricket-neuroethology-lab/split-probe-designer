@@ -21,7 +21,7 @@ authors = [
 keywords = [
   "bioinformatics",
   "probe-design",
-  "pyqt5",
+  "pyqt6",
   "in-situ-hybridization",
   "hcr"
 ]
@@ -34,7 +34,7 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Bio-Informatics"
 ]
 dependencies = [
-  "PyQt5>=5.15",
+  "PyQt6>=6.11,<7",
   "openpyxl>=3.1",
   "primer3-py==2.3.0"
 ]

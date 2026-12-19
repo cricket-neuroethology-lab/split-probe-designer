@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 # [P0014] begin
-from PyQt5.QtWidgets import (
+from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
@@ -46,7 +46,7 @@ class PasteSequenceDialog(QDialog):
         root_layout.addLayout(form_layout)
 
         self.button_box = QDialogButtonBox(
-            QDialogButtonBox.Ok | QDialogButtonBox.Cancel
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
         self.button_box.accepted.connect(self._accept_dialog)
         self.button_box.rejected.connect(self.reject)

@@ -40,10 +40,10 @@ def _selector_state() -> dict[str, object]:
 
 
 def _qt_app():
-    if find_spec("PyQt5") is None:
-        raise unittest.SkipTest("PyQt5 is not available")
+    if find_spec("PyQt6") is None:
+        raise unittest.SkipTest("PyQt6 is not available")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt5.QtWidgets import QApplication
+    from PyQt6.QtWidgets import QApplication
 
     return QApplication.instance() or QApplication([])
 
@@ -51,7 +51,7 @@ def _qt_app():
 class ResultsTableSortingQtTests(unittest.TestCase):
     def test_results_candidate_numeric_sort_and_checked_metadata_stability(self) -> None:
         self._app = _qt_app()
-        from PyQt5.QtCore import Qt
+        from PyQt6.QtCore import Qt
 
         from split_probe_designer.ui.tabs.results_tab import ResultsTab
 
@@ -94,7 +94,7 @@ class ResultsTableSortingQtTests(unittest.TestCase):
         tab._target_sequence_map = {"T1": "A" * 40}
         tab._annotation_rows_by_target = {}
         tab._populate_table()
-        tab._table.item(0, 0).setCheckState(Qt.Checked)
+        tab._table.item(0, 0).setCheckState(Qt.CheckState.Checked)
 
         tab._sort_results_by_column(2)
 
@@ -103,7 +103,7 @@ class ResultsTableSortingQtTests(unittest.TestCase):
 
     def test_saved_results_numeric_sort_and_checked_row_stability(self) -> None:
         self._app = _qt_app()
-        from PyQt5.QtCore import Qt
+        from PyQt6.QtCore import Qt
 
         from split_probe_designer.ui.tabs.results_tab import SavedRunsDialog
 
@@ -138,7 +138,7 @@ class ResultsTableSortingQtTests(unittest.TestCase):
             self.addCleanup(dialog.close)
             for row in range(dialog._table.rowCount()):
                 if dialog._table.item(row, 1).text() == "RUN_10":
-                    dialog._table.item(row, 0).setCheckState(Qt.Checked)
+                    dialog._table.item(row, 0).setCheckState(Qt.CheckState.Checked)
 
             dialog._sort_by_column(9)
 
@@ -190,7 +190,7 @@ class ResultsTableSortingQtTests(unittest.TestCase):
 
     def test_saved_results_search_coexists_with_sort_and_preserves_checked_state(self) -> None:
         self._app = _qt_app()
-        from PyQt5.QtCore import Qt
+        from PyQt6.QtCore import Qt
 
         from split_probe_designer.ui.tabs.results_tab import SavedRunsDialog
 
@@ -218,7 +218,7 @@ class ResultsTableSortingQtTests(unittest.TestCase):
 
             for row in range(dialog._table.rowCount()):
                 if dialog._table.item(row, 1).text() == "RUN_NOTCH":
-                    dialog._table.item(row, 0).setCheckState(Qt.Checked)
+                    dialog._table.item(row, 0).setCheckState(Qt.CheckState.Checked)
 
             dialog._sort_by_column(1)
             dialog._search_edit.setText("sert")

@@ -25,7 +25,7 @@ from split_probe_designer.external.runtime_environment import (
 
 def _passing_checks() -> list[CheckResult]:
     return [
-        CheckResult("PYQT5", "PASS", "PyQt5 5.15.11"),
+        CheckResult("PYQT6", "PASS", "PyQt6 6.11.0"),
         CheckResult("APP_IMPORT", "PASS", "ok"),
         CheckResult("OPENPYXL", "PASS", "openpyxl 3.1.5"),
         CheckResult("BOWTIE2", "PASS", "ok"),
@@ -49,7 +49,7 @@ class AuditOrchestrationTests(unittest.TestCase):
         ), patch.object(
             rt, "probe_python_version", return_value=python_version
         ), patch.object(
-            rt, "probe_pyqt5", return_value=next(c for c in checks if c.name == "PYQT5")
+            rt, "probe_pyqt6", return_value=next(c for c in checks if c.name == "PYQT6")
         ), patch.object(
             rt, "probe_app_import", return_value=next(c for c in checks if c.name == "APP_IMPORT")
         ), patch.object(
@@ -74,11 +74,11 @@ class AuditOrchestrationTests(unittest.TestCase):
         self.assertEqual(result.env_status, STATUS_READY)
         self.assertEqual(result.exit_code, 0)
 
-    def test_pyqt5_missing_yields_repair_required(self) -> None:
+    def test_pyqt6_missing_yields_repair_required(self) -> None:
         checks = _passing_checks()
         for i, c in enumerate(checks):
-            if c.name == "PYQT5":
-                checks[i] = CheckResult("PYQT5", "MISSING", "PyQt5 import failed.")
+            if c.name == "PYQT6":
+                checks[i] = CheckResult("PYQT6", "MISSING", "PyQt6 import failed.")
         result = self._run_with_mocks(checks=checks)
         self.assertEqual(result.env_status, STATUS_REPAIR_REQUIRED)
         self.assertEqual(result.exit_code, 1)
@@ -175,8 +175,8 @@ class RepairPlanTests(unittest.TestCase):
         )
         packages = repair_packages(result)
         self.assertEqual(packages, ["bowtie2=2.5.5"])
-        # PyQt5 already PASS -- must not be included.
-        self.assertNotIn("pyqt=5.15", packages)
+        # PyQt6 already PASS -- must not be included.
+        self.assertNotIn("pyqt=6.11", packages)
 
     def test_repair_does_not_auto_include_openpyxl(self) -> None:
         # [P326D] Reclassified from P326C's original "existing env repair
@@ -298,7 +298,7 @@ class EnvironmentYmlContractTests(unittest.TestCase):
         deps = self.spec["dependencies"]
         for expected in (
             "python=3.11",
-            "pyqt=5.15",
+            "pyqt=6.11",
             "sqlite",
             "bowtie2=2.5.5",
             "primer3=2.6.1",

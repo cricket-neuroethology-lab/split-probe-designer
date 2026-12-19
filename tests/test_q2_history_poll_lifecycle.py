@@ -10,9 +10,9 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5 import sip
-from PyQt5.QtCore import QCoreApplication, QEvent
-from PyQt5.QtWidgets import QApplication, QMessageBox
+from PyQt6 import sip
+from PyQt6.QtCore import QCoreApplication, QEvent
+from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from split_probe_designer.main_window import MainWindow
 from split_probe_designer.ui.tabs.run_setup_tab import RunSetupTab
@@ -41,7 +41,7 @@ class HistoryPollLifecycleTests(unittest.TestCase):
         if not sip.isdeleted(self.tab):
             self.tab.close()
             self.tab.deleteLater()
-            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     def test_close_stops_timer_and_queued_poll_is_inert(self):
         self.tab.close()
@@ -62,7 +62,7 @@ class HistoryPollLifecycleTests(unittest.TestCase):
     def test_delete_later_destroys_child_timer(self):
         timer = self.tab._status_poll_timer
         self.tab.deleteLater()
-        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         self.assertTrue(sip.isdeleted(self.tab))
         self.assertTrue(sip.isdeleted(timer))
         self.app.processEvents()
@@ -142,18 +142,18 @@ class HistoryPollLifecycleTests(unittest.TestCase):
             self.assertFalse(window._run_setup_tab._status_poll_timer.isActive())
         finally:
             window.deleteLater()
-            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     def test_main_window_cancel_keeps_polling(self):
         window = MainWindow()
         try:
-            with patch.object(window._run_setup_tab, "has_active_design_worker", return_value=True), patch.object(QMessageBox, "exec_", lambda box: box.buttons()[0].click()):
+            with patch.object(window._run_setup_tab, "has_active_design_worker", return_value=True), patch.object(QMessageBox, "exec", lambda box: box.buttons()[0].click()):
                 self.assertFalse(window.close())
                 self.assertTrue(window._run_setup_tab._status_poll_timer.isActive())
         finally:
             window.close()
             window.deleteLater()
-            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     def test_main_window_reopen_resumes_hidden_run_tab_polling(self):
         window = MainWindow()
@@ -166,18 +166,18 @@ class HistoryPollLifecycleTests(unittest.TestCase):
         finally:
             window.close()
             window.deleteLater()
-            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     def test_main_window_stop_worker_then_close_stops_polling(self):
         window = MainWindow()
         try:
-            with patch.object(window._run_setup_tab, "has_active_design_worker", return_value=True), patch.object(window._run_setup_tab, "request_abort_active_design_worker") as abort, patch.object(QMessageBox, "exec_", lambda box: next(b for b in box.buttons() if b.text() == "Stop Run and Close").click()):
+            with patch.object(window._run_setup_tab, "has_active_design_worker", return_value=True), patch.object(window._run_setup_tab, "request_abort_active_design_worker") as abort, patch.object(QMessageBox, "exec", lambda box: next(b for b in box.buttons() if b.text() == "Stop Run and Close").click()):
                 self.assertTrue(window.close())
                 abort.assert_called_once_with()
                 self.assertFalse(window._run_setup_tab._status_poll_timer.isActive())
         finally:
             window.deleteLater()
-            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 if __name__ == "__main__":

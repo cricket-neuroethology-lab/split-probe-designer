@@ -1,7 +1,7 @@
 component	declared_version	validated_version	build	channel_or_source	platform	acquisition	bundled_in_spd	license	status
 Python	3.11	3.11.15	h4f1bc5c_0	conda runtime	macOS arm64	user environment	no	PSF	validated
-PyQt5	>=5.15	5.15.11	pypi_0	PyPI	macOS arm64	user environment	no	GPLv3 or commercial	validated
-Qt5	transitive	5.15.18	pypi_0	PyPI via PyQt5-Qt5	macOS arm64	user environment	no	LGPLv3/GPLv3/commercial module-specific	validated
+PyQt6	>=6.11,<7	6.11.0	pypi_0	PyPI	macOS arm64	user environment	no	GPLv3 or commercial	validated
+Qt6	transitive	6.11.0	pypi_0	PyPI via PyQt6-Qt6	macOS arm64	user environment	no	LGPLv3/GPLv3/commercial module-specific	validated
 openpyxl	>=3.1	3.1.5	pypi_0	PyPI	macOS arm64	user environment	no	MIT	validated
 Bowtie2	2.5.5	2.5.5	h9e91881_0	Bioconda	macOS arm64	user Conda environment	no	GPLv3	validated
 BLAST+	2.16.0	2.16.0	hb260f6e_5	Bioconda	macOS arm64	user Conda environment	no	Public domain (NCBI notice)	validated and retained

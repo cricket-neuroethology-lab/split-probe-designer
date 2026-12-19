@@ -88,10 +88,10 @@ class PresetPersistenceTests(unittest.TestCase):
             self.assertEqual(preset_payload["primer3"]["tm_pref"], 61.0)
 
     def test_default_preset_delete_is_blocked_by_dialog(self) -> None:
-        if find_spec("PyQt5") is None:
-            self.skipTest("PyQt5 is not installed in this Python environment")
+        if find_spec("PyQt6") is None:
+            self.skipTest("PyQt6 is not installed in this Python environment")
 
-        from PyQt5.QtWidgets import QApplication
+        from PyQt6.QtWidgets import QApplication
 
         from split_probe_designer.ui.dialogs.design_parameters_dialog import (
             DesignParametersDialog,

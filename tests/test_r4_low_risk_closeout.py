@@ -55,7 +55,7 @@ class LegacyPresentationTests(unittest.TestCase):
         }))
 
     def test_preserved_builtin_is_labeled_in_actual_preset_combo(self):
-        from PyQt5.QtWidgets import QApplication
+        from PyQt6.QtWidgets import QApplication
 
         app = QApplication.instance() or QApplication([])
         with TemporaryDirectory() as directory:

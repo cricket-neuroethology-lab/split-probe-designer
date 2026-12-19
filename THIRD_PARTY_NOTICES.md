@@ -37,8 +37,8 @@ listed in `DEPENDENCY_BUILD_MANIFEST.tsv`.
 
 | Component | Validated/declaration version | Use | License evidence | Redistribution status |
 |---|---:|---|---|---|
-| PyQt5 | 5.15.11; declaration `>=5.15` | GUI Python binding | GPLv3 or Riverbank commercial license | External; not bundled |
-| Qt5 | 5.15.18 in validated PyPI wheel environment | GUI framework | LGPLv3/GPLv3/commercial, module-specific | External; not bundled |
+| PyQt6 | 6.11.0; declaration `>=6.11,<7` | GUI Python binding | GPLv3 or Riverbank commercial license | External; not bundled |
+| Qt6 | 6.11.0 in the qualified development environment | GUI framework | LGPLv3/GPLv3/commercial, module-specific | External; not bundled |
 | primer3-py | macOS 2.3.0; Ubuntu definition 2.2.0 | Direct Python binding | Source headers: GPL-2.0-or-later; package metadata discrepancy documented by upstream PR #176 | External; not bundled |
 | Primer3 | 2.6.1 | `primer3_core` subprocess | GPL-2.0-or-later | External; not bundled |
 | Bowtie2 | 2.5.5 | Alignment subprocess | GPLv3 | External; not bundled |

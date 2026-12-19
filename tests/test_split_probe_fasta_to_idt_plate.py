@@ -465,8 +465,8 @@ class ProductionFixtureTests(unittest.TestCase):
     successfully -- same technique P326A's own audit used."""
 
     def test_production_writer_fasta_round_trips(self) -> None:
-        if find_spec("PyQt5") is None:
-            raise unittest.SkipTest("PyQt5 is not available")
+        if find_spec("PyQt6") is None:
+            raise unittest.SkipTest("PyQt6 is not available")
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
         from split_probe_designer.ui.tabs.results_tab import ResultsTab

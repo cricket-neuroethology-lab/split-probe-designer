@@ -15,9 +15,10 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from PyQt5.QtCore import QProcess, QProcessEnvironment, QTimer, Qt
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import QProcess, QProcessEnvironment, QTimer, Qt
+from PyQt6.QtWidgets import (
     QComboBox,
+    QDialog,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -146,7 +147,7 @@ class RunSetupTab(QWidget):
         root_layout.setContentsMargins(12, 12, 12, 12)
         root_layout.setSpacing(12)
 
-        self.main_splitter = QSplitter(Qt.Vertical)
+        self.main_splitter = QSplitter(Qt.Orientation.Vertical)
         self.main_splitter.addWidget(self._build_target_input_group())
         self.main_splitter.addWidget(self._build_lower_panel())
         self.main_splitter.setStretchFactor(0, 5)
@@ -188,7 +189,7 @@ class RunSetupTab(QWidget):
         self.delete_checked_targets_button.clicked.connect(self._delete_checked_targets)
 
         self.target_count_label = QLabel("Targets: 0")
-        self.target_count_label.setFrameShape(QFrame.StyledPanel)
+        self.target_count_label.setFrameShape(QFrame.Shape.StyledPanel)
         self.target_count_label.setMinimumWidth(110)
 
         button_row.addWidget(self.load_fasta_button)
@@ -208,9 +209,9 @@ class RunSetupTab(QWidget):
             ["use", "target_id", "target_name", "length", "status"]
         )
         self.target_table.horizontalHeader().setStretchLastSection(True)
-        self.target_table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.target_table.setSelectionMode(QTableWidget.SingleSelection)
-        self.target_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.target_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.target_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.target_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.target_table.itemSelectionChanged.connect(self._update_preview_from_selection)
         self.target_table.itemChanged.connect(self._on_target_table_item_changed)
 
@@ -224,8 +225,8 @@ class RunSetupTab(QWidget):
             "No target loaded yet. Sequence preview will appear here."
         )
         self.target_preview_label.setWordWrap(True)
-        self.target_preview_label.setFrameShape(QFrame.StyledPanel)
-        self.target_preview_label.setFrameShadow(QFrame.Sunken)
+        self.target_preview_label.setFrameShape(QFrame.Shape.StyledPanel)
+        self.target_preview_label.setFrameShadow(QFrame.Shadow.Sunken)
         self.target_preview_label.setMinimumHeight(96)
 
         preview_container = QWidget()
@@ -234,7 +235,7 @@ class RunSetupTab(QWidget):
         preview_layout.setSpacing(0)
         preview_layout.addWidget(self.target_preview_label)
 
-        self.target_input_splitter = QSplitter(Qt.Vertical)
+        self.target_input_splitter = QSplitter(Qt.Orientation.Vertical)
         self.target_input_splitter.addWidget(table_container)
         self.target_input_splitter.addWidget(preview_container)
         self.target_input_splitter.setChildrenCollapsible(False)
@@ -297,7 +298,7 @@ class RunSetupTab(QWidget):
             db_path=asset_db_path,
             preset_id=str(selector_state.get("selected_sweep_preset", "") or "").strip(),
         )
-        if dialog.exec_():
+        if dialog.exec():
             self.run_config_panel.refresh_from_asset_db()
             self.refresh_validation_summary()
 
@@ -434,11 +435,11 @@ class RunSetupTab(QWidget):
             for row_index, record in enumerate(self._targets):
                 check_item = QTableWidgetItem()
                 check_item.setFlags(
-                    Qt.ItemIsUserCheckable
-                    | Qt.ItemIsEnabled
-                    | Qt.ItemIsSelectable
+                    Qt.ItemFlag.ItemIsUserCheckable
+                    | Qt.ItemFlag.ItemIsEnabled
+                    | Qt.ItemFlag.ItemIsSelectable
                 )
-                check_item.setCheckState(Qt.Checked if getattr(record, "checked", True) else Qt.Unchecked)
+                check_item.setCheckState(Qt.CheckState.Checked if getattr(record, "checked", True) else Qt.CheckState.Unchecked)
                 self.target_table.setItem(row_index, 0, check_item)
 
                 self.target_table.setItem(row_index, 1, QTableWidgetItem(record.target_id))
@@ -1187,7 +1188,7 @@ class RunSetupTab(QWidget):
                     # appearing, and "Keep current results" is the default
                     # button (Enter/Esc/closing the box does nothing).
                     completion_box = QMessageBox(self)
-                    completion_box.setIcon(QMessageBox.Information)
+                    completion_box.setIcon(QMessageBox.Icon.Information)
                     completion_box.setWindowTitle("Run completed")
                     completion_box.setText(
                         "Run completed\n\n"
@@ -1196,10 +1197,10 @@ class RunSetupTab(QWidget):
                         "The new result has been saved.\n\n"
                         "Display this run in Results?"
                     )
-                    keep_button = completion_box.addButton("Keep current results", QMessageBox.RejectRole)
-                    show_new_button = completion_box.addButton("Show new results", QMessageBox.AcceptRole)
+                    keep_button = completion_box.addButton("Keep current results", QMessageBox.ButtonRole.RejectRole)
+                    show_new_button = completion_box.addButton("Show new results", QMessageBox.ButtonRole.AcceptRole)
                     completion_box.setDefaultButton(keep_button)
-                    completion_box.exec_()
+                    completion_box.exec()
 
                     if completion_box.clickedButton() is show_new_button:
                         main_window = self.window()
@@ -1281,7 +1282,7 @@ class RunSetupTab(QWidget):
                 str(output_dir),
             ]
         )
-        process.setProcessChannelMode(QProcess.MergedChannels)
+        process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         process.readyReadStandardOutput.connect(self._append_design_run_output)
         process.started.connect(self._on_design_run_started)
         process.finished.connect(self._on_design_run_finished)
@@ -1509,19 +1510,19 @@ class RunSetupTab(QWidget):
         # offered at all when at least one target actually succeeded
         # (P319G: zero-success batches must not offer it).
         summary_box = QMessageBox(self)
-        summary_box.setIcon(QMessageBox.Information)
+        summary_box.setIcon(QMessageBox.Icon.Information)
         summary_box.setWindowTitle("Run Design Batch Completed")
         summary_box.setText("\n".join(summary_lines))
 
-        keep_button = summary_box.addButton("Keep current results", QMessageBox.RejectRole)
+        keep_button = summary_box.addButton("Keep current results", QMessageBox.ButtonRole.RejectRole)
         show_latest_button = (
-            summary_box.addButton("Show latest completed run", QMessageBox.AcceptRole)
+            summary_box.addButton("Show latest completed run", QMessageBox.ButtonRole.AcceptRole)
             if latest_completed_run_id
             else None
         )
-        open_batch_button = summary_box.addButton("Open batch results...", QMessageBox.ActionRole)
+        open_batch_button = summary_box.addButton("Open batch results...", QMessageBox.ButtonRole.ActionRole)
         summary_box.setDefaultButton(keep_button)
-        summary_box.exec_()
+        summary_box.exec()
 
         clicked = summary_box.clickedButton()
         if show_latest_button is not None and clicked is show_latest_button:
@@ -1550,7 +1551,7 @@ class RunSetupTab(QWidget):
             history_db_path=str(history_db_path),
             initial_batch_id=str(batch_id or ""),
         )
-        if not dialog.exec_():
+        if not dialog.exec():
             return
 
         action = str(dialog.selected_action() or "set_run_id").strip().lower()
@@ -1606,10 +1607,10 @@ class RunSetupTab(QWidget):
             self,
             title,
             message,
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         )
-        if decision != QMessageBox.Yes:
+        if decision != QMessageBox.StandardButton.Yes:
             return
 
         if self._batch_active:
@@ -1894,7 +1895,7 @@ class RunSetupTab(QWidget):
 
     def _open_paste_dialog(self) -> None:
         dialog = PasteSequenceDialog(self, next_target_index=len(self._targets) + 1)
-        if dialog.exec_() != dialog.Accepted:
+        if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
         record = dialog.get_record()
@@ -1939,7 +1940,7 @@ class RunSetupTab(QWidget):
         row_index = item.row()
         if not (0 <= row_index < len(self._targets)):
             return
-        checked = item.checkState() == Qt.Checked
+        checked = item.checkState() == Qt.CheckState.Checked
         record = self._targets[row_index]
         if getattr(record, "checked", True) == checked:
             return
@@ -2257,7 +2258,7 @@ class RunSetupTab(QWidget):
         process = self._design_run_process
         if process is None:
             return False
-        return process.state() != QProcess.NotRunning
+        return process.state() != QProcess.ProcessState.NotRunning
 
     def active_design_worker_close_message(self) -> str:
         return (
@@ -2305,9 +2306,9 @@ class RunSetupTab(QWidget):
                             raise RuntimeError("Owned worker did not exit after Darwin cleanup")
                         # Qt can retain a stale Running state after an externally
                         # verified child exit; close its channels before disposal.
-                        process.setProcessState(QProcess.NotRunning)
+                        process.setProcessState(QProcess.ProcessState.NotRunning)
                         process.close()
-            elif process.state() != QProcess.NotRunning:
+            elif process.state() != QProcess.ProcessState.NotRunning:
                 process.terminate()
                 if not process.waitForFinished(3000):
                     process.kill()

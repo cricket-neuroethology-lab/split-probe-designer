@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
@@ -138,7 +138,7 @@ class DesignSearchSettingsDialog(QDialog):
         blast_layout = QFormLayout(self.blast_group)
 
         self.blast_task_label = QLabel("blastn-short")
-        self.blast_task_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.blast_task_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
         self.blast_dust_combo = QComboBox()
         self.blast_dust_combo.addItems(["no", "yes"])
@@ -171,7 +171,7 @@ class DesignSearchSettingsDialog(QDialog):
         footer_layout.addStretch(1)
 
         self.button_box = QDialogButtonBox(
-            QDialogButtonBox.Save | QDialogButtonBox.Cancel
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
         self.button_box.accepted.connect(self._save)
         self.button_box.rejected.connect(self.reject)

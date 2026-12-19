@@ -8,7 +8,7 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication
 
 from split_probe_designer.application.native_export import DEFAULT_NATIVE_SETTINGS
 from split_probe_designer.db.asset_db import (

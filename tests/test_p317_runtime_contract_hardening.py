@@ -8,10 +8,10 @@ from tempfile import TemporaryDirectory
 
 
 def _qt_app():
-    if find_spec("PyQt5") is None:
-        raise unittest.SkipTest("PyQt5 is not available")
+    if find_spec("PyQt6") is None:
+        raise unittest.SkipTest("PyQt6 is not available")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt5.QtWidgets import QApplication
+    from PyQt6.QtWidgets import QApplication
 
     return QApplication.instance() or QApplication([])
 

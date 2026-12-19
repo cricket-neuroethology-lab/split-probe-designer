@@ -13,8 +13,8 @@ from split_probe_designer.process_ownership import run_owned
 
 
 def _run_qprocess_helper() -> None:
-    from PyQt5.QtCore import QEventLoop, QProcess, QProcessEnvironment, QTimer
-    from PyQt5.QtWidgets import QApplication
+    from PyQt6.QtCore import QEventLoop, QProcess, QProcessEnvironment, QTimer
+    from PyQt6.QtWidgets import QApplication
     from split_probe_designer.process_ownership import (
         mac_process_identity_is_live,
         terminate_worker_descendants_macos,
@@ -52,7 +52,7 @@ def _run_qprocess_helper() -> None:
         worker_identity = {}
 
         def force_stop() -> None:
-            if process.state() != QProcess.NotRunning:
+            if process.state() != QProcess.ProcessState.NotRunning:
                 process.kill()
 
         def cancel_when_ready() -> None:
@@ -72,7 +72,7 @@ def _run_qprocess_helper() -> None:
             if worker_identity and not mac_process_identity_is_live(
                 pid, worker_identity["start"]
             ):
-                process.setProcessState(QProcess.NotRunning)
+                process.setProcessState(QProcess.ProcessState.NotRunning)
                 process.close()
                 loop.quit()
                 return
@@ -86,7 +86,7 @@ def _run_qprocess_helper() -> None:
             raise AssertionError("QProcess worker did not start")
         QTimer.singleShot(0, cancel_when_ready)
         QTimer.singleShot(10000, safety_timeout)
-        loop.exec_()
+        loop.exec()
         if not pid_file.is_file():
             raise AssertionError("owned tool did not start")
         tool_pid = int(pid_file.read_text())

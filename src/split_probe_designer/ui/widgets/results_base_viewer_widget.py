@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QColor, QFont, QPainter, QPen
-from PyQt5.QtWidgets import QWidget
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QColor, QFont, QPainter, QPen
+from PyQt6.QtWidgets import QWidget
 
 
 # [P0108] begin
@@ -92,15 +92,15 @@ class ResultsBaseViewerWidget(QWidget):
 
     def paint_to(self, painter: QPainter) -> None:
         # [P7_PAINT_TO] begin: shared drawing path for widget paint and future SVG export
-        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.fillRect(self.rect(), self.palette().base())
         if not self._payload:
             painter.setPen(self.palette().text().color())
-            painter.drawText(self.rect(), Qt.AlignCenter, "No base viewer payload")
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No base viewer payload")
             return
 
         mono = QFont("Menlo")
-        mono.setStyleHint(QFont.TypeWriter)
+        mono.setStyleHint(QFont.StyleHint.TypeWriter)
         mono.setPointSize(11)
         painter.setFont(mono)
         fm = painter.fontMetrics()

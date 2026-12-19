@@ -2,7 +2,7 @@ import unittest,subprocess,sys,json
 from split_probe_designer.application.native_export import NativeExportService,DEFAULT_NATIVE_SETTINGS
 class SharedNativeTests(unittest.TestCase):
  def test_service_import_has_no_gui_dependency(self):
-  q=subprocess.run([sys.executable,'-B','-c',"import sys; from split_probe_designer.application.native_export import NativeExportService; assert not any(x.startswith('PyQt5') for x in sys.modules)"],capture_output=True,text=True)
+  q=subprocess.run([sys.executable,'-B','-c',"import sys; from split_probe_designer.application.native_export import NativeExportService; assert not any(x.startswith('PyQt6') for x in sys.modules)"],capture_output=True,text=True)
   self.assertEqual(q.returncode,0,q.stderr)
  def test_historical_bytes_case_and_orientation_preserved(self):
   service=NativeExportService('','',{});rows=[dict(target_name='Unicode 日本語 name',candidate_id='opaque%7C',final_rank=1,tile_start_1based=2,tile_end_1based=53,p1_display_full='aaACGT',p2_display_full='TGCAaa')]

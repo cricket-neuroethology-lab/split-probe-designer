@@ -3,8 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -98,7 +98,7 @@ class AnnotationEditorDialog(QDialog):
         action_row.addStretch(1)
         root.addLayout(action_row)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel, self)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel, self)
         buttons.accepted.connect(self._save_current_target)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
@@ -166,10 +166,10 @@ class AnnotationEditorDialog(QDialog):
         self.table.setItem(row_index, 3, QTableWidgetItem(str(payload.get("label") or "")))
         exclude_item = QTableWidgetItem()
         exclude_item.setFlags(
-            (exclude_item.flags() | Qt.ItemIsUserCheckable) & ~Qt.ItemIsEditable
+            (exclude_item.flags() | Qt.ItemFlag.ItemIsUserCheckable) & ~Qt.ItemFlag.ItemIsEditable
         )
         exclude_item.setCheckState(
-            Qt.Checked if bool(payload.get("exclude_design")) else Qt.Unchecked
+            Qt.CheckState.Checked if bool(payload.get("exclude_design")) else Qt.CheckState.Unchecked
         )
         self.table.setItem(row_index, 4, exclude_item)
 
@@ -214,7 +214,7 @@ class AnnotationEditorDialog(QDialog):
                     "end_1based": end_item.text().strip() if end_item is not None else "",
                     "label": label_item.text().strip() if label_item is not None else "",
                     "exclude_design": (
-                        exclude_item is not None and exclude_item.checkState() == Qt.Checked
+                        exclude_item is not None and exclude_item.checkState() == Qt.CheckState.Checked
                     ),
                 }
             )

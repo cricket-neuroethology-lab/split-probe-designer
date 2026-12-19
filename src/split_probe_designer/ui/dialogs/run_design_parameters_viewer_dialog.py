@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from PyQt5.QtWidgets import (
+from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
@@ -55,7 +55,7 @@ class RunDesignParametersViewerDialog(QDialog):
         tabs.addTab(self._raw_widget(), "Raw")
         root.addWidget(tabs, 1)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.Close, self)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
         self.apply_button = QPushButton("Apply to current setup", self)
         can_apply = self._asset_db_path is not None and can_apply_run_design_parameters(self._snapshot)
         self.apply_button.setEnabled(can_apply)
@@ -66,9 +66,9 @@ class RunDesignParametersViewerDialog(QDialog):
         else:
             self.apply_button.setToolTip("This run does not contain editable design parameter snapshot values.")
         self.apply_button.clicked.connect(self._apply_to_current_setup)
-        buttons.addButton(self.apply_button, QDialogButtonBox.ActionRole)
+        buttons.addButton(self.apply_button, QDialogButtonBox.ButtonRole.ActionRole)
         buttons.rejected.connect(self.reject)
-        buttons.button(QDialogButtonBox.Close).clicked.connect(self.close)
+        buttons.button(QDialogButtonBox.StandardButton.Close).clicked.connect(self.close)
         root.addWidget(buttons)
 
     def _build_summary_group(self) -> QGroupBox:
@@ -126,10 +126,10 @@ class RunDesignParametersViewerDialog(QDialog):
             self,
             "Apply Design Parameters",
             "Apply this run's design parameter snapshot to the current setup?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         )
-        if reply != QMessageBox.Yes:
+        if reply != QMessageBox.StandardButton.Yes:
             return
         try:
             result = apply_run_design_parameters_to_current_setup(

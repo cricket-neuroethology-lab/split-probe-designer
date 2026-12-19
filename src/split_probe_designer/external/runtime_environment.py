@@ -74,7 +74,7 @@ CHECK_STATUS_OPTIONAL_MISSING = "OPTIONAL_MISSING"
 # "required" classification was superseded: XLSX export is one of three
 # output formats, not core application functionality, and CSV/TSV export
 # -- idt_delimited.py -- needs no external package at all).
-REQUIRED_CHECK_NAMES = ("PYQT5", "APP_IMPORT", "BOWTIE2", "BLAST", "PRIMER3", "RNAFOLD")
+REQUIRED_CHECK_NAMES = ("PYQT6", "APP_IMPORT", "BOWTIE2", "BLAST", "PRIMER3", "RNAFOLD")
 
 # [P322G] Conda package specs used for targeted repair. Kept in sync with
 # environment.yml by test_p322_runtime_environment.py's contract-
@@ -94,7 +94,7 @@ REQUIRED_CHECK_NAMES = ("PYQT5", "APP_IMPORT", "BOWTIE2", "BLAST", "PRIMER3", "R
 # own P326C comment for why that one entry's repair source and canonical
 # declaration source deliberately differ.
 CHECK_TO_CONDA_PACKAGES: dict[str, tuple[str, ...]] = {
-    "PYQT5": ("pyqt=5.15",),
+    "PYQT6": ("pyqt=6.11",),
     "OPENPYXL": ("openpyxl",),
     "BOWTIE2": ("bowtie2=2.5.5",),
     "BLAST": ("blast",),
@@ -246,17 +246,17 @@ def python_is_supported(version_string: str) -> bool:
     return parsed is not None and parsed == SUPPORTED_PYTHON_MINOR
 
 
-def probe_pyqt5(conda_executable: str, env_name: str) -> CheckResult:
-    code = "import PyQt5.QtCore as _c; print(_c.PYQT_VERSION_STR)"
+def probe_pyqt6(conda_executable: str, env_name: str) -> CheckResult:
+    code = "import PyQt6.QtCore as _c; print(_c.PYQT_VERSION_STR)"
     result = _run_in_env(conda_executable, env_name, code)
     if result.returncode != 0:
         return CheckResult(
-            "PYQT5",
+            "PYQT6",
             CHECK_STATUS_MISSING,
-            _first_line(result.combined_output) or "PyQt5 import failed.",
+            _first_line(result.combined_output) or "PyQt6 import failed.",
         )
     version = _first_line(result.stdout) or "unknown"
-    return CheckResult("PYQT5", CHECK_STATUS_PASS, f"PyQt5 {version}")
+    return CheckResult("PYQT6", CHECK_STATUS_PASS, f"PyQt6 {version}")
 
 
 def probe_app_import(conda_executable: str, env_name: str, src_dir: Path) -> CheckResult:
@@ -429,7 +429,7 @@ def audit_runtime_environment(
         )
 
     checks = [
-        probe_pyqt5(conda_executable, env_name),
+        probe_pyqt6(conda_executable, env_name),
         probe_app_import(conda_executable, env_name, src_dir),
         probe_openpyxl(conda_executable, env_name),
         *probe_analysis_tools(conda_executable, env_name),

@@ -64,7 +64,7 @@ class P3SourceAdmissionTests(unittest.TestCase):
                     design_run_stub.main()
             self.assertFalse(output.exists())
 
-    @unittest.skipIf(run_setup_tab is None, "PyQt5 is unavailable")
+    @unittest.skipIf(run_setup_tab is None, "PyQt6 is unavailable")
     def test_gui_rejects_before_run_allocation(self) -> None:
         runtime = types.SimpleNamespace(asset_db_path="asset.sqlite", history_db_path="history.sqlite")
         tab = types.SimpleNamespace(

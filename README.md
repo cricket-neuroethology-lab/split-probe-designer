@@ -1,6 +1,6 @@
 # Split Probe Designer
 
-Split Probe Designer (SPD) v2.0.0 is a PyQt5 desktop application for designing,
+Split Probe Designer (SPD) v2.0.0 is a PyQt6 desktop application for designing,
 reviewing, and exporting paired DNA probes for split-initiator HCR experiments.
 It combines configurable candidate generation, sequence-quality filtering,
 thermodynamic evaluation, reference-genome screening, secondary-structure
@@ -57,7 +57,7 @@ The environment installs dependencies from their normal package channels. SPD
 does not bundle Python, Conda packages, Qt/PyQt, primer3-py, ViennaRNA,
 RNAstructure, Bowtie2, BLAST+, or their executable environments.
 
-The qualified macOS environment uses Python 3.11, PyQt5 5.15, Bowtie2 2.5.5,
+The qualified macOS environment uses Python 3.11, PyQt6 6.11, Bowtie2 2.5.5,
 BLAST+ 2.16.0, Primer3 2.6.1, primer3-py 2.3.0, ViennaRNA 2.7.2, and openpyxl
 3.1.5. RNAstructure 6.6 is optional and must be installed separately.
 

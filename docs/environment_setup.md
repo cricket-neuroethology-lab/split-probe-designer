@@ -23,7 +23,7 @@ conda activate split-probe-designer
 The environment definition supplies:
 
 - Python 3.11
-- PyQt 5.15 and SQLite
+- PyQt 6.11 and SQLite
 - Bowtie2 2.5.5
 - BLAST+ 2.16.0
 - Primer3 2.6.1 and primer3-py 2.3.0

@@ -3,8 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import (
     QComboBox,
     QFormLayout,
     QGroupBox,
@@ -102,14 +102,14 @@ class RunConfigSelectorPanel(QGroupBox):
 
         self.summary_label = QLabel("Genome Resource selectors have not been loaded yet.")
         self.summary_label.setWordWrap(True)
-        self.summary_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.summary_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         root_layout.addWidget(self.summary_label)
 
     def _make_status_label(self, text: str) -> QLabel:
         label = QLabel(text)
         label.setWordWrap(True)
-        label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        label.setFrameShape(QFrame.StyledPanel)
+        label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        label.setFrameShape(QFrame.Shape.StyledPanel)
         label.setMinimumHeight(42)
         return label
 
@@ -407,7 +407,7 @@ class RunConfigSelectorPanel(QGroupBox):
 
     def open_asset_placeholder_manager(self) -> None:
         dialog = AssetPlaceholderManagerDialog(self)
-        dialog.exec_()
+        dialog.exec()
         self.refresh_from_asset_db()
 
 
@@ -424,7 +424,7 @@ class RunConfigSelectorPanel(QGroupBox):
             db_path=self._resolve_asset_db_path(),
             targets=targets,
         )
-        if dialog.exec_():
+        if dialog.exec():
             self.summary_label.setText("Annotations were updated.")
 
 
@@ -449,7 +449,7 @@ class RunConfigSelectorPanel(QGroupBox):
             db_path=db_path,
             preset_id=str(state.get("selected_sweep_preset", "") or "").strip(),
         )
-        if dialog.exec_():
+        if dialog.exec():
             self.summary_label.setText("Design parameters were updated.")
             self.refresh_from_asset_db()
 

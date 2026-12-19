@@ -6,9 +6,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QFont, QFontDatabase, QFontInfo
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QFont, QFontDatabase, QFontInfo
+from PyQt6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
     QDialog,
@@ -113,7 +113,7 @@ class AssetsTab(QWidget):
 
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         outer_layout.addWidget(scroll, 1)
 
         content = QWidget(scroll)
@@ -135,8 +135,8 @@ class AssetsTab(QWidget):
         storage_layout.setSpacing(10)
 
         form_layout = QFormLayout()
-        form_layout.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        form_layout.setFormAlignment(Qt.AlignLeft | Qt.AlignTop)
+        form_layout.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        form_layout.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         form_layout.setHorizontalSpacing(12)
         form_layout.setVerticalSpacing(10)
 
@@ -181,8 +181,8 @@ class AssetsTab(QWidget):
         genome_layout.setSpacing(10)
 
         genome_form = QFormLayout()
-        genome_form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        genome_form.setFormAlignment(Qt.AlignLeft | Qt.AlignTop)
+        genome_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        genome_form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         genome_form.setHorizontalSpacing(12)
         genome_form.setVerticalSpacing(10)
 
@@ -206,18 +206,18 @@ class AssetsTab(QWidget):
         self.genome_table = QTableWidget(self)
         self.genome_table.setColumnCount(7)
         self.genome_table.setHorizontalHeaderLabels(["", "Genome ID", "Enabled", "Validation", "Bowtie2", "BLAST", "Display Name"])
-        self.genome_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.genome_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.genome_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.genome_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.genome_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.genome_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.genome_table.verticalHeader().setVisible(False)
         self.genome_table.horizontalHeader().setStretchLastSection(True)
-        self.genome_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.genome_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.genome_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.genome_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        self.genome_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        self.genome_table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeToContents)
-        self.genome_table.horizontalHeader().setSectionResizeMode(6, QHeaderView.Interactive)
+        self.genome_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.genome_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.genome_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.genome_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.genome_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        self.genome_table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        self.genome_table.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeMode.Interactive)
         self.genome_table.itemSelectionChanged.connect(lambda: self._on_genome_asset_selected(self.genome_table.currentRow()))
         self.genome_table.setMaximumHeight(220)
         genome_layout.addWidget(self.genome_table)
@@ -324,22 +324,22 @@ class AssetsTab(QWidget):
         self.sequence_asset_table = QTableWidget(self)
         self.sequence_asset_table.setColumnCount(11)
         self.sequence_asset_table.setHorizontalHeaderLabels(["", "Asset ID", "Kind", "Length", "Spacer", "Auto Guess", "Enabled", "Validation", "Audit", "Hits", "Sequence Preview"])
-        self.sequence_asset_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.sequence_asset_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.sequence_asset_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.sequence_asset_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.sequence_asset_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.sequence_asset_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.sequence_asset_table.verticalHeader().setVisible(False)
         self.sequence_asset_table.horizontalHeader().setStretchLastSection(True)
-        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeToContents)
-        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeToContents)
-        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeToContents)
-        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(8, QHeaderView.ResizeToContents)
-        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(9, QHeaderView.ResizeToContents)
-        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(10, QHeaderView.Interactive)
+        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
+        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
+        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(8, QHeaderView.ResizeMode.ResizeToContents)
+        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(9, QHeaderView.ResizeMode.ResizeToContents)
+        self.sequence_asset_table.horizontalHeader().setSectionResizeMode(10, QHeaderView.ResizeMode.Interactive)
         self.sequence_asset_table.itemSelectionChanged.connect(lambda: self._on_sequence_asset_selected(self.sequence_asset_table.currentRow()))
         self.sequence_asset_table.setMinimumHeight(260)
         layout.addWidget(self.sequence_asset_table, 2)
@@ -372,8 +372,8 @@ class AssetsTab(QWidget):
         left_column.setSpacing(10)
 
         left_form = QFormLayout()
-        left_form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        left_form.setFormAlignment(Qt.AlignLeft | Qt.AlignTop)
+        left_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        left_form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         left_form.setHorizontalSpacing(12)
         left_form.setVerticalSpacing(8)
 
@@ -395,7 +395,7 @@ class AssetsTab(QWidget):
         left_form.addRow("Notes", self.asset_detail_notes_edit)
 
         self.asset_sequence_value = QLabel("-")
-        self.asset_sequence_value.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.asset_sequence_value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.asset_sequence_value.setWordWrap(True)
         self.asset_sequence_value.setMaximumWidth(620)
         left_form.addRow("Raw Sequence", self.asset_sequence_value)
@@ -413,12 +413,12 @@ class AssetsTab(QWidget):
 
         left_container = QWidget(self)
         left_container.setLayout(left_form)
-        left_container.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        left_container.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         detail_row.addWidget(left_container, 7)
 
         right_form = QFormLayout()
-        right_form.setLabelAlignment(Qt.AlignRight | Qt.AlignTop)
-        right_form.setFormAlignment(Qt.AlignLeft | Qt.AlignTop)
+        right_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+        right_form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         right_form.setHorizontalSpacing(12)
         right_form.setVerticalSpacing(8)
 
@@ -439,7 +439,7 @@ class AssetsTab(QWidget):
 
         summary_form = QFormLayout()
         summary_form.setContentsMargins(0, 0, 0, 0)
-        summary_form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        summary_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         summary_form.setHorizontalSpacing(12)
         summary_form.setVerticalSpacing(4)
         self.asset_audit_genome_value = QLabel("-", audit_results_group)
@@ -461,20 +461,20 @@ class AssetsTab(QWidget):
         self.asset_audit_hits_table.setHorizontalHeaderLabels(
             ["Sequence / Contig", "Identity %", "Coverage %", "Position", "Mismatch"]
         )
-        self.asset_audit_hits_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.asset_audit_hits_table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.asset_audit_hits_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.asset_audit_hits_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.asset_audit_hits_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.asset_audit_hits_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.asset_audit_hits_table.verticalHeader().setVisible(False)
         asset_hits_header = self.asset_audit_hits_table.horizontalHeader()
         asset_hits_header.setStretchLastSection(False)
-        asset_hits_header.setSectionResizeMode(0, QHeaderView.Stretch)
-        asset_hits_header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        asset_hits_header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        asset_hits_header.setSectionResizeMode(3, QHeaderView.Stretch)
-        asset_hits_header.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        asset_hits_header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        asset_hits_header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        asset_hits_header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        asset_hits_header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        asset_hits_header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         self.asset_audit_hits_table.setMinimumHeight(140)
         self.asset_audit_hits_table.itemDoubleClicked.connect(
-            lambda item: self._show_alignment_dialog(item.data(Qt.UserRole) or {})
+            lambda item: self._show_alignment_dialog(item.data(Qt.ItemDataRole.UserRole) or {})
         )
         audit_results_layout.addWidget(self.asset_audit_hits_table, 1)
 
@@ -490,7 +490,7 @@ class AssetsTab(QWidget):
 
         right_container = QWidget(self)
         right_container.setLayout(right_form)
-        right_container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        right_container.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         detail_row.addWidget(right_container, 13)
         layout.addLayout(detail_row)
 
@@ -532,19 +532,19 @@ class AssetsTab(QWidget):
         self.pair_list = QTableWidget(self)
         self.pair_list.setColumnCount(8)
         self.pair_list.setHorizontalHeaderLabels(["", "Pair ID", "Pair Name", "5' Asset", "3' Asset", "Notes", "Audit", "Enabled"])
-        self.pair_list.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.pair_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.pair_list.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.pair_list.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.pair_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.pair_list.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.pair_list.verticalHeader().setVisible(False)
         self.pair_list.horizontalHeader().setStretchLastSection(True)
-        self.pair_list.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.pair_list.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.pair_list.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.pair_list.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        self.pair_list.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        self.pair_list.horizontalHeader().setSectionResizeMode(5, QHeaderView.Interactive)
-        self.pair_list.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeToContents)
-        self.pair_list.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeToContents)
+        self.pair_list.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.pair_list.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.pair_list.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.pair_list.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.pair_list.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        self.pair_list.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
+        self.pair_list.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
+        self.pair_list.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
         self.pair_list.itemSelectionChanged.connect(lambda: self._on_adaptor_pair_selected(self.pair_list.currentRow()))
         self.pair_list.setMinimumHeight(260)
         pair_layout.addWidget(self.pair_list, 1)
@@ -574,8 +574,8 @@ class AssetsTab(QWidget):
         compact_row.setSpacing(20)
 
         left_form = QFormLayout()
-        left_form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        left_form.setFormAlignment(Qt.AlignLeft | Qt.AlignTop)
+        left_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        left_form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         left_form.setHorizontalSpacing(12)
         left_form.setVerticalSpacing(8)
 
@@ -598,12 +598,12 @@ class AssetsTab(QWidget):
 
         left_container = QWidget(self)
         left_container.setLayout(left_form)
-        left_container.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        left_container.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         compact_row.addWidget(left_container, 7)
 
         right_form = QFormLayout()
-        right_form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        right_form.setFormAlignment(Qt.AlignLeft | Qt.AlignTop)
+        right_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        right_form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         right_form.setHorizontalSpacing(12)
         right_form.setVerticalSpacing(8)
 
@@ -631,7 +631,7 @@ class AssetsTab(QWidget):
 
         top_form = QFormLayout()
         top_form.setContentsMargins(0, 0, 0, 0)
-        top_form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        top_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         top_form.setHorizontalSpacing(12)
         top_form.setVerticalSpacing(4)
         self.pair_audit_genome_value = QLabel("-", audit_results_group)
@@ -682,21 +682,21 @@ class AssetsTab(QWidget):
         self.pair_audit_hits_table.setHorizontalHeaderLabels(
             ["Side", "Sequence / Contig", "Identity %", "Coverage %", "Position", "Mismatch"]
         )
-        self.pair_audit_hits_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.pair_audit_hits_table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.pair_audit_hits_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.pair_audit_hits_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.pair_audit_hits_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.pair_audit_hits_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.pair_audit_hits_table.verticalHeader().setVisible(False)
         pair_hits_header = self.pair_audit_hits_table.horizontalHeader()
         pair_hits_header.setStretchLastSection(False)
-        pair_hits_header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        pair_hits_header.setSectionResizeMode(1, QHeaderView.Stretch)
-        pair_hits_header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        pair_hits_header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        pair_hits_header.setSectionResizeMode(4, QHeaderView.Stretch)
-        pair_hits_header.setSectionResizeMode(5, QHeaderView.ResizeToContents)
+        pair_hits_header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        pair_hits_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        pair_hits_header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        pair_hits_header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        pair_hits_header.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        pair_hits_header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
         self.pair_audit_hits_table.setMinimumHeight(140)
         self.pair_audit_hits_table.itemDoubleClicked.connect(
-            lambda item: self._show_alignment_dialog(item.data(Qt.UserRole) or {})
+            lambda item: self._show_alignment_dialog(item.data(Qt.ItemDataRole.UserRole) or {})
         )
         audit_results_layout.addWidget(self.pair_audit_hits_table, 1)
 
@@ -712,7 +712,7 @@ class AssetsTab(QWidget):
 
         right_container = QWidget(self)
         right_container.setLayout(right_form)
-        right_container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        right_container.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         compact_row.addWidget(right_container, 13)
 
         pair_layout.addLayout(compact_row)
@@ -777,17 +777,17 @@ class AssetsTab(QWidget):
         return container
 
     def _set_readonly_table_item(self, item, user_data: str = ""):
-        item.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
+        item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
         if user_data:
-            item.setData(Qt.UserRole, user_data)
+            item.setData(Qt.ItemDataRole.UserRole, user_data)
         return item
 
     def _make_checked_table_item(self, user_data: str = ""):
         item = QTableWidgetItem("")
-        item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-        item.setCheckState(Qt.Unchecked)
+        item.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+        item.setCheckState(Qt.CheckState.Unchecked)
         if user_data:
-            item.setData(Qt.UserRole, user_data)
+            item.setData(Qt.ItemDataRole.UserRole, user_data)
         return item
 
     def _get_runtime_context(self):
@@ -988,14 +988,14 @@ class AssetsTab(QWidget):
         item = self.genome_table.item(row_index, 1)
         if item is None:
             return ""
-        return str(item.data(Qt.UserRole) or item.text() or "").strip()
+        return str(item.data(Qt.ItemDataRole.UserRole) or item.text() or "").strip()
 
     def _checked_genome_asset_ids(self) -> list[str]:
         ids: list[str] = []
         for row_index in range(self.genome_table.rowCount()):
             item = self.genome_table.item(row_index, 0)
-            if item is not None and item.checkState() == Qt.Checked:
-                ids.append(str(item.data(Qt.UserRole) or "").strip())
+            if item is not None and item.checkState() == Qt.CheckState.Checked:
+                ids.append(str(item.data(Qt.ItemDataRole.UserRole) or "").strip())
         return ids
 
     def _selected_sequence_kind_filter(self) -> str:
@@ -1255,7 +1255,7 @@ class AssetsTab(QWidget):
             return
 
         confirm = QMessageBox.question(self, "Delete Genome Asset", f"Delete genome asset '{genome_id}'?")
-        if confirm != QMessageBox.Yes:
+        if confirm != QMessageBox.StandardButton.Yes:
             return
 
         try:
@@ -1323,9 +1323,9 @@ class AssetsTab(QWidget):
             self.sequence_asset_table.insertRow(table_row)
 
             check_item = QTableWidgetItem()
-            check_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            check_item.setCheckState(Qt.Unchecked)
-            check_item.setData(Qt.UserRole, asset_id)
+            check_item.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+            check_item.setCheckState(Qt.CheckState.Unchecked)
+            check_item.setData(Qt.ItemDataRole.UserRole, asset_id)
             self.sequence_asset_table.setItem(table_row, 0, check_item)
             self.sequence_asset_table.setItem(table_row, 1, self._set_readonly_table_item(QTableWidgetItem(display_name), asset_id))
             self.sequence_asset_table.setItem(table_row, 2, self._set_readonly_table_item(QTableWidgetItem(asset_kind or "-")))
@@ -1371,7 +1371,7 @@ class AssetsTab(QWidget):
         item = self.sequence_asset_table.item(row_index, 1)
         if item is None:
             return ""
-        return str(item.data(Qt.UserRole) or item.text() or "").strip()
+        return str(item.data(Qt.ItemDataRole.UserRole) or item.text() or "").strip()
 
     def _on_sequence_asset_selected(self, row_index: int) -> None:
         if row_index < 0 or row_index >= len(self._sequence_assets):
@@ -1411,7 +1411,7 @@ class AssetsTab(QWidget):
             if current_row >= 0:
                 current_item = self.pair_list.item(current_row, 1)
                 if current_item is not None:
-                    previous_pair_id = str(current_item.data(Qt.UserRole) or current_item.text() or "").strip()
+                    previous_pair_id = str(current_item.data(Qt.ItemDataRole.UserRole) or current_item.text() or "").strip()
 
         self.pair_list.blockSignals(True)
         try:
@@ -1437,9 +1437,9 @@ class AssetsTab(QWidget):
                 self.pair_list.insertRow(table_row)
 
                 check_item = QTableWidgetItem("")
-                check_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-                check_item.setCheckState(Qt.Unchecked)
-                check_item.setData(Qt.UserRole, pair_id)
+                check_item.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                check_item.setCheckState(Qt.CheckState.Unchecked)
+                check_item.setData(Qt.ItemDataRole.UserRole, pair_id)
                 self.pair_list.setItem(table_row, 0, check_item)
 
                 pair_name_display = f"{pair_name} *" if pair_id == active_pair_id else pair_name
@@ -1624,8 +1624,8 @@ class AssetsTab(QWidget):
 
     def _hit_table_item(self, text: str, hit: dict[str, object]) -> QTableWidgetItem:
         item = QTableWidgetItem(str(text))
-        item.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
-        item.setData(Qt.UserRole, hit)
+        item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
+        item.setData(Qt.ItemDataRole.UserRole, hit)
         return item
 
     def _populate_hit_table(
@@ -1639,7 +1639,7 @@ class AssetsTab(QWidget):
         if not hits:
             table.setRowCount(1)
             empty_item = QTableWidgetItem("No hits")
-            empty_item.setFlags(Qt.ItemIsEnabled)
+            empty_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
             table.setItem(0, 0, empty_item)
             table.setSpan(0, 0, 1, table.columnCount())
             return
@@ -1670,7 +1670,7 @@ class AssetsTab(QWidget):
         if row_index >= 0 and row_index < self.sequence_asset_table.rowCount():
             item = self.sequence_asset_table.item(row_index, 1)
             if item is not None:
-                selected_asset_id = str(item.data(Qt.UserRole) or item.text() or "").strip()
+                selected_asset_id = str(item.data(Qt.ItemDataRole.UserRole) or item.text() or "").strip()
         self._sequence_audit_view_rows = []
 
         if not genome_id:
@@ -1732,7 +1732,7 @@ class AssetsTab(QWidget):
         if current_row >= 0:
             current_item = self.pair_list.item(current_row, 1)
             if current_item is not None:
-                pair_id = str(current_item.data(Qt.UserRole) or current_item.text() or "").strip()
+                pair_id = str(current_item.data(Qt.ItemDataRole.UserRole) or current_item.text() or "").strip()
         pair_row = None
         if pair_id:
             for row in self._pair_rows:
@@ -1811,19 +1811,19 @@ class AssetsTab(QWidget):
         viewer.setFont(self._fixed_width_alignment_font())
         viewer.setPlainText(body)
         layout.addWidget(viewer)
-        button_box = QDialogButtonBox(QDialogButtonBox.Close, parent=dialog)
+        button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, parent=dialog)
         button_box.rejected.connect(dialog.reject)
         button_box.accepted.connect(dialog.accept)
-        button_box.button(QDialogButtonBox.Close).clicked.connect(dialog.close)
+        button_box.button(QDialogButtonBox.StandardButton.Close).clicked.connect(dialog.close)
         layout.addWidget(button_box)
-        dialog.exec_()
+        dialog.exec()
 
     def _fixed_width_alignment_font(self) -> QFont:
         for family in ("Menlo", "Courier New", "Courier"):
             font = QFont(family)
             if QFontInfo(font).family() == family:
                 return font
-        return QFontDatabase.systemFont(QFontDatabase.FixedFont)
+        return QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
 
     def _alignment_midline(self, qseq: str, sseq: str) -> str:
         width = min(len(qseq), len(sseq))
@@ -1868,7 +1868,7 @@ class AssetsTab(QWidget):
         )
         viewer.setPlainText(body)
         layout.addWidget(viewer)
-        dialog.exec_()
+        dialog.exec()
     # [P0057f-r2] end
 
     def _reload_sequence_asset_audits(self) -> None:
@@ -1984,21 +1984,21 @@ class AssetsTab(QWidget):
         ids: list[str] = []
         for idx in range(self.sequence_asset_table.rowCount()):
             item = self.sequence_asset_table.item(idx, 0)
-            if item is not None and item.checkState() == Qt.Checked:
-                ids.append(str(item.data(Qt.UserRole) or ""))
+            if item is not None and item.checkState() == Qt.CheckState.Checked:
+                ids.append(str(item.data(Qt.ItemDataRole.UserRole) or ""))
         return ids
 
     def _check_all_sequence_assets(self) -> None:
         for idx in range(self.sequence_asset_table.rowCount()):
             item = self.sequence_asset_table.item(idx, 0)
             if item is not None:
-                item.setCheckState(Qt.Checked)
+                item.setCheckState(Qt.CheckState.Checked)
 
     def _clear_checked_sequence_assets(self) -> None:
         for idx in range(self.sequence_asset_table.rowCount()):
             item = self.sequence_asset_table.item(idx, 0)
             if item is not None:
-                item.setCheckState(Qt.Unchecked)
+                item.setCheckState(Qt.CheckState.Unchecked)
 
     def _apply_kind_to_selected_or_checked_sequence_assets(self) -> None:
         context = self._get_runtime_context()
@@ -2059,7 +2059,7 @@ class AssetsTab(QWidget):
             )
             return
         confirm = QMessageBox.question(self, "Delete Checked Sequence Assets", f"Delete {len(checked_ids)} checked sequence asset(s)?")
-        if confirm != QMessageBox.Yes:
+        if confirm != QMessageBox.StandardButton.Yes:
             return
         failures: list[str] = []
         for asset_id in checked_ids:
@@ -2078,21 +2078,21 @@ class AssetsTab(QWidget):
         ids: list[str] = []
         for row_index in range(self.pair_list.rowCount()):
             item = self.pair_list.item(row_index, 0)
-            if item is not None and item.checkState() == Qt.Checked:
-                ids.append(str(item.data(Qt.UserRole) or ""))
+            if item is not None and item.checkState() == Qt.CheckState.Checked:
+                ids.append(str(item.data(Qt.ItemDataRole.UserRole) or ""))
         return ids
 
     def _check_all_adaptor_pairs(self) -> None:
         for row_index in range(self.pair_list.rowCount()):
             item = self.pair_list.item(row_index, 0)
             if item is not None:
-                item.setCheckState(Qt.Checked)
+                item.setCheckState(Qt.CheckState.Checked)
 
     def _clear_checked_adaptor_pairs(self) -> None:
         for row_index in range(self.pair_list.rowCount()):
             item = self.pair_list.item(row_index, 0)
             if item is not None:
-                item.setCheckState(Qt.Unchecked)
+                item.setCheckState(Qt.CheckState.Unchecked)
 
     def _create_or_update_adaptor_pair(self) -> None:
         context = self._get_runtime_context()
@@ -2132,7 +2132,7 @@ class AssetsTab(QWidget):
         self._reload_adaptor_pair_registry()
         for row_index in range(self.pair_list.rowCount()):
             item = self.pair_list.item(row_index, 1)
-            if item is not None and str(item.data(Qt.UserRole) or item.text() or "") == str(saved_pair_id):
+            if item is not None and str(item.data(Qt.ItemDataRole.UserRole) or item.text() or "") == str(saved_pair_id):
                 self.pair_list.selectRow(row_index)
                 break
         self.pair_status_label.setText(f"Saved adaptor pair: {saved_pair_id}")
@@ -2163,7 +2163,7 @@ class AssetsTab(QWidget):
             QMessageBox.warning(self, "Pair Delete Error", "Check one or more adaptor pairs first.")
             return
         confirm = QMessageBox.question(self, "Delete Checked Adaptor Pairs", f"Delete {len(checked_ids)} checked adaptor pair(s)?")
-        if confirm != QMessageBox.Yes:
+        if confirm != QMessageBox.StandardButton.Yes:
             return
         failures: list[str] = []
         for pair_id in checked_ids:

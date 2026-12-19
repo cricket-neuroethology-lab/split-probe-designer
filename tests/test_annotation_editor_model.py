@@ -62,11 +62,11 @@ class AnnotationEditorModelTests(unittest.TestCase):
                 target_length=100,
             )
 
-    def test_dialog_smoke_when_pyqt5_is_available(self) -> None:
-        if find_spec("PyQt5") is None:
-            self.skipTest("PyQt5 is not installed in this Python environment")
+    def test_dialog_smoke_when_pyqt6_is_available(self) -> None:
+        if find_spec("PyQt6") is None:
+            self.skipTest("PyQt6 is not installed in this Python environment")
 
-        from PyQt5.QtWidgets import QApplication
+        from PyQt6.QtWidgets import QApplication
 
         from split_probe_designer.ui.dialogs.annotation_editor_dialog import AnnotationEditorDialog
 

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from PyQt5.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication
 from split_probe_designer.db import asset_db
 from split_probe_designer.jobs import design_run_stub as worker
 from split_probe_designer.provenance import verify_run

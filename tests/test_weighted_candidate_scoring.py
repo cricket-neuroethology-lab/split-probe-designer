@@ -461,9 +461,9 @@ class CandidateScoreDbRoundtripTests(unittest.TestCase):
 class ResultsScoreColumnTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        if find_spec("PyQt5") is None:
-            raise unittest.SkipTest("PyQt5 is not installed in this Python environment")
-        from PyQt5.QtWidgets import QApplication
+        if find_spec("PyQt6") is None:
+            raise unittest.SkipTest("PyQt6 is not installed in this Python environment")
+        from PyQt6.QtWidgets import QApplication
 
         cls._app = QApplication.instance() or QApplication([])
 
@@ -535,7 +535,7 @@ class ResultsScoreColumnTests(unittest.TestCase):
         self.assertNotIn("Penalty", labels)
 
     def test_numeric_sort_on_score_column_and_row_metadata_stability(self) -> None:
-        from PyQt5.QtCore import Qt
+        from PyQt6.QtCore import Qt
 
         from split_probe_designer.ui.tabs.results_tab import ResultsTab
 
@@ -562,7 +562,7 @@ class ResultsScoreColumnTests(unittest.TestCase):
         tab._target_sequence_map = {"T1": "A" * 40}
         tab._annotation_rows_by_target = {}
         tab._populate_table()
-        tab._table.item(0, 0).setCheckState(Qt.Checked)  # check row 0 ("LOW") before sorting
+        tab._table.item(0, 0).setCheckState(Qt.CheckState.Checked)  # check row 0 ("LOW") before sorting
 
         score_column_index = [field for field, _label in ResultsTab._TABLE_COLUMNS].index("selection_score_display")
         tab._sort_results_by_column(score_column_index)

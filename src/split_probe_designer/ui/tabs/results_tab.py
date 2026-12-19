@@ -1,9 +1,9 @@
 from __future__ import annotations
 import logging
-from PyQt5.QtSvg import QSvgGenerator
-from PyQt5.QtCore import QSize
-from PyQt5.QtGui import QPainter, QBrush, QColor
-from PyQt5.QtCore import QRect
+from PyQt6.QtSvg import QSvgGenerator
+from PyQt6.QtCore import QSize
+from PyQt6.QtGui import QPainter, QBrush, QColor
+from PyQt6.QtCore import QRect
 
 
 
@@ -16,8 +16,8 @@ from split_probe_designer.provenance import ProvenanceError, begin_finalization,
 from pathlib import Path
 from typing import Any
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QDialog,
@@ -83,8 +83,8 @@ def _native_service_for_gui(controller):
     return service
 
 
-_SORT_KEY_ROLE = int(Qt.UserRole) + 100
-_ROW_RECORD_ROLE = int(Qt.UserRole) + 101
+_SORT_KEY_ROLE = int(Qt.ItemDataRole.UserRole) + 100
+_ROW_RECORD_ROLE = int(Qt.ItemDataRole.UserRole) + 101
 
 
 class SortableTableWidgetItem(QTableWidgetItem):
@@ -137,7 +137,7 @@ class SavedRunsDialog(QDialog):
         self._selected_action = "set_run_id"
         self._selected_output_dir = ""
         self._last_sort_column = -1
-        self._last_sort_order = Qt.AscendingOrder
+        self._last_sort_order = Qt.SortOrder.AscendingOrder
 
         layout = QVBoxLayout(self)
 
@@ -192,9 +192,9 @@ class SavedRunsDialog(QDialog):
                 "Output Dir",
             
             ])
-        self._table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self._table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self._table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self._table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.verticalHeader().setVisible(False)
         self._table.itemSelectionChanged.connect(self._capture_selection)
         self._table.itemChanged.connect(self._on_item_changed)
@@ -217,11 +217,11 @@ class SavedRunsDialog(QDialog):
         self._table.setColumnWidth(10, 220)
         layout.addWidget(self._table, 1)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.Close, parent=self)
-        self._set_run_id_button = buttons.addButton("Set Run ID", QDialogButtonBox.AcceptRole)
-        self._append_targets_button = buttons.addButton("Append Targets", QDialogButtonBox.ActionRole)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, parent=self)
+        self._set_run_id_button = buttons.addButton("Set Run ID", QDialogButtonBox.ButtonRole.AcceptRole)
+        self._append_targets_button = buttons.addButton("Append Targets", QDialogButtonBox.ButtonRole.ActionRole)
         buttons.rejected.connect(self.reject)
-        buttons.button(QDialogButtonBox.Close).clicked.connect(self.close)
+        buttons.button(QDialogButtonBox.StandardButton.Close).clicked.connect(self.close)
         self._set_run_id_button.clicked.connect(self._accept_set_run_id)
         self._append_targets_button.clicked.connect(self._accept_append_targets)
         layout.addWidget(buttons)
@@ -242,10 +242,10 @@ class SavedRunsDialog(QDialog):
             for row_index, record in enumerate(rows):
                 checkbox_item = SortableTableWidgetItem("")
                 checkbox_item.setFlags(
-                    Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable
+                    Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
                 )
-                checkbox_item.setCheckState(Qt.Unchecked)
-                checkbox_item.setTextAlignment(int(Qt.AlignCenter | Qt.AlignVCenter))
+                checkbox_item.setCheckState(Qt.CheckState.Unchecked)
+                checkbox_item.setTextAlignment(int(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter))
 
                 batch_id = str(record.get("batch_id") or "")
                 batch_index = record.get("batch_index")
@@ -295,7 +295,7 @@ class SavedRunsDialog(QDialog):
                 sort_values[8] = batch_index
                 for col_index, value in enumerate(values, start=1):
                     item = SortableTableWidgetItem(value)
-                    item.setTextAlignment(int(Qt.AlignLeft | Qt.AlignVCenter))
+                    item.setTextAlignment(int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter))
                     item.setData(_ROW_RECORD_ROLE, row_record)
                     item.setData(
                         _SORT_KEY_ROLE,
@@ -346,10 +346,10 @@ class SavedRunsDialog(QDialog):
     def _sort_by_column(self, column: int) -> None:
         if column == 0:
             return
-        if column == self._last_sort_column and self._last_sort_order == Qt.AscendingOrder:
-            order = Qt.DescendingOrder
+        if column == self._last_sort_column and self._last_sort_order == Qt.SortOrder.AscendingOrder:
+            order = Qt.SortOrder.DescendingOrder
         else:
-            order = Qt.AscendingOrder
+            order = Qt.SortOrder.AscendingOrder
         self._last_sort_column = column
         self._last_sort_order = order
         self._table.sortItems(column, order)
@@ -376,7 +376,7 @@ class SavedRunsDialog(QDialog):
             self._apply_group_row_style(row_index, use_gray)
 
     def _apply_group_row_style(self, row_index: int, use_gray: bool) -> None:
-        brush = QBrush(QColor(245, 245, 245)) if use_gray else QBrush(Qt.white)
+        brush = QBrush(QColor(245, 245, 245)) if use_gray else QBrush(Qt.GlobalColor.white)
         for col in range(self._table.columnCount()):
             item = self._table.item(row_index, col)
             if item is not None:
@@ -403,7 +403,7 @@ class SavedRunsDialog(QDialog):
         run_ids: list[str] = []
         for row in range(self._table.rowCount()):
             item = self._table.item(row, 0)
-            if item is None or item.checkState() != Qt.Checked:
+            if item is None or item.checkState() != Qt.CheckState.Checked:
                 continue
             run_item = self._table.item(row, 1)
             run_id = str(run_item.text() if run_item is not None else "").strip()
@@ -425,7 +425,7 @@ class SavedRunsDialog(QDialog):
             for row in range(self._table.rowCount()):
                 item = self._table.item(row, 0)
                 if item is not None:
-                    item.setCheckState(Qt.Checked)
+                    item.setCheckState(Qt.CheckState.Checked)
         finally:
             self._table.blockSignals(False)
         self._update_summary()
@@ -436,7 +436,7 @@ class SavedRunsDialog(QDialog):
             for row in range(self._table.rowCount()):
                 item = self._table.item(row, 0)
                 if item is not None:
-                    item.setCheckState(Qt.Unchecked)
+                    item.setCheckState(Qt.CheckState.Unchecked)
         finally:
             self._table.blockSignals(False)
         self._update_summary()
@@ -451,10 +451,10 @@ class SavedRunsDialog(QDialog):
             self,
             "Delete saved runs",
             f"Delete {len(checked_run_ids)} checked saved runs from history?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         )
-        if reply != QMessageBox.Yes:
+        if reply != QMessageBox.StandardButton.Yes:
             return
 
         try:
@@ -546,7 +546,7 @@ class SavedRunsDialog(QDialog):
             snapshot=snapshot,
             asset_db_path=self._asset_db_path_from_window(),
         )
-        if dialog.exec_() and dialog.was_applied():
+        if dialog.exec() and dialog.was_applied():
             main_window = self._parent_with_attr("_run_setup_tab")
             run_setup_tab = getattr(main_window, "_run_setup_tab", None)
             refresh = getattr(run_setup_tab, "refresh_validation_summary", None)
@@ -593,10 +593,10 @@ class ResultDetailDialog(QDialog):
         self._text.setPlaceholderText("No detail available.")
         layout.addWidget(self._text, 1)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.Close, parent=self)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, parent=self)
         buttons.rejected.connect(self.reject)
         buttons.accepted.connect(self.accept)
-        buttons.button(QDialogButtonBox.Close).clicked.connect(self.close)
+        buttons.button(QDialogButtonBox.StandardButton.Close).clicked.connect(self.close)
         layout.addWidget(buttons)
 
     def set_result(self, *, summary: str, detail_text: str) -> None:
@@ -647,7 +647,7 @@ class ResultsTab(QWidget):
         self._detail_dialog: ResultDetailDialog | None = None
         self._auto_refreshed_on_first_activation = False
         self._last_sort_column = -1
-        self._last_sort_order = Qt.AscendingOrder
+        self._last_sort_order = Qt.SortOrder.AscendingOrder
         self._build_ui()
         self._apply_auto_context()
 
@@ -656,7 +656,7 @@ class ResultsTab(QWidget):
         root_layout.setContentsMargins(12, 12, 12, 12)
         root_layout.setSpacing(8)
 
-        splitter = QSplitter(Qt.Vertical, self)
+        splitter = QSplitter(Qt.Orientation.Vertical, self)
         splitter.setChildrenCollapsible(False)
         root_layout.addWidget(splitter, 1)
 
@@ -733,9 +733,9 @@ class ResultsTab(QWidget):
         self._table = QTableWidget(results_group)
         self._apply_table_columns()
         self._table.setAlternatingRowColors(True)
-        self._table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self._table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self._table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self._table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.verticalHeader().setVisible(False)
         self._table.itemSelectionChanged.connect(self._update_viewer_from_selection)
         self._table.itemChanged.connect(self._on_table_item_changed)
@@ -771,7 +771,7 @@ class ResultsTab(QWidget):
         self._viewer_summary.setWordWrap(True)
         viewer_layout.addWidget(self._viewer_summary)
 
-        self._viewer_splitter = QSplitter(Qt.Vertical, viewer_group)
+        self._viewer_splitter = QSplitter(Qt.Orientation.Vertical, viewer_group)
         self._viewer_splitter.setChildrenCollapsible(False)
 
         self._minimap_widget = ResultsMinimapWidget(self._viewer_splitter)
@@ -1158,7 +1158,7 @@ class ResultsTab(QWidget):
     def _restore_targets_from_saved_run(self) -> None:
         self._apply_auto_history_db_path()
         dialog = SavedRunsDialog(self, history_db_path=self._history_db_path)
-        if not dialog.exec_():
+        if not dialog.exec():
             return
 
         run_id = str(dialog.selected_run_id() or "").strip()
@@ -1175,14 +1175,14 @@ class ResultsTab(QWidget):
             return
 
         box = QMessageBox(self)
-        box.setIcon(QMessageBox.Question)
+        box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle("Restore Targets")
         box.setText(
             f"Append {len(target_rows)} target(s) from run_id={run_id} to the current target list?"
         )
-        append_button = box.addButton("Append to current targets", QMessageBox.AcceptRole)
-        box.addButton("Cancel", QMessageBox.RejectRole)
-        box.exec_()
+        append_button = box.addButton("Append to current targets", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
 
         if box.clickedButton() is not append_button:
             return
@@ -1195,7 +1195,7 @@ class ResultsTab(QWidget):
     def _open_saved_runs_dialog(self) -> None:
         self._apply_auto_history_db_path()
         dialog = SavedRunsDialog(self, history_db_path=self._history_db_path)
-        if not dialog.exec_():
+        if not dialog.exec():
             return
 
         action = str(dialog.selected_action() or "set_run_id").strip().lower()
@@ -1222,7 +1222,7 @@ class ResultsTab(QWidget):
                 return
 
             box = QMessageBox(self)
-            box.setIcon(QMessageBox.Question)
+            box.setIcon(QMessageBox.Icon.Question)
             box.setWindowTitle("Append Targets")
             message = (
                 f"Append {len(target_rows)} target(s) from "
@@ -1231,9 +1231,9 @@ class ResultsTab(QWidget):
             if empty_run_ids:
                 message += "\n\nNo target rows were found for: " + ", ".join(empty_run_ids)
             box.setText(message)
-            append_button = box.addButton("Append Targets", QMessageBox.AcceptRole)
-            box.addButton("Cancel", QMessageBox.RejectRole)
-            box.exec_()
+            append_button = box.addButton("Append Targets", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+            box.exec()
 
             if box.clickedButton() is not append_button:
                 return
@@ -1462,7 +1462,7 @@ class ResultsTab(QWidget):
 
     def _apply_table_column_sizing(self) -> None:
         try:
-            from PyQt5.QtWidgets import QHeaderView  # type: ignore
+            from PyQt6.QtWidgets import QHeaderView  # type: ignore
         except Exception:
             try:
                 from PySide6.QtWidgets import QHeaderView  # type: ignore
@@ -1505,13 +1505,13 @@ class ResultsTab(QWidget):
 
         for idx, (field, _label) in enumerate(columns):
             if field in fixed_fields:
-                header.setSectionResizeMode(idx, QHeaderView.Fixed)
+                header.setSectionResizeMode(idx, QHeaderView.ResizeMode.Fixed)
             else:
-                header.setSectionResizeMode(idx, QHeaderView.Interactive)
+                header.setSectionResizeMode(idx, QHeaderView.ResizeMode.Interactive)
             self._table.setColumnWidth(idx, min_widths.get(field, 100))
 
         self._table.setWordWrap(False)
-        self._table.setTextElideMode(Qt.ElideNone)
+        self._table.setTextElideMode(Qt.TextElideMode.ElideNone)
 
         viewport_width = max(0, self._table.viewport().width())
         fixed_total = sum(min_widths.get(field, 100) for field, _label in columns if field in fixed_fields)
@@ -1547,10 +1547,10 @@ class ResultsTab(QWidget):
     def _sort_results_by_column(self, column: int) -> None:
         if column == 0:
             return
-        if column == self._last_sort_column and self._last_sort_order == Qt.AscendingOrder:
-            order = Qt.DescendingOrder
+        if column == self._last_sort_column and self._last_sort_order == Qt.SortOrder.AscendingOrder:
+            order = Qt.SortOrder.DescendingOrder
         else:
-            order = Qt.AscendingOrder
+            order = Qt.SortOrder.AscendingOrder
         self._last_sort_column = column
         self._last_sort_order = order
         self._table.sortItems(column, order)
@@ -1582,15 +1582,15 @@ class ResultsTab(QWidget):
     def _populate_table(self) -> None:
         columns = self._TABLE_COLUMNS
         self._table.setWordWrap(False)
-        self._table.setTextElideMode(Qt.ElideNone)
+        self._table.setTextElideMode(Qt.TextElideMode.ElideNone)
         self._table.setRowCount(len(self._rows))
         right_aligned_fields = {"final_rank_display", "selection_score_display"}
 
         for row_index, record in enumerate(self._rows):
             check_item = SortableTableWidgetItem("")
-            check_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
-            check_item.setCheckState(Qt.Unchecked)
-            check_item.setTextAlignment(int(Qt.AlignCenter | Qt.AlignVCenter))
+            check_item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable)
+            check_item.setCheckState(Qt.CheckState.Unchecked)
+            check_item.setTextAlignment(int(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter))
             check_item.setData(_ROW_RECORD_ROLE, dict(record))
             check_item.setData(_SORT_KEY_ROLE, table_sort_key(row_index, SORT_NUMBER))
             self._table.setItem(row_index, 0, check_item)
@@ -1611,7 +1611,7 @@ class ResultsTab(QWidget):
 
         self._apply_table_column_sizing()
         try:
-            from PyQt5.QtCore import QTimer  # type: ignore
+            from PyQt6.QtCore import QTimer  # type: ignore
         except Exception:
             try:
                 from PySide6.QtCore import QTimer  # type: ignore
@@ -1635,9 +1635,9 @@ class ResultsTab(QWidget):
         align_right: bool = False,
     ) -> None:
         item = SortableTableWidgetItem(text)
-        alignment = Qt.AlignVCenter | (Qt.AlignRight if align_right else Qt.AlignLeft)
+        alignment = Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignRight if align_right else Qt.AlignmentFlag.AlignLeft)
         item.setTextAlignment(int(alignment))
-        item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+        item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
         item.setData(_ROW_RECORD_ROLE, dict(record))
         item.setData(
             _SORT_KEY_ROLE,
@@ -1697,7 +1697,7 @@ class ResultsTab(QWidget):
             for row in range(self._table.rowCount()):
                 item = self._table.item(row, 0)
                 if item is not None:
-                    item.setCheckState(Qt.Checked)
+                    item.setCheckState(Qt.CheckState.Checked)
         finally:
             self._table.blockSignals(False)
         self._update_checked_summary()
@@ -1733,7 +1733,7 @@ class ResultsTab(QWidget):
                 item = self._table.item(row_index, 0)
                 if item is None:
                     continue
-                item.setCheckState(Qt.Checked if row_index < top_n else Qt.Unchecked)
+                item.setCheckState(Qt.CheckState.Checked if row_index < top_n else Qt.CheckState.Unchecked)
         finally:
             self._table.blockSignals(False)
 
@@ -1748,7 +1748,7 @@ class ResultsTab(QWidget):
             for row in range(self._table.rowCount()):
                 item = self._table.item(row, 0)
                 if item is not None:
-                    item.setCheckState(Qt.Unchecked)
+                    item.setCheckState(Qt.CheckState.Unchecked)
         finally:
             self._table.blockSignals(False)
         self._update_checked_summary()
@@ -1763,7 +1763,7 @@ class ResultsTab(QWidget):
             item = self._table.item(row_index, 0)
             if item is None:
                 continue
-            if item.checkState() == Qt.Checked:
+            if item.checkState() == Qt.CheckState.Checked:
                 checked_rows.append(self._record_for_table_row(row_index))
         return checked_rows
 
@@ -1955,7 +1955,7 @@ class ResultsTab(QWidget):
             self._table.selectRow(row_index)
 
             if item is not None:
-                self._table.scrollToItem(item, QAbstractItemView.PositionAtCenter)
+                self._table.scrollToItem(item, QAbstractItemView.ScrollHint.PositionAtCenter)
             else:
                 self._update_viewer_from_selection()
             return
@@ -1980,7 +1980,7 @@ class ResultsTab(QWidget):
             checked_count=len(self.get_checked_candidate_ids()),
             adapter_display=self._resolve_adapter_display_value(sample_record),
         )
-        if dialog.exec_() != dialog.Accepted:
+        if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
         settings = dialog.export_settings()

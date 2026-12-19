@@ -6,10 +6,10 @@ from importlib.util import find_spec
 
 
 def _qt_app():
-    if find_spec("PyQt5") is None:
-        raise unittest.SkipTest("PyQt5 is not available")
+    if find_spec("PyQt6") is None:
+        raise unittest.SkipTest("PyQt6 is not available")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt5.QtWidgets import QApplication
+    from PyQt6.QtWidgets import QApplication
 
     return QApplication.instance() or QApplication([])
 
@@ -36,7 +36,7 @@ class AssetsTabAuditResultsQtTests(unittest.TestCase):
 
     def test_sequence_asset_audit_results_show_structured_fields(self) -> None:
         self._app = _qt_app()
-        from PyQt5.QtCore import Qt
+        from PyQt6.QtCore import Qt
 
         tab = self._make_tab()
         tab._sequence_assets = [_asset_row("P1S41", "adaptor_5p")]
@@ -69,7 +69,7 @@ class AssetsTabAuditResultsQtTests(unittest.TestCase):
         self.assertEqual(tab.asset_audit_hits_value.text(), "21")
         self.assertEqual(tab.asset_audit_hits_table.rowCount(), 2)
         self.assertEqual(tab.asset_audit_hits_table.item(0, 0).text(), "contig_1")
-        stored_hit = tab.asset_audit_hits_table.item(0, 0).data(Qt.UserRole)
+        stored_hit = tab.asset_audit_hits_table.item(0, 0).data(Qt.ItemDataRole.UserRole)
         self.assertEqual(stored_hit.get("sseqid"), "contig_1")
 
     def test_pair_audit_results_do_not_mix_up_5p_and_3p(self) -> None:

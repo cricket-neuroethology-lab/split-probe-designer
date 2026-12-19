@@ -21,9 +21,9 @@ class DesignDefaultsSnapshotMergeTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        if find_spec("PyQt5") is None:
-            raise unittest.SkipTest("PyQt5 is not installed in this Python environment")
-        from PyQt5.QtWidgets import QApplication
+        if find_spec("PyQt6") is None:
+            raise unittest.SkipTest("PyQt6 is not installed in this Python environment")
+        from PyQt6.QtWidgets import QApplication
 
         cls._app = QApplication.instance() or QApplication([])
         from split_probe_designer.ui.tabs.run_setup_tab import RunSetupTab
@@ -265,9 +265,9 @@ class DesignParametersDialogWidgetContractTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        if find_spec("PyQt5") is None:
-            raise unittest.SkipTest("PyQt5 is not installed in this Python environment")
-        from PyQt5.QtWidgets import QApplication
+        if find_spec("PyQt6") is None:
+            raise unittest.SkipTest("PyQt6 is not installed in this Python environment")
+        from PyQt6.QtWidgets import QApplication
 
         cls._app = QApplication.instance() or QApplication([])
 

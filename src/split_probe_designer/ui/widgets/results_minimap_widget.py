@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from PyQt5.QtCore import Qt, QRectF, pyqtSignal
-from PyQt5.QtGui import QColor, QPainter, QPen, QBrush, QFontDatabase
-from PyQt5.QtWidgets import QWidget
+from PyQt6.QtCore import Qt, QRectF, pyqtSignal
+from PyQt6.QtGui import QColor, QPainter, QPen, QBrush, QFontDatabase
+from PyQt6.QtWidgets import QWidget
 
 from split_probe_designer.ui.widgets.results_minimap_contract import (
     annotation_color_hex,
@@ -64,7 +64,7 @@ class ResultsMinimapWidget(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.fillRect(self.rect(), self.palette().base())
         margin = 12
         header_y = 14
@@ -82,7 +82,7 @@ class ResultsMinimapWidget(QWidget):
 
         if not rows:
             painter.setPen(self.palette().text().color())
-            painter.drawText(self.rect(), Qt.AlignCenter, "No minimap data")
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No minimap data")
             return
 
         max_end = 0
@@ -99,7 +99,7 @@ class ResultsMinimapWidget(QWidget):
         )
         base_y = max(20, int((self.height() - band_h) / 2.0) - 6)
         target_bar = QRectF(margin, base_y, width, band_h)
-        painter.setPen(Qt.NoPen)
+        painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QBrush(QColor("#FFFFFF")))
         painter.drawRoundedRect(target_bar, 3, 3)
 
@@ -120,7 +120,7 @@ class ResultsMinimapWidget(QWidget):
             x1 = margin + (e / scale_length) * width
             fill, text_color = self._annotation_colors(str(annotation.get("annotation_type") or ""))
             rect = QRectF(x0, base_y, max(1, x1 - x0), band_h)
-            painter.setPen(Qt.NoPen)
+            painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QBrush(fill))
             painter.drawRect(rect.intersected(target_bar))
             label = str(annotation.get("label") or annotation.get("annotation_type") or "").strip()
@@ -128,7 +128,7 @@ class ResultsMinimapWidget(QWidget):
                 annotation_label_specs.append((rect, label, text_color))
 
         painter.setPen(QPen(QColor("#666666"), 1))
-        painter.setBrush(Qt.NoBrush)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(target_bar, 3, 3)
 
         lanes: list[list[tuple[int, int]]] = []
@@ -192,7 +192,7 @@ class ResultsMinimapWidget(QWidget):
             if candidate_id:
                 self._hit_regions.append((QRectF(rect), candidate_id))
 
-        label_font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
+        label_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
         label_font.setPointSize(7)
         painter.setFont(label_font)
         label_metrics = painter.fontMetrics()
@@ -211,10 +211,10 @@ class ResultsMinimapWidget(QWidget):
                 label_height=label_metrics.height(),
             )
             painter.setPen(text_color)
-            painter.drawText(QRectF(label_x, label_y, label_w, label_h), Qt.AlignCenter, label)
+            painter.drawText(QRectF(label_x, label_y, label_w, label_h), Qt.AlignmentFlag.AlignCenter, label)
 
         painter.setPen(self.palette().text().color())
-        title_font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
+        title_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
         title_font.setPointSize(11)
         painter.setFont(title_font)
         target_label = self._selected_target_display or self._selected_target_id or "N/A"
@@ -222,7 +222,7 @@ class ResultsMinimapWidget(QWidget):
         painter.drawText(margin, header_y, label)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             pos = event.localPos() if hasattr(event, "localPos") else event.pos()
             for rect, candidate_id in reversed(self._hit_regions):
                 if rect.contains(pos):

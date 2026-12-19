@@ -63,7 +63,7 @@ Prepare:
 5. Write permission for the checkout, export destinations, and the default
    application data directory `~/.split-probe-designer`.
 
-The macOS definition provides Python 3.11, PyQt 5.15, SQLite, Bowtie2 2.5.5,
+The macOS definition provides Python 3.11, PyQt 6.11, SQLite, Bowtie2 2.5.5,
 BLAST+ 2.16.0, Primer3 2.6.1, primer3-py 2.3.0, ViennaRNA 2.7.2, and openpyxl.
 The Ubuntu x86_64 definition uses BLAST+ 2.17.0 and primer3-py 2.2.0 while
 retaining the other listed scientific versions. RNAstructure is optional and

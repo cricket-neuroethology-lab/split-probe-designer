@@ -115,7 +115,7 @@ class S1V200MigrationTests(unittest.TestCase):
         with TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "assets.sqlite3"
             ensure_design_parameter_preset_schema(db_path)
-            from PyQt5.QtWidgets import QApplication
+            from PyQt6.QtWidgets import QApplication
             from split_probe_designer.ui.dialogs.design_parameters_dialog import DesignParametersDialog
 
             app = QApplication.instance() or QApplication([])

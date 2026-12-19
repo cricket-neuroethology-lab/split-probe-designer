@@ -5,9 +5,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from PyQt5.QtCore import QTimer
-from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication
+from PyQt6.QtCore import QTimer
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication
 from split_probe_designer.db import asset_db as db
 from split_probe_designer.jobs import design_run_stub as worker
 from split_probe_designer.scientific_contracts import SCORING_WEIGHTS
@@ -89,7 +89,7 @@ class WeightPrecisionTests(unittest.TestCase):
         self.dialog.show()
         QTimer.singleShot(10, self.dialog.close)
         QTimer.singleShot(20, self.app.quit)
-        self.app.exec_()
+        self.app.exec()
 
 
 if __name__ == '__main__':

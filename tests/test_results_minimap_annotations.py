@@ -73,10 +73,10 @@ class ResultsMinimapAnnotationTests(unittest.TestCase):
         )
 
     def test_set_rows_accepts_annotation_rows(self) -> None:
-        if find_spec("PyQt5") is None:
-            self.skipTest("PyQt5 is not installed in this Python environment")
+        if find_spec("PyQt6") is None:
+            self.skipTest("PyQt6 is not installed in this Python environment")
 
-        from PyQt5.QtWidgets import QApplication
+        from PyQt6.QtWidgets import QApplication
 
         from split_probe_designer.ui.widgets.results_minimap_widget import ResultsMinimapWidget
 

@@ -154,10 +154,10 @@ class RunDesignParametersViewerTests(unittest.TestCase):
         )
 
     def test_viewer_apply_button_enabled_for_snapshot_with_missing_preset(self) -> None:
-        if find_spec("PyQt5") is None:
-            self.skipTest("PyQt5 is not available")
+        if find_spec("PyQt6") is None:
+            self.skipTest("PyQt6 is not available")
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from PyQt5.QtWidgets import QApplication
+        from PyQt6.QtWidgets import QApplication
 
         from split_probe_designer.ui.dialogs.run_design_parameters_viewer_dialog import (
             RunDesignParametersViewerDialog,
@@ -184,10 +184,10 @@ class RunDesignParametersViewerTests(unittest.TestCase):
         self.assertTrue(dialog.apply_button.isEnabled())
 
     def test_viewer_apply_button_disabled_without_snapshot_sections(self) -> None:
-        if find_spec("PyQt5") is None:
-            self.skipTest("PyQt5 is not available")
+        if find_spec("PyQt6") is None:
+            self.skipTest("PyQt6 is not available")
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from PyQt5.QtWidgets import QApplication
+        from PyQt6.QtWidgets import QApplication
 
         from split_probe_designer.ui.dialogs.run_design_parameters_viewer_dialog import (
             RunDesignParametersViewerDialog,

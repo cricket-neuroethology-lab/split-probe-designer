@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt5.QtWidgets import (
+from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QHBoxLayout,
@@ -87,10 +87,10 @@ class PreviewSnapshotBrowserDialog(QDialog):
         content_row.addLayout(right_col, 2)
         root_layout.addLayout(content_row, 1)
 
-        button_box = QDialogButtonBox(QDialogButtonBox.Close)
+        button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         button_box.rejected.connect(self.reject)
         button_box.accepted.connect(self.accept)
-        button_box.button(QDialogButtonBox.Close).clicked.connect(self.accept)
+        button_box.button(QDialogButtonBox.StandardButton.Close).clicked.connect(self.accept)
         root_layout.addWidget(button_box)
 
     def selected_snapshot(self) -> dict[str, object] | None:

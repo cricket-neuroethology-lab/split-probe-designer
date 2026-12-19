@@ -41,7 +41,7 @@ LINUX_SHELL_SCRIPTS = [INSTALL_SCRIPT, UNINSTALL_SCRIPT, LAUNCHER_SCRIPT, ENSURE
 # To exercise the installer's own `uname -s == Linux` gate (and therefore
 # the rest of its logic) even on a non-Linux dev machine, tests below
 # that need to get past that gate prepend a fake `uname` shim reporting
-# "Linux" to PATH. This does not fake conda, PyQt5, or any real tool --
+# "Linux" to PATH. This does not fake conda, PyQt6, or any real tool --
 # only the single `uname -s` string the installer branches on.
 IS_REAL_LINUX = os.uname().sysname == "Linux"
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt5.QtWidgets import (
+from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -123,10 +123,10 @@ class AssetPlaceholderManagerDialog(QDialog):
         self.preview_text.setReadOnly(True)
         root_layout.addWidget(self.preview_text, 1)
 
-        self.button_box = QDialogButtonBox(QDialogButtonBox.Close)
+        self.button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         self.button_box.rejected.connect(self.reject)
         self.button_box.accepted.connect(self.accept)
-        self.button_box.button(QDialogButtonBox.Close).clicked.connect(self.accept)
+        self.button_box.button(QDialogButtonBox.StandardButton.Close).clicked.connect(self.accept)
         root_layout.addWidget(self.button_box)
 
     def _resolve_asset_db_path(self) -> Path:
@@ -250,7 +250,7 @@ class AssetPlaceholderManagerDialog(QDialog):
             "Delete Placeholder Asset",
             f"Delete placeholder asset?\n\nType={asset_type}\nAsset ID={asset_id}",
         )
-        if confirm != QMessageBox.Yes:
+        if confirm != QMessageBox.StandardButton.Yes:
             return
 
         try:

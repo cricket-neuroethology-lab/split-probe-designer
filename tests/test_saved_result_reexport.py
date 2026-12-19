@@ -77,7 +77,7 @@ class IndependentSavedExportTests(fixture.PublicationTests):
 class QtSaveFlowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from PyQt5.QtWidgets import QApplication
+        from PyQt6.QtWidgets import QApplication
         cls.app=QApplication.instance() or QApplication([])
     def test_R09_cancel_does_not_recover_or_write(self):
         from split_probe_designer.ui.tabs.results_tab import ResultsTab
@@ -85,7 +85,8 @@ class QtSaveFlowTests(unittest.TestCase):
         tab=ResultsTab();self.addCleanup(tab.close)
         row=dict(candidate_id='C',target_name='Name',p1_display_full='ACGT',p2_display_full='TGCA');tab._rows=[row]
         with patch.object(module,'ExportDialog') as dialog,patch.object(module.QFileDialog,'getSaveFileName',return_value=('','')) as save,patch.object(tab,'_recover_fasta_export_publications',side_effect=AssertionError('historical recovery must not run')),patch.object(tab,'_build_fasta_export_text') as build:
-            dialog.return_value.exec_.return_value=dialog.return_value.Accepted
+            from PyQt6.QtWidgets import QDialog
+            dialog.return_value.exec.return_value=QDialog.DialogCode.Accepted
             dialog.return_value.export_settings.return_value=dict(SETTINGS,format='FASTA')
             tab._open_export_dialog();save.assert_called_once();build.assert_not_called()
     def test_R14_R15_uses_shared_Qt_save_dialog_defaults(self):

@@ -10,10 +10,10 @@ from unittest.mock import MagicMock, patch
 
 
 def _qt_app():
-    if find_spec("PyQt5") is None:
-        raise unittest.SkipTest("PyQt5 is not available")
+    if find_spec("PyQt6") is None:
+        raise unittest.SkipTest("PyQt6 is not available")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt5.QtWidgets import QApplication
+    from PyQt6.QtWidgets import QApplication
 
     return QApplication.instance() or QApplication([])
 
@@ -55,8 +55,8 @@ class _RuntimeContextStub:
 class _MessageBoxRecorder:
     """Records which buttons a QMessageBox offered and can simulate a click
     without ever entering a real modal event loop. Use via
-    `patch("PyQt5.QtWidgets.QMessageBox.exec_", recorder.as_patch_target(), create=True)`
-    -- exec_ must be patched with a plain function (not a bare callable
+    `patch("PyQt6.QtWidgets.QMessageBox.exec", recorder.as_patch_target(), create=True)`
+    -- exec must be patched with a plain function (not a bare callable
     object) so Python's normal instance-method binding still passes the box
     instance through as the first argument."""
 
@@ -135,7 +135,7 @@ class SingleRunCompletionPromptTests(unittest.TestCase):
         with TemporaryDirectory() as tmp_dir:
             tab, main_window_stub = self._make_tab_with_run(tmp_dir)
             recorder = _MessageBoxRecorder(click_text="Keep current results")
-            with patch("PyQt5.QtWidgets.QMessageBox.exec_", recorder.as_patch_target(), create=True):
+            with patch("PyQt6.QtWidgets.QMessageBox.exec", recorder.as_patch_target(), create=True):
                 tab._on_design_run_finished(0, None)
             self.assertEqual(recorder.exec_count, 1)
             self.assertIn("Keep current results", recorder.seen_button_texts[0])
@@ -145,7 +145,7 @@ class SingleRunCompletionPromptTests(unittest.TestCase):
         with TemporaryDirectory() as tmp_dir:
             tab, main_window_stub = self._make_tab_with_run(tmp_dir)
             recorder = _MessageBoxRecorder(click_text="Keep current results")
-            with patch("PyQt5.QtWidgets.QMessageBox.exec_", recorder.as_patch_target(), create=True):
+            with patch("PyQt6.QtWidgets.QMessageBox.exec", recorder.as_patch_target(), create=True):
                 tab._on_design_run_finished(0, None)
             main_window_stub.show_results_tab_for_run.assert_not_called()
 
@@ -153,7 +153,7 @@ class SingleRunCompletionPromptTests(unittest.TestCase):
         with TemporaryDirectory() as tmp_dir:
             tab, main_window_stub = self._make_tab_with_run(tmp_dir, run_id="RUN_NEW")
             recorder = _MessageBoxRecorder(click_text="Show new results")
-            with patch("PyQt5.QtWidgets.QMessageBox.exec_", recorder.as_patch_target(), create=True):
+            with patch("PyQt6.QtWidgets.QMessageBox.exec", recorder.as_patch_target(), create=True):
                 tab._on_design_run_finished(0, None)
             main_window_stub.show_results_tab_for_run.assert_called_once_with(
                 "RUN_NEW", refresh_now=True
@@ -169,7 +169,7 @@ class SingleRunCompletionPromptTests(unittest.TestCase):
                 box_self.reject()
                 return 0
 
-            with patch("PyQt5.QtWidgets.QMessageBox.exec_", fake_exec, create=True):
+            with patch("PyQt6.QtWidgets.QMessageBox.exec", fake_exec, create=True):
                 tab._on_design_run_finished(0, None)
             self.assertEqual(captured_box.get("default"), "Keep current results")
 
@@ -177,8 +177,8 @@ class SingleRunCompletionPromptTests(unittest.TestCase):
         with TemporaryDirectory() as tmp_dir:
             tab, main_window_stub = self._make_tab_with_run(tmp_dir)
             recorder = _MessageBoxRecorder()
-            with patch("PyQt5.QtWidgets.QMessageBox.exec_", recorder.as_patch_target(), create=True), \
-                 patch("PyQt5.QtWidgets.QMessageBox.critical", return_value=None):
+            with patch("PyQt6.QtWidgets.QMessageBox.exec", recorder.as_patch_target(), create=True), \
+                 patch("PyQt6.QtWidgets.QMessageBox.critical", return_value=None):
                 tab._on_design_run_finished(1, None)
             for texts in recorder.seen_button_texts:
                 self.assertNotIn("Show new results", texts)
@@ -190,9 +190,9 @@ class SingleRunCompletionPromptTests(unittest.TestCase):
             tab._abort_requested_by_user = True
 
             def fail_if_called(box_self):
-                raise AssertionError("QMessageBox.exec_ must not be called for an aborted run")
+                raise AssertionError("QMessageBox.exec must not be called for an aborted run")
 
-            with patch("PyQt5.QtWidgets.QMessageBox.exec_", fail_if_called, create=True):
+            with patch("PyQt6.QtWidgets.QMessageBox.exec", fail_if_called, create=True):
                 tab._on_design_run_finished(1, None)
             main_window_stub.show_results_tab_for_run.assert_not_called()
 
@@ -247,7 +247,7 @@ class BatchCompletionSummaryTests(unittest.TestCase):
             def fail_if_called(box_self):
                 raise AssertionError("no modal may appear for an individual batch-target completion")
 
-            with patch("PyQt5.QtWidgets.QMessageBox.exec_", fail_if_called, create=True):
+            with patch("PyQt6.QtWidgets.QMessageBox.exec", fail_if_called, create=True):
                 tab._on_design_run_finished(0, None)
             self.assertEqual(tab._batch_completed_run_ids, ["RUN_B1"])
             main_window_stub.show_results_tab_for_run.assert_not_called()
@@ -263,7 +263,7 @@ class BatchCompletionSummaryTests(unittest.TestCase):
             tab._batch_stop_requested = False
 
             recorder = _MessageBoxRecorder(click_text="Keep current results")
-            with patch("PyQt5.QtWidgets.QMessageBox.exec_", recorder.as_patch_target(), create=True):
+            with patch("PyQt6.QtWidgets.QMessageBox.exec", recorder.as_patch_target(), create=True):
                 tab._finalize_batch_run()
 
             self.assertEqual(recorder.exec_count, 1)
@@ -281,7 +281,7 @@ class BatchCompletionSummaryTests(unittest.TestCase):
             tab._batch_queue = []
 
             recorder = _MessageBoxRecorder(click_text="Show latest completed run")
-            with patch("PyQt5.QtWidgets.QMessageBox.exec_", recorder.as_patch_target(), create=True):
+            with patch("PyQt6.QtWidgets.QMessageBox.exec", recorder.as_patch_target(), create=True):
                 tab._finalize_batch_run()
 
             main_window_stub.show_results_tab_for_run.assert_called_once_with(
@@ -298,7 +298,7 @@ class BatchCompletionSummaryTests(unittest.TestCase):
             tab._batch_queue = []
 
             recorder = _MessageBoxRecorder(click_text="Keep current results")
-            with patch("PyQt5.QtWidgets.QMessageBox.exec_", recorder.as_patch_target(), create=True):
+            with patch("PyQt6.QtWidgets.QMessageBox.exec", recorder.as_patch_target(), create=True):
                 tab._finalize_batch_run()
 
             self.assertNotIn("Show latest completed run", recorder.seen_button_texts[0])
@@ -315,7 +315,7 @@ class BatchCompletionSummaryTests(unittest.TestCase):
             tab._batch_queue = []
 
             recorder = _MessageBoxRecorder(click_text="Show latest completed run")
-            with patch("PyQt5.QtWidgets.QMessageBox.exec_", recorder.as_patch_target(), create=True):
+            with patch("PyQt6.QtWidgets.QMessageBox.exec", recorder.as_patch_target(), create=True):
                 tab._finalize_batch_run()
 
             main_window_stub.show_results_tab_for_run.assert_called_once_with(
@@ -375,7 +375,7 @@ class SavedRunsDialogBatchHighlightTests(unittest.TestCase):
             self.assertNotIn("Highlighted", dialog._summary.text())
 
     def test_checked_rows_search_and_set_run_id_contracts_unaffected(self) -> None:
-        from PyQt5.QtCore import Qt
+        from PyQt6.QtCore import Qt
 
         from split_probe_designer.ui.tabs.results_tab import SavedRunsDialog
 
@@ -398,7 +398,7 @@ class SavedRunsDialogBatchHighlightTests(unittest.TestCase):
             # Checked-row contract (Append Targets source) still works.
             for row in range(dialog._table.rowCount()):
                 if dialog._table.item(row, 1).text() == "RUN_STANDALONE":
-                    dialog._table.item(row, 0).setCheckState(Qt.Checked)
+                    dialog._table.item(row, 0).setCheckState(Qt.CheckState.Checked)
             self.assertEqual(dialog._checked_run_ids(), ["RUN_STANDALONE"])
 
             # Set Run ID still uses the current/highlighted row.

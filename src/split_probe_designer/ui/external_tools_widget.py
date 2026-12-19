@@ -1,16 +1,23 @@
 from __future__ import annotations
 
 # [P0010] begin
+import hashlib
+import json
+import logging
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import QThread, Qt
+from PyQt6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QFileDialog,
     QFormLayout,
     QGridLayout,
     QGroupBox,
+    QHeaderView,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -22,6 +29,8 @@ from PyQt5.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from split_probe_designer.external.async_tool_worker import ExternalToolWorker
 
 from split_probe_designer.db.asset_db import (
     get_environment_config,
@@ -88,9 +97,18 @@ class ExternalToolsWidget(QWidget):
         self._rna_version_labels: dict[str, dict[str, QLabel]] = {}
         self._rna_mode_summary_labels: dict[str, QLabel] = {}
         self._rna_last_results: dict[str, dict[str, dict]] = {}
+        self._session_id = uuid.uuid4().hex
+        self._active_request: dict | None = None
+        self._worker: ExternalToolWorker | None = None
+        self._worker_thread: QThread | None = None
+        self._detection_busy = False
+        self._closing = False
 
         self._build_ui()
         self.reload_from_db()
+        app = QApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self.shutdown_workers)
 
     def _build_ui(self) -> None:
         root_layout = QVBoxLayout(self)
@@ -152,13 +170,13 @@ class ExternalToolsWidget(QWidget):
         conda_layout = QVBoxLayout(conda_page)
         conda_layout.setContentsMargins(0, 0, 0, 0)
         conda_layout.setSpacing(0)
-        conda_layout.addWidget(self._build_conda_mode_group(), 0, Qt.AlignTop)
+        conda_layout.addWidget(self._build_conda_mode_group(), 0, Qt.AlignmentFlag.AlignTop)
 
         explicit_page = QWidget()
         explicit_layout = QVBoxLayout(explicit_page)
         explicit_layout.setContentsMargins(0, 0, 0, 0)
         explicit_layout.setSpacing(0)
-        explicit_layout.addWidget(self._build_explicit_mode_group(), 0, Qt.AlignTop)
+        explicit_layout.addWidget(self._build_explicit_mode_group(), 0, Qt.AlignmentFlag.AlignTop)
 
         self.mode_stack.addWidget(conda_page)
         self.mode_stack.addWidget(explicit_page)
@@ -172,15 +190,15 @@ class ExternalToolsWidget(QWidget):
 
         table = QTableWidget(len(TOOL_NAMES), 4)
         table.setHorizontalHeaderLabels(["Tool", "Resolved Path", "Version", "Status"])
-        table.setFocusPolicy(Qt.NoFocus)
+        table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         table.setAlternatingRowColors(True)
 
         header = table.horizontalHeader()
         header.setStretchLastSection(False)
-        header.setSectionResizeMode(0, header.ResizeToContents)
-        header.setSectionResizeMode(1, header.Stretch)
-        header.setSectionResizeMode(2, header.ResizeToContents)
-        header.setSectionResizeMode(3, header.Stretch)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
 
         self._conda_resolved_path_labels.clear()
         self._conda_version_labels.clear()
@@ -188,7 +206,7 @@ class ExternalToolsWidget(QWidget):
 
         for row, tool_name in enumerate(TOOL_NAMES):
             label_item = QTableWidgetItem(tool_name)
-            label_item.setFlags(label_item.flags() & ~Qt.ItemIsEditable)
+            label_item.setFlags(label_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             table.setItem(row, 0, label_item)
 
             path_label = QLabel("N/A")
@@ -206,9 +224,9 @@ class ExternalToolsWidget(QWidget):
             self._conda_status_labels[tool_name] = status_label
 
         table.verticalHeader().setVisible(False)
-        table.setSelectionMode(table.NoSelection)
-        table.setEditTriggers(table.NoEditTriggers)
-        table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         row_height = max(22, table.verticalHeader().defaultSectionSize())
         header_height = max(24, table.horizontalHeader().sizeHint().height())
@@ -402,6 +420,10 @@ class ExternalToolsWidget(QWidget):
         self.test_all_button = QPushButton("Test All")
         self.test_all_button.clicked.connect(self.test_all_tools)
 
+        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.clicked.connect(self.cancel_active_operation)
+
         self.save_button = QPushButton("Save")
         self.save_button.clicked.connect(self.save_to_db)
 
@@ -409,6 +431,7 @@ class ExternalToolsWidget(QWidget):
         layout.addWidget(self.reload_button, 0)
         layout.addWidget(self.auto_detect_button, 0)
         layout.addWidget(self.test_all_button, 0)
+        layout.addWidget(self.cancel_button, 0)
         layout.addWidget(self.save_button, 0)
         return container
 
@@ -1088,4 +1111,233 @@ class ExternalToolsWidget(QWidget):
 
         self._update_mode_ui()
         self.status_label.setText(overall_message)
+
+    def _current_worker_snapshot(self) -> tuple[dict, dict, dict]:
+        return (
+            self._collect_environment_form(),
+            self._collect_tool_forms(),
+            self._collect_rna_tool_forms(),
+        )
+
+    @staticmethod
+    def _snapshot_fingerprint(snapshot: tuple[dict, dict, dict]) -> str:
+        payload = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _set_worker_busy(self, busy: bool) -> None:
+        self._detection_busy = bool(busy)
+        for control in (
+            self.auto_detect_button,
+            self.test_all_button,
+            self.save_button,
+            self.reload_button,
+            self.resolution_mode_combo,
+        ):
+            control.setEnabled(not busy)
+        self.cancel_button.setEnabled(busy)
+
+    def _start_async_operation(self, operation_type: str) -> None:
+        if self._detection_busy or self._closing:
+            return
+        if "rnastructure" in RNA_LOGICAL_TOOL_NAMES:
+            self._apply_rna_auto_resolution("rnastructure")
+            self._update_rna_tool_ui("rnastructure")
+        snapshot = self._current_worker_snapshot()
+        fingerprint = self._snapshot_fingerprint(snapshot)
+        request_id = uuid.uuid4().hex
+        started_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+        worker = ExternalToolWorker(
+            request_id=request_id,
+            session_id=self._session_id,
+            operation_type=operation_type,
+            fingerprint=fingerprint,
+            started_at=started_at,
+            snapshot_json=json.dumps(
+                {
+                    "environment": snapshot[0],
+                    "tool_forms": snapshot[1],
+                    "rna_forms": snapshot[2],
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
+        )
+        thread = QThread(self)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.progress.connect(self._on_worker_progress)
+        worker.completed.connect(self._on_worker_completed)
+        worker.cancelled.connect(self._on_worker_cancelled)
+        worker.failed.connect(self._on_worker_failed)
+        worker.finished.connect(worker.deleteLater)
+        worker.finished.connect(thread.quit)
+        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(self._on_worker_thread_finished)
+        self._active_request = {
+            "request_id": request_id,
+            "session_id": self._session_id,
+            "operation_type": operation_type,
+            "configuration_fingerprint": fingerprint,
+            "snapshot": snapshot,
+        }
+        self._worker = worker
+        self._worker_thread = thread
+        self._set_worker_busy(True)
+        self.status_label.setText(f"{operation_type.title()} started for the current settings.")
+        thread.start()
+
+    def auto_detect_conda_executable(self, _checked: bool = False) -> None:
+        if self.current_resolution_mode() == "conda_env":
+            detected_path, message = find_conda_executable()
+            if detected_path:
+                self.conda_executable_edit.setText(detected_path)
+            elif not self.conda_executable_edit.text().strip():
+                self.status_label.setText(message)
+                return
+        self._start_async_operation("detect")
+
+    def test_all_tools(self, _checked: bool = False) -> None:
+        self._start_async_operation("validate")
+
+    def _on_worker_progress(self, message: str) -> None:
+        if not self._closing and self._active_request is not None:
+            self.status_label.setText(str(message))
+
+    def _request_is_current(self, result: dict) -> bool:
+        request = self._active_request
+        if request is None:
+            return False
+        for key in ("request_id", "session_id", "operation_type", "configuration_fingerprint"):
+            if str(result.get(key) or "") != str(request.get(key) or ""):
+                return False
+        return self._snapshot_fingerprint(self._current_worker_snapshot()) == str(
+            result.get("configuration_fingerprint") or ""
+        )
+
+    def _apply_worker_payload(self, result: dict) -> tuple[dict, dict]:
+        generic = dict(result.get("generic_results") or {})
+        rna = dict(result.get("rna_results") or {})
+        self._tool_last_results.clear()
+        for tool_name, payload in generic.items():
+            item = dict(payload)
+            self._tool_last_results[tool_name] = item
+            self._update_tool_result_widgets(
+                tool_name,
+                status=str(item.get("status") or "failed"),
+                version=str(item.get("version") or ""),
+                message=str(item.get("message") or ""),
+                resolved_path=str(item.get("resolved_path") or ""),
+            )
+        self._rna_last_results.clear()
+        for logical_name, logical_payload in rna.items():
+            self._rna_last_results[logical_name] = {}
+            for executable_id, payload in dict(logical_payload).items():
+                item = dict(payload)
+                self._rna_last_results[logical_name][executable_id] = item
+                self._update_rna_result_widgets(
+                    logical_name,
+                    executable_id,
+                    status=str(item.get("status") or "failed"),
+                    version=str(item.get("version") or ""),
+                    message=str(item.get("message") or ""),
+                )
+            self._update_rna_tool_ui(logical_name)
+        self._update_mode_ui()
+        return generic, rna
+
+    @staticmethod
+    def _payload_summary(results: dict, label: str, operation_type: str) -> str:
+        total = len(results)
+        available = sum(bool(dict(item).get("available")) for item in results.values())
+        verb = "validated" if operation_type == "validate" else "detected"
+        return f"{label}: {available}/{total} {verb}."
+
+    def _on_worker_completed(self, result: dict) -> None:
+        if self._closing:
+            return
+        if not self._request_is_current(result):
+            self.status_label.setText("Discarded a stale external-tool result; current settings were preserved.")
+            return
+        generic, rna = self._apply_worker_payload(result)
+        operation_type = str(result.get("operation_type") or "")
+        flat_rna = {
+            f"{logical_name}:{name}": payload
+            for logical_name, logical_payload in rna.items()
+            for name, payload in dict(logical_payload).items()
+        }
+        summary = " | ".join(
+            (
+                self._payload_summary(generic, "External tools", operation_type),
+                self._payload_summary(flat_rna, "RNAstructure", operation_type),
+            )
+        )
+        details = [
+            str(value)
+            for value in (
+                result.get("conda_message"),
+                result.get("generic_error"),
+                result.get("rna_error"),
+            )
+            if value
+        ]
+        if operation_type == "validate":
+            self.save_to_db()
+            environment = self._collect_environment_form()
+            status = "success" if generic and all(bool(dict(item).get("available")) for item in generic.values()) else "failed"
+            set_environment_config(
+                self._resolve_asset_db_path(),
+                config_name="default",
+                resolution_mode=environment["resolution_mode"],
+                conda_executable_path=environment["conda_executable_path"],
+                conda_env_name=environment["conda_env_name"],
+                env_python_path=environment["env_python_path"],
+                auto_detect_on_startup=environment["auto_detect_on_startup"],
+                last_test_status=status,
+                last_test_message=summary,
+                last_detected_tools_json=json.dumps(
+                    {"generic": generic, "rna": rna}, ensure_ascii=False, sort_keys=True
+                ),
+            )
+            details.append("Validated results were saved.")
+        else:
+            details.append("Detected paths remain in memory until Save is selected.")
+        self.status_label.setText(" | ".join([summary, *details]))
+
+    def _on_worker_cancelled(self, result: dict) -> None:
+        if not self._closing and self._request_is_current(result):
+            self.status_label.setText("External-tool operation cancelled; no partial result was applied.")
+
+    def _on_worker_failed(self, result: dict) -> None:
+        if not self._closing and self._request_is_current(result):
+            self.status_label.setText(
+                f"External-tool worker failed: {result.get('message')}. No partial result was applied."
+            )
+
+    def _on_worker_thread_finished(self) -> None:
+        self._worker = None
+        self._worker_thread = None
+        self._active_request = None
+        if not self._closing:
+            self._set_worker_busy(False)
+
+    def cancel_active_operation(self) -> None:
+        if self._worker is None:
+            return
+        self.status_label.setText("Cancelling external-tool operation…")
+        self._worker.request_cancel()
+
+    def shutdown_workers(self) -> None:
+        self._closing = True
+        worker = self._worker
+        thread = self._worker_thread
+        if worker is not None:
+            worker.request_cancel()
+        if thread is not None and thread.isRunning():
+            thread.quit()
+            if not thread.wait(5000):
+                logging.getLogger(__name__).error("External-tool worker did not stop during shutdown")
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self.shutdown_workers()
+        super().closeEvent(event)
 # [P0010] end

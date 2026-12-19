@@ -78,11 +78,11 @@ class LocusTests(unittest.TestCase):
 class GuiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from PyQt5.QtWidgets import QApplication
+        from PyQt6.QtWidgets import QApplication
         cls.app=QApplication.instance() or QApplication([])
 
     def test_gui_snapshot_zero_default_and_roundtrip(self):
-        from PyQt5.QtCore import QTimer
+        from PyQt6.QtCore import QTimer
         from split_probe_designer.ui.dialogs.design_parameters_dialog import DesignParametersDialog
         from split_probe_designer.ui.tabs.run_setup_tab import RunSetupTab
         from split_probe_designer.db.asset_db import create_design_parameter_preset, get_design_parameter_preset
@@ -118,7 +118,7 @@ class GuiTests(unittest.TestCase):
             dialog.show()
             QTimer.singleShot(20,dialog.close)
             QTimer.singleShot(40,self.app.quit)
-            self.app.exec_()
+            self.app.exec()
 
 
 if __name__ == "__main__": unittest.main()

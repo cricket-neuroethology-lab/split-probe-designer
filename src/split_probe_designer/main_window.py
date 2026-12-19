@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import QMainWindow, QMessageBox, QTabWidget
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QMainWindow, QMessageBox, QTabWidget
 
 from split_probe_designer.ui.tabs.assets_tab import AssetsTab
 from split_probe_designer.ui.tabs.results_tab import ResultsTab
@@ -21,10 +21,10 @@ class MainWindow(QMainWindow):
 
         self._tab_widget = QTabWidget(self)
         self._tab_widget.setDocumentMode(True)
-        self._tab_widget.setTabPosition(QTabWidget.North)
+        self._tab_widget.setTabPosition(QTabWidget.TabPosition.North)
         self._tab_widget.setMovable(False)
         self._tab_widget.setUsesScrollButtons(False)
-        self._tab_widget.setElideMode(Qt.ElideRight)
+        self._tab_widget.setElideMode(Qt.TextElideMode.ElideRight)
 
         self._run_setup_tab = RunSetupTab(self)
         self._results_tab = ResultsTab(self)
@@ -75,14 +75,14 @@ class MainWindow(QMainWindow):
         )
 
         box = QMessageBox(self)
-        box.setIcon(QMessageBox.Warning)
+        box.setIcon(QMessageBox.Icon.Warning)
         box.setWindowTitle("Active Design Run")
         box.setText(body)
 
-        cancel_button = box.addButton("Cancel", QMessageBox.RejectRole)
-        close_button = box.addButton("Stop Run and Close", QMessageBox.DestructiveRole)
+        cancel_button = box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        close_button = box.addButton("Stop Run and Close", QMessageBox.ButtonRole.DestructiveRole)
         box.setDefaultButton(cancel_button)
-        box.exec_()
+        box.exec()
 
         if box.clickedButton() is cancel_button:
             event.ignore()

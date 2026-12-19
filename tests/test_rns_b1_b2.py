@@ -159,11 +159,11 @@ class MalformedEfn2PipelineTests(unittest.TestCase):
                 self.assertIn("energy output", result["summary"])
 
 
-@unittest.skipUnless(find_spec("PyQt5") is not None, "PyQt5 is not installed")
+@unittest.skipUnless(find_spec("PyQt6") is not None, "PyQt6 is not installed")
 class GuiScoringDescriptionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from PyQt5.QtWidgets import QApplication
+        from PyQt6.QtWidgets import QApplication
         cls.app = QApplication.instance() or QApplication([])
 
     def test_scoring_description_distinguishes_score_rejection_and_reselection(self):

@@ -194,7 +194,7 @@ esac
 
 # The conda executable actually resolved by the READY audit above --
 # needed below to run the icon-resize helper inside the same env (reuses
-# PyQt5, already a mandatory dependency, instead of introducing a new
+# PyQt6, already a mandatory dependency, instead of introducing a new
 # one). L1-B keeps installer/runtime duties separate and avoids a second
 # audit in the real-install path; the installer consumes the authoritative
 # ensure_runtime_environment.sh output it already required.
@@ -205,7 +205,7 @@ if [ -z "${CONDA_EXECUTABLE}" ]; then
 fi
 
 # --- Icon resize helper (P324K) ------------------------------------------
-# Resizes only, via the conda env's own PyQt5 (QImage) -- already a
+# Resizes only, via the conda env's own PyQt6 (QImage) -- already a
 # mandatory dependency (environment.yml), so this introduces no new tool
 # requirement. The canonical source PNG
 # (assets/app_icon/split_probe_designer_icon.png) is never modified, and
@@ -231,8 +231,8 @@ generate_linux_icons() {
 
   "${conda_exe}" run -n "${env_name}" python -c '
 import sys
-from PyQt5.QtGui import QImage
-from PyQt5.QtCore import Qt
+from PyQt6.QtGui import QImage
+from PyQt6.QtCore import Qt
 
 src = sys.argv[1]
 img = QImage(src)
@@ -243,7 +243,7 @@ pairs = sys.argv[2:]
 ok = True
 for i in range(0, len(pairs), 2):
     dest, size = pairs[i], int(pairs[i + 1])
-    scaled = img.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    scaled = img.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
     if not scaled.save(dest, "PNG"):
         ok = False
 sys.exit(0 if ok else 1)

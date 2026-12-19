@@ -53,9 +53,9 @@ def _complete_run_context(*, half_len_max_nt: int = 27) -> dict[str, object]:
 class A2F1F4ReconciliationFixTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        if find_spec("PyQt5") is None:
-            raise unittest.SkipTest("PyQt5 is not installed in this Python environment")
-        from PyQt5.QtWidgets import QApplication
+        if find_spec("PyQt6") is None:
+            raise unittest.SkipTest("PyQt6 is not installed in this Python environment")
+        from PyQt6.QtWidgets import QApplication
 
         cls._app = QApplication.instance() or QApplication([])
 

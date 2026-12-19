@@ -7,7 +7,7 @@ import copy,json,sqlite3,tempfile,unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-from PyQt5.QtWidgets import QApplication,QWidget
+from PyQt6.QtWidgets import QApplication,QWidget
 from split_probe_designer.db import asset_db as db
 from split_probe_designer.jobs import scientific_identity as si, structure_selection as ss,design_run_stub as worker
 from split_probe_designer.application.preparation import PreparationRequest,prepare_run
