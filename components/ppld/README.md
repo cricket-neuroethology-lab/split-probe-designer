@@ -19,6 +19,13 @@ probe-plate-layout-designer
 
 PPLD requires PyQt6 6.6 or newer and below 7, and openpyxl 3.1 or newer.
 
+## Known limitation
+
+On some native macOS/Qt6 configurations, moving the pointer directly between
+paired wells may leave the previous arm's hover details visible until the
+pointer leaves and re-enters the plate. This presentation issue does not change
+the saved layout, well assignments, validation, or exported files.
+
 ## Workflow
 
 1. Choose **Import FASTA...** and select one or more UTF-8 FASTA files.
