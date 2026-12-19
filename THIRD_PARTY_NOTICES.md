@@ -6,7 +6,7 @@ or their package caches. Users acquire those dependencies from their normal
 channels. See `DEPENDENCY_LICENSE_INVENTORY.tsv` for the observed qualification
 versions, integration methods, official license sources, and obligations.
 
-PyQt5 and PyQt6 are used under GPLv3-compatible terms. Their wheels may carry
+PyQt6 is used under GPLv3-compatible terms. Its wheels may carry
 separately licensed Qt libraries; Qt notices and relinking/replacement rights
 remain applicable. primer3-py source headers state GPL-2.0-or-later even though
 some package metadata abbreviates the license as GPLv2. Bowtie2 is invoked
@@ -19,7 +19,7 @@ Third-party software is not relicensed as SPD or PPLD. When a package manager
 supplies a dependency, its accompanying license files and source-offer terms
 are authoritative for those bytes.
 
-This file describes the dependency model for Split Probe Designer v2.0.0. It
+This file describes the dependency model for Split Probe Designer v2.1.0. It
 does not replace any third-party license. Exact validated build identities are
 listed in `DEPENDENCY_BUILD_MANIFEST.tsv`.
 

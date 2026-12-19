@@ -46,7 +46,7 @@ BUNDLE_IDENTIFIER="org.cricketneuroethology.split-probe-designer"
 # no bundle-identifier convention existed specifically for this repo, so
 # the established lab-wide prefix is reused rather than inventing a new
 # one (see docs/macos_launcher_installer_P323.md).
-BUNDLE_VERSION="2.0.0"
+BUNDLE_VERSION="2.1.0"
 ENV_NAME="split-probe-designer"
 INSTALL_DIR="${HOME}/Applications"
 ASSUME_YES=0

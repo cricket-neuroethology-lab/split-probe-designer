@@ -94,7 +94,6 @@ REQUIRED_CHECK_NAMES = ("PYQT6", "APP_IMPORT", "BOWTIE2", "BLAST", "PRIMER3", "R
 # own P326C comment for why that one entry's repair source and canonical
 # declaration source deliberately differ.
 CHECK_TO_CONDA_PACKAGES: dict[str, tuple[str, ...]] = {
-    "PYQT6": ("pyqt=6.11",),
     "OPENPYXL": ("openpyxl",),
     "BOWTIE2": ("bowtie2=2.5.5",),
     "BLAST": ("blast",),

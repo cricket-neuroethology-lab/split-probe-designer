@@ -7,12 +7,11 @@ channels:
 dependencies:
   - python=3.11
   - pip
-  - pyqt=6.11
   - sqlite
 
   # external tools installed via conda
   - bowtie2=2.5.5
-  # Exact scientific dependency versions used for the v2.0.0 qualification.
+  # Exact scientific dependency versions retained from the v2.0.0 scientific baseline.
   # Keep these pins aligned with the runtime qualification records.
   - blast=2.16.0
   - primer3=2.6.1

@@ -166,7 +166,7 @@ class StaticSafetyTests(unittest.TestCase):
 
     def test_installer_uses_version_pinned_isolated_environment(self) -> None:
         text = INSTALL_SCRIPT.read_text(encoding="utf-8")
-        self.assertIn('ENV_NAME="split-probe-designer-v2.0.0"', text)
+        self.assertIn('ENV_NAME="split-probe-designer-v2.1.0"', text)
         self.assertIn("environment-ubuntu-x86_64.yml", text)
         self.assertIn("--no-repair-existing", text)
 

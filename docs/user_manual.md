@@ -1,4 +1,4 @@
-# Split Probe Designer 2.0.0 User Manual
+# Split Probe Designer 2.1.0 User Manual
 
 This manual is the operational guide for the current source release. Split
 Probe Designer is research software. Its computational filters support probe
@@ -93,7 +93,7 @@ git clone https://github.com/cricket-neuroethology-lab/split-probe-designer.git
 cd split-probe-designer
 ```
 
-Use the immutable v2.0.0 source archive and checksum published by the project,
+Use the immutable v2.1.0 source archive and checksum published by the project,
 or verify the exact Git commit when installing from a checkout.
 
 ### 3.2 Create the environment
@@ -117,7 +117,7 @@ environment update. If creation or a known narrow repair is required, it asks
 for confirmation. Review the proposed conda command before accepting it.
 
 For Ubuntu x86_64, use the thin installer. It creates a separate environment
-named `split-probe-designer-v2.0.0` from
+named `split-probe-designer-v2.1.0` from
 `environment-ubuntu-x86_64.yml` when missing and refuses to modify a
 non-ready existing environment:
 
@@ -132,14 +132,27 @@ conda activate split-probe-designer
 python3 scripts/launch_app.py
 ```
 
-Expected confirmation: a window opens with the tabs `Run Setup`,
-`Results / Viewer`, and `Assets / Settings`.
+Expected confirmation: a window opens with the workflow tabs `1 Inputs &
+References`, `2 Design & Run`, and `3 Results, Export & History`.
 
 On first start, the application creates its local settings and history stores
 under `~/.split-probe-designer` unless you choose other locations in the
 `Storage` section. No separate database server is required.
 
-### 3.4 Register an existing environment in the GUI
+### 3.4 Interface theme and workspace layout
+
+Choose **View > Theme > Light** or **Dark** at any time. The change is applied
+immediately and is remembered for the next launch. It changes application and
+on-screen scientific-display colours only; it does not rerun a design or alter
+FASTA, CSV, SQLite, provenance, or publication SVG output.
+
+The Design & Run workspace groups configuration and validation into
+independently collapsible cards. A collapsed card keeps a compact summary of
+its current state. Expanding or collapsing a card does not reset its controls.
+The run and results workspaces adapt to narrower window sizes while retaining
+the current selection and workspace contents.
+
+### 3.5 Register an existing environment in the GUI
 
 Environment creation and environment selection are separate operations. The
 GUI does not create a conda environment.
@@ -157,7 +170,7 @@ Expected confirmation: the configured tools report a usable status. If they do
 not, correct the executable, environment name, or tool paths; do not proceed to
 a scientific run with missing required tools.
 
-### 3.5 Optional launchers
+### 3.6 Optional launchers
 
 These commands first check the environment and may ask before creating it:
 
@@ -535,10 +548,10 @@ Consult the release notes for native qualification of the exact asset used.
 - Checksums detect byte changes but do not provide authorship authentication.
 
 No formal citation record is supplied yet. Cite Split Probe Designer, version
-2.0.0, the authorship supplied with the distribution, and the exact Git commit
+2.1.0, the authorship supplied with the distribution, and the exact Git commit
 used.
 
-The SPD v2.0.0 application distribution is licensed under
+The SPD v2.1.0 application distribution is licensed under
 [GPL-3.0-only](../LICENSE). Existing MIT permission is retained in
 [`LICENSES/MIT.txt`](../LICENSES/MIT.txt), and third-party components keep
 their own licenses. Report issues through the repository's GitHub issue

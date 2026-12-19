@@ -2,13 +2,13 @@
 
 ## Supported platforms
 
-The qualified desktop target for SPD v2.0.0 is Apple Silicon macOS 14 or
+The qualified desktop target for SPD v2.1.0 is Apple Silicon macOS 14 or
 newer. An Ubuntu x86_64 thin installer is included with a solver-checked,
 research-aligned environment definition; native Ubuntu execution was not
 performed for this release.
 
-SPD and PPLD use separate environments. SPD uses PyQt5; the approved PPLD
-v0.4.0 application uses PyQt6. Do not merge the environments.
+SPD and PPLD both use PyQt6, but retain separate environments and package
+lifecycles. Do not merge the environments without separate qualification.
 
 ## Verify the release
 
@@ -28,8 +28,8 @@ Requirements: Apple Silicon, Conda or a compatible implementation, network
 access for the first environment solve, and Xcode Command Line Tools.
 
 ```bash
-tar -xzf split-probe-designer-2.0.0-source.tar.gz
-cd split-probe-designer-2.0.0
+tar -xzf split-probe-designer-2.1.0-source.tar.gz
+cd split-probe-designer-2.1.0
 bash scripts/install_macos_launcher.sh
 ```
 
@@ -62,7 +62,7 @@ first environment solve, and a graphical desktop.
 bash scripts/install_ubuntu_launcher.sh --yes --non-interactive
 ```
 
-The installer creates the isolated `split-probe-designer-v2.0.0` environment
+The installer creates the isolated `split-probe-designer-v2.1.0` environment
 from `environment-ubuntu-x86_64.yml` when it is missing. It never repairs or
 updates an existing environment. The pinned versions are primer3-py 2.2.0,
 Primer3 2.6.1, Bowtie2 2.5.5, BLAST+ 2.17.0, and ViennaRNA 2.7.2.

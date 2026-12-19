@@ -298,7 +298,6 @@ class EnvironmentYmlContractTests(unittest.TestCase):
         deps = self.spec["dependencies"]
         for expected in (
             "python=3.11",
-            "pyqt=6.11",
             "sqlite",
             "bowtie2=2.5.5",
             "primer3=2.6.1",
@@ -307,6 +306,8 @@ class EnvironmentYmlContractTests(unittest.TestCase):
             "viennarna=2.7.2",
         ):
             self.assertIn(expected, deps, f"{expected!r} missing from environment.yml dependencies")
+        requirements_text = (environment_yml_path().parent / "requirements.txt").read_text(encoding="utf-8")
+        self.assertIn("PyQt6==6.11.0", requirements_text)
 
     def test_scientific_tool_versions_are_release_pinned(self) -> None:
         # The public environment must reproduce the versions used by the
@@ -366,13 +367,12 @@ class UbuntuEnvironmentYmlContractTests(unittest.TestCase):
         self.spec = parse_environment_yml(path)
 
     def test_isolated_public_environment_name(self) -> None:
-        self.assertEqual(self.spec["name"], "split-probe-designer-v2.0.0")
+        self.assertEqual(self.spec["name"], "split-probe-designer-v2.1.0")
 
     def test_ubuntu_scientific_versions_are_pinned(self) -> None:
         deps = self.spec["dependencies"]
         for expected in (
             "python=3.11",
-            "pyqt=5.15",
             "openpyxl=3.1.5",
             "bowtie2=2.5.5",
             "blast=2.17.0",
@@ -381,10 +381,11 @@ class UbuntuEnvironmentYmlContractTests(unittest.TestCase):
             "viennarna=2.7.2",
         ):
             self.assertIn(expected, deps)
+        self.assertIn("PyQt6==6.11.0", self.spec["pip"])
 
     def test_uses_controlled_channels_and_no_pip_override(self) -> None:
         self.assertEqual(self.spec["channels"], ["conda-forge", "bioconda", "nodefaults"])
-        self.assertEqual(self.spec["pip"], [])
+        self.assertEqual(self.spec["pip"], ["PyQt6==6.11.0"])
 
 
 if __name__ == "__main__":

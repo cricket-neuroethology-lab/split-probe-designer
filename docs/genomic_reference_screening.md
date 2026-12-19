@@ -1,4 +1,4 @@
-# Genomic Reference Screening in 2.0.0
+# Genomic Reference Screening in 2.1.0
 
 Use a genomic nucleotide FASTA to build both the Bowtie2 index and BLAST
 database. Registering a FASTA and building its indexes are separate GUI

@@ -3,6 +3,22 @@
 This file records user-visible changes. Historical entries describe the
 behavior of their release period and are not instructions for new runs.
 
+## 2.1.0
+
+- Migrated the SPD desktop interface from PyQt5/Qt5 to PyQt6/Qt6.
+- Added persistent Light and Dark D1 interface themes for SPD and PPLD.
+- Added theme-aware on-screen sequence, result, and plate visualizations while
+  keeping publication export palettes stable.
+- Reorganized SPD into Inputs & References, Design & Run, and Results, Export &
+  History workflow stages with responsive splitters and collapsible cards.
+- Reorganized the PPLD working layout without changing deterministic plate
+  placement, FASTA ordering, history, or export contracts.
+- Added asynchronous external-tool validation and explicit owned-process
+  cancellation and shutdown handling.
+
+Scientific algorithms, scientific defaults, candidate selection, provenance,
+and output contracts remain based on the qualified 2.0.0 scientific baseline.
+
 ## 2.0.0
 
 ### User workflow

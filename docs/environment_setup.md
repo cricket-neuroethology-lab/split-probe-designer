@@ -1,12 +1,12 @@
 # Environment Setup
 
-This page is the concise environment reference for Split Probe Designer 2.0.0.
+This page is the concise environment reference for Split Probe Designer 2.1.0.
 For first-run asset registration and operation, use the
 [User Manual](user_manual.md).
 
 ## Qualification Status
 
-The v2.0.0 source, installed package metadata, scientific workflows, and native
+The v2.1.0 source, installed package metadata, scientific workflows, and native
 desktop launcher are qualified on Apple Silicon macOS 14 or newer. The Ubuntu
 x86_64 dependency set is pinned and solver-checked, but was not executed on an
 Ubuntu host for this release. Windows is not supported.
@@ -35,7 +35,7 @@ RNAstructure is optional and is not installed by `environment.yml`.
 For Ubuntu x86_64, use `environment-ubuntu-x86_64.yml`. It pins primer3-py
 2.2.0, Primer3 2.6.1, Bowtie2 2.5.5, BLAST+ 2.17.0, ViennaRNA 2.7.2, and
 openpyxl 3.1.5. The Ubuntu installer creates an isolated
-`split-probe-designer-v2.0.0` environment and does not modify an existing
+`split-probe-designer-v2.1.0` environment and does not modify an existing
 environment.
 
 ## Install RNAstructure for Structure QC

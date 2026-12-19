@@ -1,6 +1,6 @@
 # Split Probe Designer
 
-Split Probe Designer (SPD) v2.0.0 is a PyQt6 desktop application for designing,
+Split Probe Designer (SPD) v2.1.0 is a PyQt6 desktop application for designing,
 reviewing, and exporting paired DNA probes for split-initiator HCR experiments.
 It combines configurable candidate generation, sequence-quality filtering,
 thermodynamic evaluation, reference-genome screening, secondary-structure
@@ -61,7 +61,7 @@ The qualified macOS environment uses Python 3.11, PyQt6 6.11, Bowtie2 2.5.5,
 BLAST+ 2.16.0, Primer3 2.6.1, primer3-py 2.3.0, ViennaRNA 2.7.2, and openpyxl
 3.1.5. RNAstructure 6.6 is optional and must be installed separately.
 
-The Ubuntu x86_64 definition pins Python 3.11, PyQt5 5.15, Bowtie2 2.5.5,
+The Ubuntu x86_64 definition pins Python 3.11, PyQt6 6.11, Bowtie2 2.5.5,
 BLAST+ 2.17.0, Primer3 2.6.1, primer3-py 2.2.0, ViennaRNA 2.7.2, and openpyxl
 3.1.5. Package availability and solver compatibility were checked, but the
 environment was not executed on an Ubuntu host for this release.
@@ -71,8 +71,8 @@ environment was not executed on an Ubuntu host for this release.
 For the release source archive on Apple Silicon macOS:
 
 ```bash
-tar -xzf split-probe-designer-2.0.0-source-<commit>.tar.gz
-cd split-probe-designer-2.0.0
+tar -xzf split-probe-designer-2.1.0-source-<commit>.tar.gz
+cd split-probe-designer-2.1.0
 bash scripts/install_macos_launcher.sh
 ```
 
@@ -88,19 +88,20 @@ conda activate split-probe-designer
 python3 scripts/launch_app.py
 ```
 
-PPLD uses a separate Python environment because its approved v0.4.0 source
-uses PyQt6 while SPD v2.0.0 uses PyQt5. See the
+PPLD remains in a separate Python environment so that its independent history,
+package lifecycle, and operational qualification stay isolated from SPD. Both
+applications use PyQt6. See the
 [Installation Guide](docs/INSTALLATION.md) for macOS, Ubuntu,
 updating, uninstalling, and user-data preservation.
 
 ## Quick start
 
-1. Open **Assets / Settings** and verify the external tools.
+1. Open **1 Inputs & References** and verify the external tools.
 2. Register a genomic FASTA and build its Bowtie2 and BLAST indexes.
 3. Register 5′ and 3′ adaptor assets and save an enabled adaptor pair.
-4. Import target FASTA records in **Run Setup**.
-5. Review design, specificity, and structure settings, then start the run.
-6. Inspect the selected non-overlapping pairs in **Results / Viewer**.
+4. Import target FASTA records in **2 Design & Run**.
+5. Review the collapsible design and validation cards, then start the run.
+6. Inspect selected pairs in **3 Results, Export & History**.
 7. Export full-oligonucleotide FASTA and, when needed, Plate CSV/XLSX/TSV.
 
 Invalid or unresolved adaptor definitions are rejected. SPD does not silently
@@ -152,7 +153,7 @@ assay success.
 
 ## License
 
-SPD v2.0.0 is licensed under **GNU GPL-3.0-only**. Third-party software retains
+SPD v2.1.0 is licensed under **GNU GPL-3.0-only**. Third-party software retains
 its original license and is not relicensed by SPD. See [LICENSE](LICENSE),
 [License Scope](LICENSE_SCOPE.md), [Third-Party Notices](THIRD_PARTY_NOTICES.md),
 and [Corresponding Source](CORRESPONDING_SOURCE.md).

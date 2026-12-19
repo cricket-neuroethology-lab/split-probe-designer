@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "split-probe-designer"
-version = "2.0.0"
+version = "2.1.0"
 description = "GUI application for split-probe design, evaluation, and review."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -51,6 +51,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 "split_probe_designer" = [
   "qualified_source_registry.json",
+  "portable_schemas/*.json",
 ]
 "split_probe_designer.db" = [
   "asset_schema.sql",

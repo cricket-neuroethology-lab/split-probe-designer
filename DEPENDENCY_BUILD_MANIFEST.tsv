@@ -10,7 +10,7 @@ primer3-py	2.3.0	2.3.0	pypi_0	PyPI	macOS arm64	user environment	no	GPL-2.0-or-la
 ViennaRNA	unpinned	2.7.2	py311pl5321he2d89e8_1	Bioconda	macOS arm64	user Conda environment	no	Upstream custom license	validated; declaration unpinned
 RNAstructure	optional external	6.6 qualification target	n/a	Upstream RNAstructure	external path	user separate installation	no	GPL version 2	optional; not installed by environment.yml
 Python	3.11	3.11.18	h5f976f7_0_cpython	conda-forge	Ubuntu x86_64 solver target	user environment	no	PSF	solver-checked; not natively executed
-PyQt5	5.15	5.15.11	py311h0580839_2	conda-forge	Ubuntu x86_64 solver target	user environment	no	GPLv3 or commercial	solver-checked; not natively executed
+PyQt6	6.11	pending native Ubuntu qualification	resolver target	conda-forge	Ubuntu x86_64 solver target	user environment	no	GPLv3 or commercial	definition updated; native Ubuntu qualification pending
 Bowtie2	2.5.5	2.5.5	h63e9258_2	Bioconda	Ubuntu x86_64 solver target	user environment	no	GPLv3	solver-checked; not natively executed
 BLAST+	2.17.0	2.17.0	hb02a186_1	Bioconda	Ubuntu x86_64 solver target	user environment	no	Public domain (NCBI notice)	solver-checked; not natively executed
 Primer3	2.6.1	2.6.1	pl5321h503566f_7	Bioconda	Ubuntu x86_64 solver target	user environment	no	GPL-2.0-or-later	solver-checked; not natively executed

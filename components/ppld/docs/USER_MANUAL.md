@@ -2,9 +2,15 @@
 
 ## Installation
 
-PPLD v0.4.0 is included with the Split Probe Designer v2.0.0 source distribution as a separate companion application. Follow the top-level `docs/INSTALLATION.md`, then open **Probe Plate Layout Designer.app**. PPLD uses its own PyQt6 environment; do not install it into SPD's PyQt5 environment.
+PPLD v0.4.0 is included with the Split Probe Designer v2.1.0 source distribution as a separate companion application. Follow the top-level `docs/INSTALLATION.md`, then open **Probe Plate Layout Designer.app**. PPLD and SPD both use PyQt6 but retain separate environments and release lifecycles.
 
 For advanced manual package installation, PPLD requires Python 3.11 or newer, PyQt6 6.6 or newer and below 7, and openpyxl 3.1 or newer. Install `probe_plate_layout_designer-0.4.0-py3-none-any.whl` in its own environment and run `probe-plate-layout-designer`.
+
+Use **View > Theme > Light** or **Dark** to change the interface without
+changing plate assignments or export colours. The Working Layout tab uses
+collapsible **Input and layout settings** and **Plate preview** cards. Their
+expanded state and the selected theme persist; collapsing a card does not
+modify imported FASTA order, naming, spanning, or placement settings.
 
 ## Import and automatic placement
 

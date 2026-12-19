@@ -1,4 +1,4 @@
-name: split-probe-designer-v2.0.0
+name: split-probe-designer-v2.1.0
 channels:
   - conda-forge
   - bioconda
@@ -7,7 +7,6 @@ channels:
 dependencies:
   - python=3.11
   - pip
-  - pyqt=5.15
   - sqlite
   - openpyxl=3.1.5
 
@@ -18,4 +17,7 @@ dependencies:
   - primer3=2.6.1
   - primer3-py=2.2.0
   - viennarna=2.7.2
+
+  - pip:
+      - PyQt6==6.11.0
 

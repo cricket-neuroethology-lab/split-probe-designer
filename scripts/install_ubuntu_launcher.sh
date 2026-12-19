@@ -33,7 +33,7 @@ ICON_SOURCE_PNG="${REPO_ROOT}/assets/app_icon/split_probe_designer_icon.png"
 APP_ID="split-probe-designer"
 APP_DISPLAY_NAME="Split Probe Designer"
 LINUX_LAUNCHER_NAME="launch_split_probe_designer_linux.sh"
-ENV_NAME="split-probe-designer-v2.0.0"
+ENV_NAME="split-probe-designer-v2.1.0"
 ASSUME_YES=0
 NON_INTERACTIVE=0
 
@@ -59,7 +59,7 @@ proceed with an UNVALIDATED warning rather than being rejected).
   --yes               Passed through to ensure_runtime_environment.sh.
   --non-interactive    Passed through to ensure_runtime_environment.sh.
   --env-name NAME      Conda environment name
-                       (default: split-probe-designer-v2.0.0).
+                       (default: split-probe-designer-v2.1.0).
 EOF
 }
 
