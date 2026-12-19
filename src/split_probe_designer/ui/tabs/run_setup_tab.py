@@ -64,6 +64,7 @@ from split_probe_designer.io.fasta_io import (
     load_fasta_file,
 )
 from split_probe_designer.source_identity import require_current_source_qualified
+from split_probe_designer.ui.design_system import CollapsibleCard
 from split_probe_designer.ui.dialogs.paste_sequence_dialog import PasteSequenceDialog
 from split_probe_designer.ui.widgets.fasta_drop_frame import FastaDropFrame
 from split_probe_designer.ui.widgets.run_config_selector_panel import RunConfigSelectorPanel
@@ -267,9 +268,21 @@ class RunSetupTab(QWidget):
         self.run_config_panel.adaptor_pair_combo.currentIndexChanged.connect(lambda _idx: self.refresh_validation_summary())
         self.run_config_panel.resource_combo.currentIndexChanged.connect(lambda _idx: self.refresh_validation_summary())
 
+        self.design_configuration_card = CollapsibleCard(
+            "Design configuration",
+            summary="Genome resources, adaptor pair, and scientific parameter profile.",
+            settings_key="workspace/run_setup/design_configuration_expanded",
+        )
+        self.design_configuration_card.content_layout.addWidget(self.run_config_panel)
         self.validation_group = self._build_validation_group()
-        layout.addWidget(self.run_config_panel, 1)
-        layout.addWidget(self.validation_group, 1)
+        self.validation_card = CollapsibleCard(
+            "Validation and execution summary",
+            summary="Review the resolved configuration before starting a run.",
+            settings_key="workspace/run_setup/validation_expanded",
+        )
+        self.validation_card.content_layout.addWidget(self.validation_group)
+        layout.addWidget(self.design_configuration_card, 1)
+        layout.addWidget(self.validation_card, 1)
         return container
 
     def resizeEvent(self, event) -> None:  # noqa: N802
@@ -413,7 +426,18 @@ class RunSetupTab(QWidget):
         self.validation_log.setPlainText("\n".join(self._validation_log_lines))
 
     def _set_summary_text(self, text: str) -> None:
-        self.summary_label.setPlainText(str(text or ""))
+        display = str(text or "")
+        self.summary_label.setPlainText(display)
+        card = getattr(self, "validation_card", None)
+        if card is not None:
+            first_line = display.splitlines()[0] if display else "Validation has not run yet."
+            card.set_summary(first_line)
+        config_card = getattr(self, "design_configuration_card", None)
+        panel = getattr(self, "run_config_panel", None)
+        if config_card is not None and panel is not None:
+            adaptor = panel.adaptor_pair_combo.currentText() or "No adaptor pair selected"
+            resource = panel.resource_combo.currentText() or "No genome resource selected"
+            config_card.set_summary(f"Genome: {resource} • Adaptor: {adaptor}")
 
     def _build_validation_summary_text(self, summary: str, *, selector_state: dict[str, object] | None = None) -> str:
         selector_state = selector_state or self._selector_requirement_state()

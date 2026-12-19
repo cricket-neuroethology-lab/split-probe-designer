@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
+import tempfile
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtCore import QSettings, Qt
+from PyQt6.QtWidgets import QApplication, QLabel
 
 from split_probe_designer.main_window import MainWindow
-from split_probe_designer.ui.design_system import apply_theme
+from split_probe_designer.ui.design_system import CollapsibleCard, apply_theme
 
 
 class GuiWorkflowLayoutTests(unittest.TestCase):
@@ -61,6 +63,30 @@ class GuiWorkflowLayoutTests(unittest.TestCase):
         self.assertEqual(splitter.sizes(), before)
         apply_theme(self.app, "light")
         self.assertEqual(splitter.sizes(), before)
+
+    def test_run_setup_cards_preserve_values_across_collapse_and_theme(self) -> None:
+        run = self.window._run_setup_tab
+        selected = run.adaptor_pair_combo.currentIndex()
+        run.design_configuration_card.set_expanded(False)
+        self.assertFalse(run.design_configuration_card.is_expanded())
+        self.assertEqual(run.adaptor_pair_combo.currentIndex(), selected)
+        apply_theme(self.app, "dark")
+        self.assertFalse(run.design_configuration_card.is_expanded())
+        self.assertEqual(run.adaptor_pair_combo.currentIndex(), selected)
+        run.design_configuration_card.set_expanded(True)
+        self.assertTrue(run.design_configuration_card.is_expanded())
+
+    def test_collapsible_card_persists_only_presentation_state(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = QSettings(str(Path(tmp) / "ui.ini"), QSettings.Format.IniFormat)
+            first = CollapsibleCard("Advanced", settings=settings, settings_key="cards/advanced")
+            first.content_layout.addWidget(QLabel("Scientific controls"))
+            first.set_expanded(False)
+            self.assertFalse(first.is_expanded())
+            first.close()
+            second = CollapsibleCard("Advanced", settings=settings, settings_key="cards/advanced")
+            self.addCleanup(second.close)
+            self.assertFalse(second.is_expanded())
 
 
 if __name__ == "__main__":

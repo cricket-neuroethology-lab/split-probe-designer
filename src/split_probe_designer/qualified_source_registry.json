@@ -597,9 +597,22 @@
       "source_digest_sha256": "1698377a06ba722f01f443b6869d366c8db2e7fd7dde5b23e20ea27ebe4936b2",
       "source_identity_schema": "SPD_SOURCE_IDENTITY_V3",
       "verification_contract": "SPD_V210_INTEGRATED_GUI_G5_V1"
+    },
+    {
+      "assurance": "QUALIFIED_LOCAL_G6_SHARED_UI_COMPONENTS",
+      "evidence_schema": "F6_FINAL_BYTES_V1",
+      "execution_contract_schema": "SPD_EXECUTION_CONTRACT_V2",
+      "identity_scheme": "GIT_CHECKOUT",
+      "package_version": "2.0.0",
+      "qualification_status": "QUALIFIED",
+      "release_id": "V210_INTEGRATED_GUI_G6_CHECKOUT",
+      "source_digest_schema": "SPD_PACKAGE_SOURCE_DIGEST_V3",
+      "source_digest_sha256": "38dbce112caf51ab6e34406fbc625c1008b6da8c692d2f871efa69d46db74e14",
+      "source_identity_schema": "SPD_SOURCE_IDENTITY_V3",
+      "verification_contract": "SPD_V210_INTEGRATED_GUI_G6_V1"
     }
   ],
-  "generation": 31,
+  "generation": 32,
   "schema": "SPD_QUALIFIED_SOURCE_REGISTRY_V1",
   "trust_boundary": "Locally pinned qualification metadata; consistency and release qualification, not third-party cryptographic authorship."
 }

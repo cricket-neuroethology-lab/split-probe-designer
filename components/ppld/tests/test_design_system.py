@@ -5,7 +5,7 @@ import unittest
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from probe_plate_layout.design_system import (
-    DARK_TOKENS, LIGHT_TOKENS, METRICS, THEME_SETTINGS_KEY,
+    CollapsibleCard, DARK_TOKENS, LIGHT_TOKENS, METRICS, THEME_SETTINGS_KEY,
     apply_design_system, apply_theme, install_theme_menu, mark_card,
 )
 from probe_plate_layout.domain_palettes import (
@@ -84,11 +84,29 @@ class DesignSystemTests(unittest.TestCase):
                 self.assertEqual(window.workspace_splitter.orientation(), QtCore.Qt.Orientation.Vertical)
                 window.tabs.setCurrentIndex(1)
                 before = window.workspace_splitter.sizes()
+                orientation = window.orientation.currentIndex()
+                window.input_settings_card.set_expanded(False)
                 apply_theme(APP, "dark")
                 self.assertEqual(window.tabs.currentIndex(), 1)
                 self.assertEqual(window.workspace_splitter.sizes(), before)
+                self.assertFalse(window.input_settings_card.is_expanded())
+                self.assertEqual(window.orientation.currentIndex(), orientation)
             finally:
                 window.close()
+
+    def test_collapsible_card_persists_only_presentation_state(self):
+        card = CollapsibleCard(
+            'Plate settings', settings=self.settings, settings_key='cards/plate_settings'
+        )
+        card.content_layout.addWidget(QtWidgets.QLabel('Operational controls'))
+        card.set_expanded(False)
+        self.assertFalse(card.is_expanded())
+        card.close()
+        restored = CollapsibleCard(
+            'Plate settings', settings=self.settings, settings_key='cards/plate_settings'
+        )
+        self.addCleanup(restored.close)
+        self.assertFalse(restored.is_expanded())
 
 
 if __name__ == '__main__':

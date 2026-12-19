@@ -95,6 +95,65 @@ def mark_card(widget):
     widget.setProperty('d1Card', True)
 
 
+class CollapsibleCard(QtWidgets.QWidget):
+    """Presentation-only card with an optionally persistent expanded state."""
+
+    def __init__(self, title, *, summary='', settings=None, settings_key='', expanded=True, parent=None):
+        super().__init__(parent)
+        mark_card(self)
+        self._settings_key = str(settings_key).strip()
+        self._settings = settings or (QtCore.QSettings() if self._settings_key else None)
+        outer = QtWidgets.QVBoxLayout(self)
+        outer.setContentsMargins(METRICS.spacing_m, METRICS.spacing_s, METRICS.spacing_m, METRICS.spacing_m)
+        outer.setSpacing(METRICS.spacing_s)
+        self.toggle_button = QtWidgets.QToolButton()
+        self.toggle_button.setProperty('d1CardToggle', True)
+        self.toggle_button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.toggle_button.setCheckable(True)
+        self.toggle_button.setText(title)
+        self.toggle_button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
+        outer.addWidget(self.toggle_button)
+        if summary:
+            self.summary_label = QtWidgets.QLabel(summary)
+            self.summary_label.setProperty('d1Secondary', True)
+            self.summary_label.setWordWrap(True)
+            outer.addWidget(self.summary_label)
+        else:
+            self.summary_label = None
+        self.content = QtWidgets.QWidget()
+        self.content_layout = QtWidgets.QVBoxLayout(self.content)
+        self.content_layout.setContentsMargins(0, 0, 0, 0)
+        self.content_layout.setSpacing(METRICS.spacing_s)
+        outer.addWidget(self.content)
+        stored = expanded
+        if self._settings is not None and self._settings_key:
+            stored = self._settings.value(self._settings_key, expanded, type=bool)
+        self.toggle_button.toggled.connect(self.set_expanded)
+        self.set_expanded(bool(stored))
+
+    def is_expanded(self):
+        return self.toggle_button.isChecked()
+
+    def set_summary(self, summary):
+        if self.summary_label is None:
+            self.summary_label = QtWidgets.QLabel()
+            self.summary_label.setProperty('d1Secondary', True)
+            self.summary_label.setWordWrap(True)
+            self.layout().insertWidget(1, self.summary_label)
+        self.summary_label.setText(str(summary))
+
+    def set_expanded(self, expanded):
+        expanded = bool(expanded)
+        self.toggle_button.blockSignals(True)
+        self.toggle_button.setChecked(expanded)
+        self.toggle_button.blockSignals(False)
+        self.toggle_button.setArrowType(QtCore.Qt.ArrowType.DownArrow if expanded else QtCore.Qt.ArrowType.RightArrow)
+        self.content.setVisible(expanded)
+        if self._settings is not None and self._settings_key:
+            self._settings.setValue(self._settings_key, expanded)
+            self._settings.sync()
+
+
 def _palette(c):
     palette = QtGui.QPalette()
     roles = {
@@ -119,6 +178,7 @@ def _stylesheet(c):
         QWidget[d1Card="true"] {{ background: {c['surface']}; border: 1px solid {c['border']}; border-radius: {METRICS.surface_radius}px; }}
         QLabel[statusRole="warning"] {{ color: {c['warning']}; }} QLabel[statusRole="error"] {{ color: {c['error']}; }} QLabel[statusRole="success"] {{ color: {c['success']}; }}
         QPushButton, QToolButton {{ min-height: {METRICS.control_height}px; padding: 0 {METRICS.spacing_m}px; background: {c['surface']}; color: {c['text']}; border: 1px solid {c['border']}; border-radius: {METRICS.control_radius}px; }}
+        QToolButton[d1CardToggle="true"] {{ border: 0; text-align: left; font-weight: 600; padding: 0; }}
         QPushButton:hover, QToolButton:hover {{ border-color: {c['border_strong']}; background: {c['surface_alt']}; }} QPushButton:disabled, QToolButton:disabled {{ color: {c['text_disabled']}; background: {c['surface_alt']}; }}
         QPushButton[actionRole="primary"] {{ background: {c['accent']}; color: {c['accent_text']}; border-color: {c['accent']}; font-weight: 600; }} QPushButton[actionRole="destructive"] {{ color: {c['error']}; }}
         QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QAbstractSpinBox {{ min-height: {METRICS.control_height}px; background: {c['surface']}; color: {c['text']}; border: 1px solid {c['border']}; border-radius: {METRICS.control_radius}px; }}

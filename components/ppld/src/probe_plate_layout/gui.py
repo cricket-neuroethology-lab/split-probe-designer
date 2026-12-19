@@ -16,7 +16,7 @@ from .session import Session, DuplicateImport
 from .history import HistorySchemaError, HistoryStore, default_history_path
 from .naming import output_name
 from .viewer import PlateViewer
-from .design_system import apply_design_system, install_theme_menu, mark_card
+from .design_system import CollapsibleCard, apply_design_system, install_theme_menu
 
 MIME = 'application/x-ppld-source-ids-v1'
 COLUMNS = ['Order', 'FASTA File', 'Target Label', 'Complete Pairs', 'Sequences', 'Assigned Plates',
@@ -376,7 +376,6 @@ class MainWindow(QMainWindow):
         layout.addWidget(splitter, 1)
         upper = QWidget()
         upper.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
-        mark_card(upper)
         top = QVBoxLayout(upper)
         buttons = QHBoxLayout()
         self.import_button = QPushButton('Import FASTA…')
@@ -392,7 +391,13 @@ class MainWindow(QMainWindow):
         self.table.setModel(self.model)
         self.table.horizontalHeader().setStretchLastSection(True)
         top.addWidget(self.table)
-        splitter.addWidget(upper)
+        self.input_settings_card = CollapsibleCard(
+            'Input and layout settings',
+            summary='Import probe FASTA files and configure deterministic plate placement.',
+            settings_key='workspace/working/input_settings_expanded',
+        )
+        self.input_settings_card.content_layout.addWidget(upper)
+        splitter.addWidget(self.input_settings_card)
         controls = QGridLayout()
         self.orientation = QComboBox()
         self.orientation.addItems(['Horizontal', 'Vertical'])
@@ -412,7 +417,6 @@ class MainWindow(QMainWindow):
         top.addLayout(controls)
         lower = QWidget()
         lower.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
-        mark_card(lower)
         lower_layout = QVBoxLayout(lower)
         navigation = QHBoxLayout()
         self.previous_button = QPushButton('Previous')
@@ -430,7 +434,13 @@ class MainWindow(QMainWindow):
         self.details.setUndoRedoEnabled(False)
         self.details.setMaximumHeight(135)
         lower_layout.addWidget(self.details)
-        splitter.addWidget(lower)
+        self.plate_preview_card = CollapsibleCard(
+            'Plate preview',
+            summary='Review well assignment and source provenance before export.',
+            settings_key='workspace/working/plate_preview_expanded',
+        )
+        self.plate_preview_card.content_layout.addWidget(lower)
+        splitter.addWidget(self.plate_preview_card)
         splitter.setStretchFactor(0, 2)
         splitter.setStretchFactor(1, 3)
         splitter.setSizes([480, 820])
@@ -717,6 +727,14 @@ class MainWindow(QMainWindow):
         used = len(self.session.plan.assignments) if self.session.plan else 0
         unassigned = total_pairs * 2 - used
         self.summary.setText(f'{len(plates)} plates • {used} used wells • {len(plates) * 96 - used} empty wells • {total_pairs} pairs • {unassigned} unassigned/error records' + ('\n' + self.session.error if self.session.error else ''))
+        self.input_settings_card.set_summary(
+            f'{len(self.session.sources)} FASTA file(s) • {self.orientation.currentText()} • '
+            f'{self.allocation.currentText()} • spanning {self.spanning.currentText().lower()}'
+        )
+        self.plate_preview_card.set_summary(
+            f'{len(plates)} plate(s) • {used} assigned wells • '
+            + (self.plate_selector.currentText() or 'No plate selected')
+        )
         self.save_layout_button.setEnabled(bool(self.history and self.session.plan and self.session.plan.assignments))
         self.export_button.setEnabled(bool(self.history and self.session.plan and self.session.plan.assignments))
         self.remove_button.setEnabled(self.selected_source is not None)
