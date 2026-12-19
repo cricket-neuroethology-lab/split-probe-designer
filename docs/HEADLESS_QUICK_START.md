@@ -20,34 +20,28 @@ You can instead create a template with `split-probe-headless init --output spd_c
 
 When a configuration moves to another computer or operating system, replace every machine-specific absolute path. Confirm the asset database and all reference/index files exist on that computer. Do not reuse `/Users/...` paths on Ubuntu or Linux paths on macOS.
 
-## macOS 14 or newer on Apple Silicon
+## Apple Silicon macOS 14 or newer
 
 ### Install and locate the commands
 
-The tested route is the v2.1.0 unified installer. It requires an existing Anaconda or Miniconda installation and creates an isolated SPD environment. After the installer reports `READY`, the console launchers are in the installation prefix, outside the `.app` bundle:
+Use the SPD v2.0.0 source archive and its Conda environment. After verifying and extracting the
+archive, create the environment as described in [Installation](INSTALLATION.md), activate it, and
+install the supplied v2.0.0 wheel if the console entry point is not already available:
 
 ```sh
-SPD_PREFIX="$HOME/Applications/Split Probe Designer 2.1.0"
-SPD_BIN="$SPD_PREFIX/bin"
-test -x "$SPD_BIN/split-probe-headless"
-printf '%s\n' "$SPD_BIN/split-probe-headless"
-```
-
-The `.app` bundle launches the GUI and does not itself add commands to your shell. If you installed the wheel in a user-owned Conda environment, activate that environment and locate the scripts it owns:
-
-```sh
-conda activate YOUR_SPD_ENV
+conda activate split-probe-designer
+python -m pip install /path/to/split_probe_designer-2.0.0-py3-none-any.whl
 command -v split-probe-headless
 python -c 'import sysconfig; print(sysconfig.get_path("scripts"))'
 ```
 
-Use the full installer path below to avoid accidentally invoking another SPD installation:
+Confirm that the command comes from the intended environment:
 
 ```sh
-"$SPD_BIN/split-probe-headless" --identity
-"$SPD_BIN/split-probe-headless" --help
-"$SPD_BIN/split-probe-headless" init --help
-"$SPD_BIN/split-probe-headless" design --help
+split-probe-headless --identity
+split-probe-headless --help
+split-probe-headless init --help
+split-probe-headless design --help
 ```
 
 Top-level `--help` covers the legacy verification interface and does not list all `init` and `design` options; use the subcommand help commands shown above.
@@ -72,7 +66,7 @@ cat > target_b.fa <<'FASTA'
 ATGAGTTTTCCAGACAAGGCGGAGCGCAAAAAGTGCTGGAACAACCGGGACGAGTATTGGAAATGTCTCGAGGAGCACGCCCCAAAGCACAGTTCTACCAGTGGGGAAAAGGTACCAACCCCCTGCCAGAGTCTTCGCAAATCATTTGAGCAATCCTGCCCTGGTCAATGGGTAAAGCACTTCGACCGCAAGCGTACTTATGACCAGTTTAAGGAAAAAATGGCCCAGGGTTATGATCCCTTGGAGGACCGTACGAAGGCCGAGAAGCAAGCCAATTAA
 FASTA
 
-"$SPD_BIN/split-probe-headless" design \
+split-probe-headless design \
   --config "$HOME/spd-headless-example/spd_config.json" \
   --fasta "$HOME/spd-headless-example/target_a.fa" "$HOME/spd-headless-example/target_b.fa" \
   --output "$HOME/spd-headless-example/results-001" \
@@ -85,15 +79,17 @@ Finder-launched SPD does not necessarily inherit `PATH` or `DATAPATH` from Termi
 
 ## Ubuntu headless operation
 
-Ubuntu native execution was not run for this release, and no Ubuntu unified installer is supplied. The package exposes the same POSIX console scripts when the supplied SPD wheel is installed into an existing, user-owned Conda environment with the required runtime dependencies and external tools. This route does not create a macOS application bundle or a new asset database.
+Ubuntu native execution is not qualified for SPD v2.0.0 and Ubuntu is not listed as a validated
+platform. The following source/wheel workflow is provided for advanced evaluation only; do not
+interpret it as a supported native-release claim.
 
 ### Install and locate the commands
 
-Activate the environment you intend to use, then install the supplied wheel from the v2.1.0 release:
+Activate a separate environment with the documented dependencies, then install the v2.0.0 wheel:
 
 ```sh
 conda activate YOUR_SPD_ENV
-python -m pip install /path/to/split_probe_designer-2.1.0-py3-none-any.whl
+python -m pip install /path/to/split_probe_designer-2.0.0-py3-none-any.whl
 command -v split-probe-headless
 python -c 'import sysconfig; print(sysconfig.get_path("scripts"))'
 ```
@@ -107,7 +103,11 @@ split-probe-headless init --help
 split-probe-headless design --help
 ```
 
-The package metadata permits Python 3.10 or newer, but this release was built and exercised with Python 3.11. Ubuntu runtime behavior remains untested for v2.1.0. Install Bowtie2, BLAST+, Primer3, and the selected structure engine separately, then put their actual absolute executable paths into `spd_config.json`. RNAstructure must be installed separately from the SPD Conda environment using the official 6.6 distribution or official source; the SPD project does not recommend a Conda/Bioconda RNAstructure package.
+The package metadata permits Python 3.10 or newer, but the qualified environment uses Python
+3.11. Ubuntu runtime behavior remains unqualified. Install Bowtie2, BLAST+, Primer3, and the
+selected structure engine separately, then put their actual absolute executable paths into
+`spd_config.json`. RNAstructure must be installed separately using the official 6.6 distribution
+or official source.
 
 For noninteractive jobs, do not rely on shell startup files being read. Activate the environment inside the job script or invoke `<environment>/bin/split-probe-headless` explicitly. Export `DATAPATH` in that same job script when RNAstructure requires it.
 
@@ -127,7 +127,10 @@ test -x "$SPD_HEADLESS"
   --timeout 600 2>&1 | tee "$HOME/spd-headless-example/results-001.log"
 ```
 
-This command form and parser behavior were verified on macOS against v2.1.0; execution on an Ubuntu host was not tested. A configuration copied from macOS will be refused until its executable, asset database, FASTA, Bowtie2-index, and BLAST-database paths are replaced with valid Ubuntu paths.
+This command form and parser behavior were verified on macOS for SPD v2.0.0; execution on an
+Ubuntu host remains unqualified. A configuration copied from macOS will be refused until its
+executable, asset database, FASTA, Bowtie2-index, and BLAST-database paths are replaced with valid
+Ubuntu paths.
 
 ## Output, partial failures, and reruns
 

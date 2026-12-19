@@ -1,12 +1,15 @@
 # Changelog
 
-## 2.1.0 — 2026-10-20 (stable)
+## 2.1.0 — future development version
 
-- Bundle Split Probe Designer 2.1.0 and Probe Plate Layout Designer 0.4.0 in one Apple Silicon macOS installer while preserving separate applications, environments, and data stores.
-- Add the installer-managed `split-probe-designer` and `split-probe-headless` commands; Plate CSV remains integrated into headless design and the standalone public plate-export command is retired.
-- Add GUI export of `spd_config.json` and sequential headless batch design for one or more FASTA files.
-- Preserve approved SPD scientific behavior and PPLD record-order placement, Save Layout, history, storage management, and Plate CSV/TSV/XLSX export.
-- Align README, installation, integrated manual, PPLD manual, troubleshooting, headless instructions, and release notes with the shipped unified installer.
+The earlier private development build using this number was withdrawn before public release. The
+version is reserved for the future PyQt6/D1 development line and is not currently available as a
+stable release. The recommended public research version is SPD v2.0.0.
+
+Planned work includes the SPD PyQt6 migration, preservation of PPLD's PyQt6 workflow, light/dark
+themes, scientific and domain-specific palettes, GUI layout improvements, a unified Thin
+Installer, full regression and scientific-invariance testing, and native macOS/Ubuntu
+qualification. Scientific algorithm changes require separate approval.
 
 
 ## 2.0.0-rc3 — 2026-10-19 prerelease

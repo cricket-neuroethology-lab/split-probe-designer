@@ -1,4 +1,4 @@
-# Split Probe Designer 2.1.0 — Integrated User Manual
+# Split Probe Designer — Research User Manual
 
 ## Chapter 1. Introduction
 
@@ -6,15 +6,18 @@ Split Probe Designer (SPD) designs paired target-binding DNA arms for split-init
 
 ## Chapter 2. Installation and first launch
 
-On an Apple Silicon Mac running macOS 14 or newer, install Anaconda or Miniconda and Xcode Command Line Tools first. Download and verify `Split_Probe_Designer_v2.1.0_unified_installer_macOS_arm64.zip`, extract it, and double-click **Install Split Probe Designer.command**. Wait for `READY`, then open both applications from `~/Applications/Split Probe Designer 2.1.0/Applications`.
-
-The installer creates separate SPD and PPLD environments. It does not change existing environments and needs no administrator rights. The applications are ad-hoc signed, not Developer ID signed, and not notarized. See [INSTALLATION.md](INSTALLATION.md) for requirements, Conda discovery, recovery, and advanced wheel installation.
+For the recommended SPD v2.0.0 release, use Apple Silicon macOS 14 or newer, an existing Conda
+installation, and the supplied source archive. Verify the archive, create the environment with
+`conda env create -f environment.yml`, activate `split-probe-designer`, and run
+`python3 scripts/launch_app.py`. See [Installation](INSTALLATION.md). PPLD uses a separate PyQt6
+environment and is not installed automatically with SPD.
 
 ## Chapter 3. Initial setup
 
 ### 3.1 External tools
 
-Open **Assets / Settings → External Tools / Environment**. The installer-managed profile pre-fills bundled tools on a new profile. Click **Test All**, review Tool, Version, Status, and Executable Path, then click **Save**. All four table columns can be resized by dragging their header boundaries.
+Open **Assets / Settings → External Tools / Environment**. Select the externally installed tools,
+click **Test All**, review Tool, Version, Status, and Executable Path, then click **Save**.
 
 RNAstructure is optional and is not bundled. SPD accepts RNAstructure 6.6 only. It needs `Fold`, `efn2`, and `bifold` where pairwise evaluation is used, plus the DNA parameter tables. RNAstructure **Test All** checks path existence only; it does not confirm version, executable permission, or `DATAPATH`. Follow [Adaptor and RNAstructure setup](ADAPTOR_AND_RNASTRUCTURE_SETUP.md) before selecting RNAstructure as the Structure QC engine.
 
@@ -56,7 +59,10 @@ The GUI results workflow exports probe FASTA. Headless `split-probe-headless des
 
 ## Chapter 7. Probe Plate Layout Designer
 
-Open **Probe Plate Layout Designer.app**. Choose **Import FASTA...** and select one or more UTF-8 FASTA files. Every pair must contain exactly one P1 and one P2. P2-first records and same-gene arm interleave are accepted; arm interleave across different genes is rejected. Record order is preserved.
+Start the separately installed PPLD 0.4.0 application with `probe-plate-layout-designer`. Choose
+**Import FASTA...** and select one or more UTF-8 FASTA files. Every pair must contain exactly one
+P1 and one P2. P2-first records and same-gene arm interleave are accepted; arm interleave across
+different genes is rejected. Record order is preserved.
 
 Choose Horizontal or Vertical orientation, Target-separated or Continuous allocation, and the desired spanning rule. Choose **Validate** and inspect the preview. PPLD places up to 48 pairs per 96-well plate and creates more plates as needed. Manual well movement is not supported.
 
@@ -69,7 +75,7 @@ Use headless mode for repeated designs after tools, genome resources, adaptors, 
 In **Run Setup**, choose the intended Genome Resource and Adaptor Pair. Under **CLI Batch Design**, choose **Export Settings...** and save `spd_config.json`. Then run:
 
 ```sh
-"$HOME/Applications/Split Probe Designer 2.1.0/bin/split-probe-headless" design \
+split-probe-headless design \
   --config spd_config.json \
   --fasta target_a.fa target_b.fa \
   --output results \
@@ -79,7 +85,7 @@ In **Run Setup**, choose the intended Genome Resource and Adaptor Pair. Under **
 To create a configuration template instead:
 
 ```sh
-"$HOME/Applications/Split Probe Designer 2.1.0/bin/split-probe-headless" init \
+split-probe-headless init \
   --output spd_config.json
 ```
 
@@ -89,7 +95,10 @@ Each summary record includes `input_fasta`, `record_identifier`, `execution_iden
 
 Headless mode uses the same design implementation and captured settings as the GUI. It does not register results in GUI SQLite history and does not provide GUI dialogs for resource setup.
 
-The macOS installer puts `split-probe-headless` in `<installation prefix>/bin`; the `.app` bundle itself does not add shell commands. Ubuntu has no unified installer. A supplied wheel exposes the same command in an existing environment's `bin` directory, but Ubuntu native execution was not tested for v2.1.0. Configuration files moved between systems require new absolute paths for tools, the asset database, reference FASTA, Bowtie2 indexes, and BLAST databases. See [Headless Quick Start](HEADLESS_QUICK_START.md) for complete macOS and Ubuntu examples, command discovery, logs, partial failures, safe reruns, and integrated Plate CSV output.
+The supplied v2.0.0 wheel exposes `split-probe-headless` in the active environment. Ubuntu native
+execution is not qualified. Configuration files moved between systems require new absolute paths
+for tools, the asset database, reference FASTA, Bowtie2 indexes, and BLAST databases. See
+[Headless Quick Start](HEADLESS_QUICK_START.md).
 
 ## Chapter 9. Saved results and history
 
@@ -101,4 +110,6 @@ See [TROUBLESHOOTING.md](TROUBLESHOOTING.md). Record the exact application versi
 
 ## Limitations
 
-The supplied installer supports Apple Silicon macOS 14 or newer. Intel Macs are unsupported by the installer. No Ubuntu, Windows, or other Linux unified installer is supplied. Python 3.10 is declared by SPD package metadata but was not tested for this release. First-open security prompts vary with macOS and download method.
+SPD v2.0.0 is qualified on Apple Silicon macOS 14 or newer with Python 3.11 and the documented
+Conda environment. Intel macOS and Windows are unsupported. Ubuntu native qualification is
+pending and no validated Ubuntu release is claimed.

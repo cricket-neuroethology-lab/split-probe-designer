@@ -1,37 +1,36 @@
-# Split Probe Designer 2.1.0 Troubleshooting
+# Split Probe Designer Troubleshooting
 
-## Installer does not start
+## Source archive or environment setup fails
 
-Verify the ZIP checksum, extract the archive fully, and open **Install Split Probe Designer.command** from Finder. If macOS blocks the downloaded file, use the normal Finder or System Settings approval for that file only. Do not disable Gatekeeper.
+Verify the v2.0.0 source-archive SHA-256 against the matching Release manifest entry. Confirm that
+Conda and network access are available, then run `conda env create -f environment.yml` from the
+extracted source directory. Do not use `--no-deps` or continue after a solver error.
 
 ## Conda is not found
 
-The installer searches `PATH`, `/opt/anaconda3`, `/opt/miniconda3`, `~/anaconda3`, and `~/miniconda3`. For another location, use Terminal:
+Confirm that the intended Conda installation is on `PATH`:
 
 ```sh
-python3 installer/install.py install \
-  --conda /absolute/path/to/conda \
-  --prefix "$HOME/Applications/Split Probe Designer 2.1.0"
+command -v conda
+conda --version
 ```
-
-## Destination exists or installation stopped
-
-The installer does not overwrite an existing destination. Preserve the directory and log. Use a new empty prefix:
-
-```sh
-SPD_INSTALL_PREFIX="$HOME/Applications/Split Probe Designer 2.1.0 retry 2" \
-  "/path/to/Install Split Probe Designer.command"
-```
-
-An installation containing `PARTIAL_FAILED` is incomplete. Do not launch from it or delete it until you have retained the diagnostic log.
 
 ## Application does not open
 
-Open the application from `<prefix>/Applications` and do not move it away from the installed directory. Check that `<prefix>/READY` exists. The applications depend on their adjacent managed environments and launch metadata.
+Activate the intended environment and start SPD from the extracted source directory:
+
+```sh
+conda activate split-probe-designer
+python3 scripts/launch_app.py
+```
+
+Record any terminal error. Confirm that PyQt5 imports from the same environment.
 
 ## External tools are not ready
 
-In SPD, open **Assets / Settings → External Tools / Environment**, click **Test All**, and inspect each status and executable path. Save only after the required tools are usable. RNAstructure is optional and not bundled. If a Conda installation moved, reinstall into a new prefix instead of editing installer-managed launch files.
+In SPD, open **Assets / Settings → External Tools / Environment**, click **Test All**, and inspect
+each status and executable path. Save only after the required tools are usable. RNAstructure is
+optional and must be installed separately.
 
 For RNAstructure, **Test All** proves only that configured files exist. Independently run `Fold --version`, `efn2 --version`, and `bifold --version`; SPD accepts version 6.6 only. Confirm `DATAPATH` or the sibling `data_tables` directory contains the required DNA tables. Finder launches may not inherit a Terminal `DATAPATH`. See [Adaptor and RNAstructure setup](ADAPTOR_AND_RNASTRUCTURE_SETUP.md).
 
@@ -45,7 +44,9 @@ Register the genome FASTA under **2. Genome Assets**, build both the Bowtie2 ind
 
 ## Headless command is missing
 
-The installer puts it at `<prefix>/bin/split-probe-headless`. Call it by full path or add `<prefix>/bin` to `PATH`. If `--identity` says the installed build is not verified, reinstall from the official v2.1.0 release and do not use the affected installation for design.
+Activate the SPD environment and install the supplied v2.0.0 wheel if necessary. Confirm that the
+command belongs to that environment with `command -v split-probe-headless`. Do not use an
+unidentified installation for research design.
 
 ## Headless batch fails
 
@@ -65,4 +66,6 @@ Quit all PPLD instances before handling the history database. Do not copy an ope
 
 ## Reporting a problem
 
-Include the exact application version, macOS version and architecture, install prefix, Conda path, relevant tool versions, command and exit code, stderr, and a minimal non-sensitive input. Do not attach private genomes, probe sequences, or user databases unless you intend to share them.
+Include the exact application version, operating system and architecture, Conda environment,
+relevant tool versions, command and exit code, stderr, and a minimal non-sensitive input. Do not
+attach private genomes, probe sequences, or user databases unless you intend to share them.
