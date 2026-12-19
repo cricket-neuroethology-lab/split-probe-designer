@@ -4,7 +4,9 @@ from typing import Any
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtWidgets import QApplication, QWidget
+
+from split_probe_designer.ui.domain_palettes import PUBLICATION_PALETTE_V1, probe_palette
 
 
 # [P0108] begin
@@ -90,10 +92,14 @@ class ResultsBaseViewerWidget(QWidget):
             cursor += char_w
         return cursor
 
-    def paint_to(self, painter: QPainter) -> None:
+    def paint_to(self, painter: QPainter, *, publication: bool = False) -> None:
         # [P7_PAINT_TO] begin: shared drawing path for widget paint and future SVG export
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.fillRect(self.rect(), self.palette().base())
+        app = QApplication.instance()
+        colors = PUBLICATION_PALETTE_V1 if publication else probe_palette(
+            app.property("spdInterfaceTheme") if app else "light"
+        )
+        painter.fillRect(self.rect(), QColor(colors["background"]))
         if not self._payload:
             painter.setPen(self.palette().text().color())
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No base viewer payload")
@@ -200,44 +206,44 @@ class ResultsBaseViewerWidget(QWidget):
         painter.drawText(margin_x, y_p1, "P1 DNA")
         x_p1_arm = nt_x(p1_start) - len("3'-") * char_w
         x = x_p1_arm
-        x = self._draw_sequence_cells(painter, x, y_p1, "3'-", QColor("#333333"), char_w)
+        x = self._draw_sequence_cells(painter, x, y_p1, "3'-", QColor(colors["text"]), char_w)
         x_p1_arm_seq = x
-        p1_arm_right = self._draw_sequence_cells(painter, x, y_p1, p1_arm_disp, QColor("#005BBB"), char_w)
+        p1_arm_right = self._draw_sequence_cells(painter, x, y_p1, p1_arm_disp, QColor(colors["p1"]), char_w)
 
         x = p1_arm_right
         if p1_spacer_disp:
             # probe-adjacent spacer base for P1 is the FIRST displayed base,
             # because the spacer is drawn to the right of the arm.
             x = self._draw_sequence_cells(
-                painter, x, y_p1_split + (line_h // 2), p1_spacer_disp[0], QColor("#E67E22"), char_w
+                painter, x, y_p1_split + (line_h // 2), p1_spacer_disp[0], QColor(colors["spacer"]), char_w
             )
             if len(p1_spacer_disp) > 1:
-                x = self._draw_sequence_cells(painter, x, y_p1_split, p1_spacer_disp[1:], QColor("#E67E22"), char_w)
+                x = self._draw_sequence_cells(painter, x, y_p1_split, p1_spacer_disp[1:], QColor(colors["spacer"]), char_w)
         if p1_adapter_disp:
-            x = self._draw_sequence_cells(painter, x, y_p1_split, p1_adapter_disp, QColor("#2E8B57"), char_w)
+            x = self._draw_sequence_cells(painter, x, y_p1_split, p1_adapter_disp, QColor(colors["adaptor"]), char_w)
             self._draw_text(
                 painter,
                 x + (3 * char_w),
                 y_p1_split - 12,
                 f"5' adaptor: {adaptor_5p}",
-                QColor("#1f5f3a"),
+                QColor(colors["adaptor_label"]),
             )
-        self._draw_text(painter, x, y_p1_split, "-5'", QColor("#333333"))
+        self._draw_text(painter, x, y_p1_split, "-5'", QColor(colors["text"]))
 
-        self._draw_sequence_cells(painter, x_p1_arm_seq, y_p1_marks, p1_marks, QColor("#666666"), char_w)
+        self._draw_sequence_cells(painter, x_p1_arm_seq, y_p1_marks, p1_marks, QColor(colors["pairing"]), char_w)
 
         # mRNA row
         painter.setPen(self.palette().text().color())
         painter.drawText(margin_x, y_rna, "mRNA")
         x_rna = x_seq0
-        x_rna = self._draw_sequence_cells(painter, x_rna, y_rna, "5'-", QColor("#333333"), char_w)
-        self._draw_sequence_cells(painter, x_rna, y_rna, target_seq_rna, QColor("#222222"), char_w)
+        x_rna = self._draw_sequence_cells(painter, x_rna, y_rna, "5'-", QColor(colors["text"]), char_w)
+        self._draw_sequence_cells(painter, x_rna, y_rna, target_seq_rna, QColor(colors["target"]), char_w)
         self._draw_sequence_cells(
             painter,
             x_rna + len(target_seq_rna) * char_w,
             y_rna,
             "-3'",
-            QColor("#333333"),
+            QColor(colors["text"]),
             char_w,
         )
 
@@ -245,26 +251,26 @@ class ResultsBaseViewerWidget(QWidget):
         if gap_start <= gap_end:
             gap_x0 = nt_x(gap_start)
             gap_x1 = gap_x0 + max(0, gap_end - gap_start + 1) * char_w
-            painter.setPen(QPen(QColor("#8E44AD"), 5))
+            painter.setPen(QPen(QColor(colors["gap"]), 5))
             painter.drawLine(gap_x0, y_band_bottom, gap_x1, y_band_bottom)
-            painter.setPen(QColor("#8E44AD"))
+            painter.setPen(QColor(colors["gap"]))
             painter.drawText(gap_x0, y_band_bottom + line_h - 2, "gap")
 
         # bound-region underlines
-        painter.setPen(QPen(QColor("#005BBB"), 2))
+        painter.setPen(QPen(QColor(colors["p1"]), 2))
         if p1_bound_mrna_dna:
             ux0 = x_p1_arm_seq
             ux1 = ux0 + len(p1_bound_mrna_dna) * char_w
             painter.drawLine(ux0, y_rna + 3, ux1, y_rna + 3)
 
-        painter.setPen(QPen(QColor("#C0392B"), 2))
+        painter.setPen(QPen(QColor(colors["p2"]), 2))
         if p2_bound_mrna_dna:
             ux0 = nt_x(p2_start)
             ux1 = ux0 + len(p2_bound_mrna_dna) * char_w
             painter.drawLine(ux0, y_rna + 7, ux1, y_rna + 7)
 
         # P2 pairing marks
-        self._draw_sequence_cells(painter, nt_x(p2_start), y_p2_marks, p2_marks, QColor("#666666"), char_w)
+        self._draw_sequence_cells(painter, nt_x(p2_start), y_p2_marks, p2_marks, QColor(colors["pairing"]), char_w)
 
         # P2 DNA row
         painter.setPen(self.palette().text().color())
@@ -272,8 +278,8 @@ class ResultsBaseViewerWidget(QWidget):
         x_p2 = nt_x(p2_start)
         x = x_p2
         x_p2_arm_seq = x
-        x = self._draw_sequence_cells(painter, x, y_p2, p2_arm_disp, QColor("#C0392B"), char_w)
-        self._draw_text(painter, x, y_p2, "-5'", QColor("#333333"))
+        x = self._draw_sequence_cells(painter, x, y_p2, p2_arm_disp, QColor(colors["p2"]), char_w)
+        self._draw_text(painter, x, y_p2, "-5'", QColor(colors["text"]))
 
         split_text_width = (len("3'-") + len(p2_adapter_disp) + len(p2_spacer_disp)) * char_w
         x_left = x_p2_arm_seq - split_text_width
@@ -285,20 +291,20 @@ class ResultsBaseViewerWidget(QWidget):
             label_3p_x,
             y_p2_split - 8,
             label_3p,
-            QColor("#1f5f3a"),
+            QColor(colors["adaptor_label"]),
         )
-        x = self._draw_text(painter, x, y_p2_split, "3'-", QColor("#333333"))
+        x = self._draw_text(painter, x, y_p2_split, "3'-", QColor(colors["text"]))
         if p2_adapter_disp:
-            x = self._draw_sequence_cells(painter, x, y_p2_split, p2_adapter_disp, QColor("#2E8B57"), char_w)
+            x = self._draw_sequence_cells(painter, x, y_p2_split, p2_adapter_disp, QColor(colors["adaptor"]), char_w)
         if p2_spacer_disp:
             if len(p2_spacer_disp) > 1:
-                x = self._draw_sequence_cells(painter, x, y_p2_split, p2_spacer_disp[:-1], QColor("#E67E22"), char_w)
-            self._draw_sequence_cells(painter, x, y_p2_split - (line_h // 2), p2_spacer_disp[-1], QColor("#E67E22"), char_w)
+                x = self._draw_sequence_cells(painter, x, y_p2_split, p2_spacer_disp[:-1], QColor(colors["spacer"]), char_w)
+            self._draw_sequence_cells(painter, x, y_p2_split - (line_h // 2), p2_spacer_disp[-1], QColor(colors["spacer"]), char_w)
 
         # long thin pairing-guide lines removed
 
         # validation strip
-        painter.setPen(QPen(QColor("#BBBBBB"), 1))
+        painter.setPen(QPen(QColor(colors["divider"]), 1))
         # [P1B_VIEWER_SPACING] begin: add clearer gap between divider and validation heading
         validation_rule_y = y_val - line_h + 4
         legend_rule_y = y_legend + line_h - 2
@@ -307,8 +313,8 @@ class ResultsBaseViewerWidget(QWidget):
 
         painter.setPen(self.palette().text().color())
         painter.drawText(margin_x, y_val, "Validation")
-        val_color_p1 = QColor("#2E8B57") if p1_ok else QColor("#C0392B")
-        val_color_p2 = QColor("#2E8B57") if p2_ok else QColor("#C0392B")
+        val_color_p1 = QColor(colors["pass"] if p1_ok else colors["fail"])
+        val_color_p2 = QColor(colors["pass"] if p2_ok else colors["fail"])
 
         painter.setPen(val_color_p1)
         painter.drawText(
@@ -326,15 +332,15 @@ class ResultsBaseViewerWidget(QWidget):
         painter.setPen(self.palette().text().color())
         adapter_name, adaptor_5p, adaptor_3p = self._resolve_adapter_legend_details()
         legend_segments = [
-            ("Purple", QColor("#800080")),
+            ("Purple", QColor(colors["gap"])),
             (": gap   ", painter.pen().color()),
-            ("Blue", QColor("#1f5fbf")),
+            ("Blue", QColor(colors["p1"])),
             ("/", painter.pen().color()),
-            ("Red", QColor("#c43c3c")),
+            ("Red", QColor(colors["p2"])),
             (": target-complementary arms   ", painter.pen().color()),
-            ("Orange", QColor("#d17a00")),
+            ("Orange", QColor(colors["spacer"])),
             (": spacer   ", painter.pen().color()),
-            ("Green", QColor("#2E8B57")),
+            ("Green", QColor(colors["adaptor"])),
             (f": adaptor ({adapter_name}; 5'={adaptor_5p}, 3'={adaptor_3p})", painter.pen().color()),
         ]
         self._draw_legend_segments(painter, margin_x, y_legend, legend_segments)

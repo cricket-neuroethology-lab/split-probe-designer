@@ -4,18 +4,16 @@ from hashlib import sha256
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFontMetrics, QPainter, QPen
-from PyQt6.QtWidgets import QAbstractItemView, QWidget
+from PyQt6.QtWidgets import QAbstractItemView, QApplication, QWidget
 
 from .models import ContractError
 from .placement import validate_geometry
+from .domain_palettes import PLATE_TARGET_COLORS, plate_display_palette
 
 
 ROWS = "ABCDEFGH"
 # Okabe-Ito inspired colors, extended with high-contrast categorical colors.
-TARGET_PALETTE = (
-    "#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00",
-    "#56B4E9", "#6F4E7C", "#8A6D00", "#1B9E77", "#D95F02",
-)
+TARGET_PALETTE = PLATE_TARGET_COLORS
 
 
 @dataclass(frozen=True)
@@ -148,6 +146,11 @@ class PlateViewer(QWidget):
             color = color.lighter(165)
         return color
 
+    def display_palette(self):
+        app = QApplication.instance()
+        mode = app.property("ppldInterfaceTheme") if app else "light"
+        return plate_display_palette(mode)
+
     def clear_hover(self):
         if self._hovered_well is not None:
             self._hovered_well = None
@@ -247,6 +250,7 @@ class PlateViewer(QWidget):
             painter.drawText(label_rect.adjusted(3, 0, -3, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, label)
 
         paired = self.paired_well
+        display = self.display_palette()
         for row in range(8):
             for col in range(12):
                 well = f"{ROWS[row]}{col + 1}"
@@ -263,15 +267,15 @@ class PlateViewer(QWidget):
                         fill.setAlpha(175)
                     pen = QPen(color.darker(145), 2)
                     if well == paired:
-                        pen = QPen(text_color, 3, Qt.PenStyle.DashLine)
+                        pen = QPen(QColor(display["pair_outline"]), 3, Qt.PenStyle.DashLine)
                     if well == self._hovered_well:
-                        pen = QPen(text_color, 4)
+                        pen = QPen(QColor(display["hover_outline"]), 4)
                     painter.setBrush(fill)
                     painter.setPen(pen)
                     painter.drawEllipse(circle)
-                    painter.setPen(QColor("#ffffff") if color.lightness() < 145 else QColor("#111111"))
+                    painter.setPen(QColor(display["well_text_light"] if color.lightness() < 145 else display["well_text_dark"]))
                     painter.drawText(circle, Qt.AlignmentFlag.AlignCenter, "1" if assignment.side == "P1" else "2")
                 else:
-                    painter.setBrush(palette.color(palette.ColorRole.AlternateBase))
-                    painter.setPen(QPen(palette.color(palette.ColorRole.Mid), 2 if well == self._hovered_well else 1))
+                    painter.setBrush(QColor(display["empty"]))
+                    painter.setPen(QPen(QColor(display["empty_border"]), 2 if well == self._hovered_well else 1))
                     painter.drawEllipse(circle)

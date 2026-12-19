@@ -1,8 +1,18 @@
+from pathlib import Path
+import tempfile
 import unittest
 
-from PyQt6 import QtGui, QtWidgets
+from PyQt6 import QtCore, QtGui, QtWidgets
 
-from probe_plate_layout.design_system import LIGHT_TOKENS, METRICS, apply_design_system, mark_card
+from probe_plate_layout.design_system import (
+    DARK_TOKENS, LIGHT_TOKENS, METRICS, THEME_SETTINGS_KEY,
+    apply_design_system, apply_theme, install_theme_menu, mark_card,
+)
+from probe_plate_layout.domain_palettes import (
+    PLATE_TARGET_COLORS, PUBLICATION_PLATE_PALETTE_V1, plate_display_palette,
+)
+from probe_plate_layout.placement import build_plan
+from .helpers import source
 
 
 APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -10,7 +20,15 @@ APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
 class DesignSystemTests(unittest.TestCase):
     def setUp(self):
-        apply_design_system(APP)
+        self.tmp = tempfile.TemporaryDirectory(prefix='ppld-theme-')
+        self.addCleanup(self.tmp.cleanup)
+        self.settings = QtCore.QSettings(
+            str(Path(self.tmp.name) / 'settings.ini'), QtCore.QSettings.Format.IniFormat
+        )
+        apply_design_system(APP, self.settings)
+
+    def tearDown(self):
+        apply_theme(APP, 'light')
 
     def test_palette_metrics_and_card_contract(self):
         card = QtWidgets.QWidget()
@@ -25,9 +43,32 @@ class DesignSystemTests(unittest.TestCase):
         self.assertTrue(card.property('d1Card'))
         self.assertGreaterEqual(button.minimumSizeHint().height(), METRICS.control_height)
 
-    def test_application_palette_excludes_plate_roles(self):
-        self.assertNotIn('plate', LIGHT_TOKENS)
-        self.assertNotIn('well', LIGHT_TOKENS)
+    def test_theme_menu_persistence_and_restart(self):
+        window = QtWidgets.QMainWindow()
+        self.addCleanup(window.close)
+        actions = install_theme_menu(window, APP, self.settings)
+        actions['dark'].trigger()
+        APP.processEvents()
+        self.assertEqual(APP.property('ppldInterfaceTheme'), 'dark')
+        self.assertEqual(self.settings.value(THEME_SETTINGS_KEY), 'dark')
+        self.assertEqual(APP.palette().color(QtGui.QPalette.ColorRole.Window).name().upper(), DARK_TOKENS['window'])
+        apply_theme(APP, 'light')
+        self.assertEqual(apply_design_system(APP, self.settings), 'dark')
+
+    def test_plate_domain_and_publication_palettes_are_independent(self):
+        self.assertEqual(len(PLATE_TARGET_COLORS), 10)
+        self.assertNotEqual(plate_display_palette('light')['empty'], plate_display_palette('dark')['empty'])
+        fixed = dict(PUBLICATION_PLATE_PALETTE_V1)
+        apply_theme(APP, 'dark')
+        self.assertEqual(dict(PUBLICATION_PLATE_PALETTE_V1), fixed)
+        self.assertEqual(fixed['version'], 'PPLD_PUBLICATION_PLATE_PALETTE_V1')
+
+    def test_theme_switch_does_not_change_plate_assignments(self):
+        item = source(Path(self.tmp.name), ['A', 'B', 'C'], 'theme.fa')
+        before = build_plan([item]).assignments
+        apply_theme(APP, 'dark')
+        after = build_plan([item]).assignments
+        self.assertEqual(before, after)
 
 
 if __name__ == '__main__':

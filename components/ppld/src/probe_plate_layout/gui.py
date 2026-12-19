@@ -4,7 +4,7 @@ import sqlite3
 import sys
 from dataclasses import replace
 from pathlib import Path
-from PyQt6.QtCore import Qt, QAbstractTableModel, QModelIndex, QMimeData, QTimer, pyqtSignal
+from PyQt6.QtCore import Qt, QAbstractTableModel, QModelIndex, QMimeData, QSettings, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QTableView, QAbstractItemView, QPushButton, QLabel,
     QComboBox, QSplitter, QPlainTextEdit, QFileDialog, QMessageBox, QDialog,
@@ -15,7 +15,7 @@ from .session import Session, DuplicateImport
 from .history import HistorySchemaError, HistoryStore, default_history_path
 from .naming import output_name
 from .viewer import PlateViewer
-from .design_system import apply_design_system, mark_card
+from .design_system import apply_design_system, install_theme_menu, mark_card
 
 MIME = 'application/x-ppld-source-ids-v1'
 COLUMNS = ['Order', 'FASTA File', 'Target Label', 'Complete Pairs', 'Sequences', 'Assigned Plates',
@@ -366,6 +366,7 @@ class MainWindow(QMainWindow):
             self.recovery_results = []
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
+        install_theme_menu(self, QApplication.instance(), QSettings())
         working = QWidget()
         self.tabs.addTab(working, 'Working Layout')
         layout = QVBoxLayout(working)
@@ -480,7 +481,7 @@ class MainWindow(QMainWindow):
         if self.recovery_results:
             recovery = ', '.join(f'{event_id}: {state}' for event_id, state in self.recovery_results)
             self.history_mode.setText('STARTUP RECOVERY — ' + recovery + ' — historical data remains read-only')
-        self.history_mode.setStyleSheet('font-weight: bold; color: #8a5200;')
+        self.history_mode.setProperty('statusRole', 'warning')
         outer.addWidget(self.history_mode)
         filters = QHBoxLayout()
         self.history_date = QLineEdit()
@@ -1061,7 +1062,7 @@ def main(argv=None):
     app = QApplication.instance() or QApplication([sys.argv[0]])
     app.setApplicationName('Probe Plate Layout Designer')
     app.setOrganizationName('Split Probe Designer')
-    apply_design_system(app)
+    apply_design_system(app, QSettings())
     window = MainWindow()
     window.show()
     if paths:

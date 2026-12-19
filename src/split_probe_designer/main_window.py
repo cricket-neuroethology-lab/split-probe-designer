@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QMainWindow, QMessageBox, QTabWidget
+from PyQt6.QtCore import QSettings, Qt
+from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox, QTabWidget
 
 from split_probe_designer.ui.tabs.assets_tab import AssetsTab
 from split_probe_designer.ui.tabs.results_tab import ResultsTab
 from split_probe_designer.ui.tabs.run_setup_tab import RunSetupTab
+from split_probe_designer.ui.design_system import install_theme_menu
 
 
 class MainWindow(QMainWindow):
@@ -36,6 +37,9 @@ class MainWindow(QMainWindow):
 
         self.setCentralWidget(self._tab_widget)
         self._tab_widget.currentChanged.connect(self._on_tab_changed)
+        app = QApplication.instance()
+        if app is not None:
+            install_theme_menu(self, app, QSettings())
 
 
     def _on_tab_changed(self, index: int) -> None:

@@ -149,4 +149,3 @@ class ExternalToolWorker(QObject):
             self.failed.emit(result)
         finally:
             self.finished.emit()
-

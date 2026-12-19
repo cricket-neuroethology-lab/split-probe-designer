@@ -564,14 +564,16 @@ class ExternalToolsWidget(QWidget):
 
         normalized = status.strip().lower()
         if normalized in {"success", "ok"}:
-            color = "#1b7f3b"
+            role = "success"
         elif normalized in {"warning"}:
-            color = "#8a6d1d"
+            role = "warning"
         elif normalized in {"not tested", "", "untested"}:
-            color = "#666666"
+            role = ""
         else:
-            color = "#aa2e25"
-        label.setStyleSheet(f"color: {color};")
+            role = "error"
+        label.setProperty("statusRole", role)
+        label.style().unpolish(label)
+        label.style().polish(label)
 
     def _update_tool_result_widgets(
         self,

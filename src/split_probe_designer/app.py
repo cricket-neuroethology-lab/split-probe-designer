@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import traceback
 
+from PyQt6.QtCore import QSettings
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from split_probe_designer.bootstrap import initialize_runtime_context
@@ -16,7 +17,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("split-probe-designer")
     app.setOrganizationName("split-probe-designer")
-    apply_design_system(app)
+    apply_design_system(app, QSettings())
 
     try:
         runtime_context = initialize_runtime_context()

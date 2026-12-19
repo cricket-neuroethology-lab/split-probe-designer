@@ -2,7 +2,7 @@ from __future__ import annotations
 import logging
 from PyQt6.QtSvg import QSvgGenerator
 from PyQt6.QtCore import QSize
-from PyQt6.QtGui import QPainter, QBrush, QColor
+from PyQt6.QtGui import QPainter, QBrush, QColor, QPalette
 from PyQt6.QtCore import QRect
 
 
@@ -13,6 +13,7 @@ import json
 import sqlite3
 from contextlib import closing
 from split_probe_designer.provenance import ProvenanceError, begin_finalization, file_identity, finalize_run, record_export, verify_run
+from split_probe_designer.ui.domain_palettes import PUBLICATION_PALETTE_V1
 from pathlib import Path
 from typing import Any
 
@@ -376,7 +377,8 @@ class SavedRunsDialog(QDialog):
             self._apply_group_row_style(row_index, use_gray)
 
     def _apply_group_row_style(self, row_index: int, use_gray: bool) -> None:
-        brush = QBrush(QColor(245, 245, 245)) if use_gray else QBrush(Qt.GlobalColor.white)
+        role = QPalette.ColorRole.AlternateBase if use_gray else QPalette.ColorRole.Base
+        brush = QBrush(self._table.palette().color(role))
         for col in range(self._table.columnCount()):
             item = self._table.item(row_index, col)
             if item is not None:
@@ -2150,6 +2152,7 @@ class ResultsTab(QWidget):
                 run_id=str(self._run_id or ""),
                 source_candidate_ids=[str(row.get("candidate_id") or "") for row in rows],
                 settings=dict(settings),
+                palette_version=PUBLICATION_PALETTE_V1["version"],
                 verification_scope="VISUAL_EXPORT_FROM_SAVED_RESULTS_NOT_STRICT_RN02",
             )
             publish_bytes(
@@ -2191,7 +2194,7 @@ class ResultsTab(QWidget):
                 painter.save()
                 painter.translate(0, y_offset)
                 self._base_viewer_widget._payload = dict(payload or {})
-                self._base_viewer_widget.paint_to(painter)
+                self._base_viewer_widget.paint_to(painter, publication=True)
                 painter.restore()
         finally:
             painter.end()

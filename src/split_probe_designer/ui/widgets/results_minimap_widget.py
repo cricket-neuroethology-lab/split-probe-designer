@@ -4,7 +4,9 @@ from typing import Any
 
 from PyQt6.QtCore import Qt, QRectF, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen, QBrush, QFontDatabase
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtWidgets import QApplication, QWidget
+
+from split_probe_designer.ui.domain_palettes import qc_palette, scientific_plot_palette
 
 from split_probe_designer.ui.widgets.results_minimap_contract import (
     annotation_color_hex,
@@ -65,6 +67,10 @@ class ResultsMinimapWidget(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        app = QApplication.instance()
+        mode = app.property("spdInterfaceTheme") if app else "light"
+        colors = scientific_plot_palette(mode)
+        qc_colors = qc_palette(mode)
         painter.fillRect(self.rect(), self.palette().base())
         margin = 12
         header_y = 14
@@ -100,7 +106,7 @@ class ResultsMinimapWidget(QWidget):
         base_y = max(20, int((self.height() - band_h) / 2.0) - 6)
         target_bar = QRectF(margin, base_y, width, band_h)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QBrush(QColor("#FFFFFF")))
+        painter.setBrush(QBrush(QColor(colors["background"])))
         painter.drawRoundedRect(target_bar, 3, 3)
 
         sorted_annotations = sorted(
@@ -127,7 +133,7 @@ class ResultsMinimapWidget(QWidget):
             if label:
                 annotation_label_specs.append((rect, label, text_color))
 
-        painter.setPen(QPen(QColor("#666666"), 1))
+        painter.setPen(QPen(QColor(colors["reference"]), 1))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(target_bar, 3, 3)
 
@@ -171,17 +177,19 @@ class ResultsMinimapWidget(QWidget):
             is_selected = candidate_id == self._selected_candidate_id
             is_checked = candidate_id in self._checked_candidate_ids
 
-            fill = QColor("#B9D7F5")
-            edge = QColor("#7AA8D9")
+            fill = QColor(colors["data_primary"])
+            fill.setAlpha(90)
+            edge = QColor(colors["data_primary"])
             edge_width = 1.2
 
             if is_checked:
-                fill = QColor("#4A90E2")
-                edge = QColor("#2C5E91")
+                fill = QColor(colors["data_primary"])
+                fill.setAlpha(185)
+                edge = QColor(colors["data_primary"])
                 edge_width = 2.2
 
             if is_selected:
-                edge = QColor.fromRgbF(0.342, 0.657, 0.463)
+                edge = QColor(qc_colors["pass"])
                 edge_width = max(edge_width, 2.6)
 
             rect = QRectF(x0, y, max(2, x1 - x0), lane_h)
