@@ -76,6 +76,20 @@ class GuiWorkflowLayoutTests(unittest.TestCase):
         run.design_configuration_card.set_expanded(True)
         self.assertTrue(run.design_configuration_card.is_expanded())
 
+    def test_theme_switch_preserves_active_worker_identity_without_rerun(self) -> None:
+        run = self.window._run_setup_tab
+        original_run_id = run._active_design_run_id
+        original_process = run._design_run_process
+        sentinel_run_id = "THEME-INVARIANCE-ACTIVE-WORKER"
+        run._active_design_run_id = sentinel_run_id
+        try:
+            apply_theme(self.app, "dark")
+            apply_theme(self.app, "light")
+            self.assertEqual(run._active_design_run_id, sentinel_run_id)
+            self.assertIs(run._design_run_process, original_process)
+        finally:
+            run._active_design_run_id = original_run_id
+
     def test_collapsible_card_persists_only_presentation_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             settings = QSettings(str(Path(tmp) / "ui.ini"), QSettings.Format.IniFormat)

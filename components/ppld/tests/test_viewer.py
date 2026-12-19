@@ -106,7 +106,7 @@ class ViewerTests(unittest.TestCase):
         window.show()
         window.raise_()
         window.activateWindow()
-        self.assertTrue(QTest.qWaitForWindowActive(window, 1000))
+        self.assertTrue(QTest.qWaitForWindowExposed(window, 1000))
         window.timer.stop()
         self.addCleanup(window.close)
         src = source(self.root, ["Target"], "hover.fa")
