@@ -1,0 +1,2690 @@
+[
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">penalty=4.0|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">penalty=4.0|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">tile=2-5|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">tile=2-5|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">tile=2-5|penalty=4.0|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">tile=2-5|penalty=4.0|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">candidate=C%7CX|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">candidate=C%7CX|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">candidate=C%7CX|penalty=4.0|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">candidate=C%7CX|penalty=4.0|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">candidate=C%7CX|tile=2-5|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">candidate=C%7CX|tile=2-5|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">candidate=C%7CX|tile=2-5|penalty=4.0|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">candidate=C%7CX|tile=2-5|penalty=4.0|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">rank=7|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">rank=7|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">rank=7|penalty=4.0|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">rank=7|penalty=4.0|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">rank=7|tile=2-5|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">rank=7|tile=2-5|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">rank=7|tile=2-5|penalty=4.0|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">rank=7|tile=2-5|penalty=4.0|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">rank=7|candidate=C%7CX|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">rank=7|candidate=C%7CX|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">rank=7|candidate=C%7CX|penalty=4.0|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">rank=7|candidate=C%7CX|penalty=4.0|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">rank=7|candidate=C%7CX|tile=2-5|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">rank=7|candidate=C%7CX|tile=2-5|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">rank=7|candidate=C%7CX|tile=2-5|penalty=4.0|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">rank=7|candidate=C%7CX|tile=2-5|penalty=4.0|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">日本語 gene|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">日本語 gene|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">日本語 gene|penalty=4.0|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">日本語 gene|penalty=4.0|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">日本語 gene|tile=2-5|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">日本語 gene|tile=2-5|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">日本語 gene|tile=2-5|penalty=4.0|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">日本語 gene|tile=2-5|penalty=4.0|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">日本語 gene|candidate=C%7CX|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">日本語 gene|candidate=C%7CX|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">日本語 gene|candidate=C%7CX|penalty=4.0|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">日本語 gene|candidate=C%7CX|penalty=4.0|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">日本語 gene|candidate=C%7CX|tile=2-5|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">日本語 gene|candidate=C%7CX|tile=2-5|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">日本語 gene|candidate=C%7CX|tile=2-5|penalty=4.0|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">日本語 gene|candidate=C%7CX|tile=2-5|penalty=4.0|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">日本語 gene|rank=7|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">日本語 gene|rank=7|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">日本語 gene|rank=7|penalty=4.0|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">日本語 gene|rank=7|penalty=4.0|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">日本語 gene|rank=7|tile=2-5|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">日本語 gene|rank=7|tile=2-5|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">日本語 gene|rank=7|tile=2-5|penalty=4.0|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">日本語 gene|rank=7|tile=2-5|penalty=4.0|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">日本語 gene|rank=7|candidate=C%7CX|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">日本語 gene|rank=7|candidate=C%7CX|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">日本語 gene|rank=7|candidate=C%7CX|penalty=4.0|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">日本語 gene|rank=7|candidate=C%7CX|penalty=4.0|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">日本語 gene|rank=7|candidate=C%7CX|tile=2-5|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">日本語 gene|rank=7|candidate=C%7CX|tile=2-5|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">日本語 gene|rank=7|candidate=C%7CX|tile=2-5|penalty=4.0|P1"
+  },
+  {
+    "profile": "legacy",
+    "row": {
+      "target_name": "日本語 gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">日本語 gene|rank=7|candidate=C%7CX|tile=2-5|penalty=4.0|adapter=Adapter 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">penalty=4.0|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">penalty=4.0|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">tile=2-5|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">tile=2-5|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">tile=2-5|penalty=4.0|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">tile=2-5|penalty=4.0|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">candidate=C%257CX|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">candidate=C%257CX|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">candidate=C%257CX|penalty=4.0|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">candidate=C%257CX|penalty=4.0|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">candidate=C%257CX|tile=2-5|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">candidate=C%257CX|tile=2-5|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">candidate=C%257CX|tile=2-5|penalty=4.0|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">candidate=C%257CX|tile=2-5|penalty=4.0|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">rank=7|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">rank=7|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">rank=7|penalty=4.0|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">rank=7|penalty=4.0|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">rank=7|tile=2-5|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">rank=7|tile=2-5|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">rank=7|tile=2-5|penalty=4.0|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">rank=7|tile=2-5|penalty=4.0|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">rank=7|candidate=C%257CX|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">rank=7|candidate=C%257CX|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">rank=7|candidate=C%257CX|penalty=4.0|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">rank=7|candidate=C%257CX|penalty=4.0|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">rank=7|candidate=C%257CX|tile=2-5|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">rank=7|candidate=C%257CX|tile=2-5|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">rank=7|candidate=C%257CX|tile=2-5|penalty=4.0|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": false,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">rank=7|candidate=C%257CX|tile=2-5|penalty=4.0|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">日本語%7C%25 gene|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">日本語%7C%25 gene|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">日本語%7C%25 gene|penalty=4.0|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">日本語%7C%25 gene|penalty=4.0|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">日本語%7C%25 gene|tile=2-5|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">日本語%7C%25 gene|tile=2-5|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">日本語%7C%25 gene|tile=2-5|penalty=4.0|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">日本語%7C%25 gene|tile=2-5|penalty=4.0|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">日本語%7C%25 gene|candidate=C%257CX|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">日本語%7C%25 gene|candidate=C%257CX|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">日本語%7C%25 gene|candidate=C%257CX|penalty=4.0|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">日本語%7C%25 gene|candidate=C%257CX|penalty=4.0|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">日本語%7C%25 gene|candidate=C%257CX|tile=2-5|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">日本語%7C%25 gene|candidate=C%257CX|tile=2-5|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">日本語%7C%25 gene|candidate=C%257CX|tile=2-5|penalty=4.0|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": false,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">日本語%7C%25 gene|candidate=C%257CX|tile=2-5|penalty=4.0|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">日本語%7C%25 gene|rank=7|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">日本語%7C%25 gene|rank=7|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">日本語%7C%25 gene|rank=7|penalty=4.0|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">日本語%7C%25 gene|rank=7|penalty=4.0|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">日本語%7C%25 gene|rank=7|tile=2-5|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">日本語%7C%25 gene|rank=7|tile=2-5|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">日本語%7C%25 gene|rank=7|tile=2-5|penalty=4.0|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": false,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">日本語%7C%25 gene|rank=7|tile=2-5|penalty=4.0|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">日本語%7C%25 gene|rank=7|candidate=C%257CX|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">日本語%7C%25 gene|rank=7|candidate=C%257CX|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">日本語%7C%25 gene|rank=7|candidate=C%257CX|penalty=4.0|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": false,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">日本語%7C%25 gene|rank=7|candidate=C%257CX|penalty=4.0|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": false
+    },
+    "header": ">日本語%7C%25 gene|rank=7|candidate=C%257CX|tile=2-5|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": false,
+      "include_adapter": true
+    },
+    "header": ">日本語%7C%25 gene|rank=7|candidate=C%257CX|tile=2-5|adapter=Adapter%7C%25 日本|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": false
+    },
+    "header": ">日本語%7C%25 gene|rank=7|candidate=C%257CX|tile=2-5|penalty=4.0|P1"
+  },
+  {
+    "profile": "r5",
+    "row": {
+      "target_name": "日本語|% gene",
+      "candidate_id": "C%7CX",
+      "final_rank": 7,
+      "tile_start_1based": 2,
+      "tile_end_1based": 5,
+      "primer3_penalty": 4.0,
+      "selected_adaptor_pair_name": "Adapter|% 日本"
+    },
+    "settings": {
+      "include_target": true,
+      "include_rank": true,
+      "include_candidate_id": true,
+      "include_tile": true,
+      "include_penalty": true,
+      "include_adapter": true
+    },
+    "header": ">日本語%7C%25 gene|rank=7|candidate=C%257CX|tile=2-5|penalty=4.0|adapter=Adapter%7C%25 日本|P1"
+  }
+]

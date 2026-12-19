@@ -1,0 +1,6 @@
+include LICENSE COPYRIGHT LICENSE_SCOPE.md THIRD_PARTY_NOTICES.md CORRESPONDING_SOURCE.md THIRD_PARTY_SPD_LICENSE.txt README.md
+recursive-include docs *.md
+recursive-include assets *.svg *.png *.icns
+recursive-include scripts *.py *.c
+recursive-include tests *.py *.json
+recursive-include locks *.md *.tsv
