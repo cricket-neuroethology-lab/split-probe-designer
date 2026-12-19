@@ -229,8 +229,21 @@ def validate_pair(evidence, row, contract):
     seqs = [row['left_augmented_seq'], row['right_augmented_seq']]
     if any(type(s) is not str or not s or any(c not in 'ACGT' for c in s) for s in seqs):
         raise StructureSelectionError('Missing/invalid full oligonucleotide')
-    if seqs[0] != 'GGTACGCGAAA'+row.get('left_probe_seq','') or seqs[1] != row.get('right_probe_seq','')+'AAAGGTAGGTGTAA':
-        raise StructureSelectionError('A161 full-oligo/arm assembly mismatch')
+    adaptor = contract.get('adaptor_contract')
+    if adaptor is None:
+        # Historical contracts retain their exact A161 semantics.
+        fragments = ['GGTACGCGAAA', 'AAAGGTAGGTGTAA']
+    else:
+        if (type(adaptor) is not dict or adaptor.get('schema') != 'REGISTERED_DNA_TERMINAL_SPACER_V1'
+                or type(adaptor.get('fragments')) is not list or len(adaptor['fragments']) != 2
+                or type(adaptor.get('asset_ids')) is not list or len(adaptor['asset_ids']) != 2
+                or any(type(x) is not str or not x or any(c not in 'ACGTacgt' for c in x) for x in adaptor['fragments'])):
+            raise StructureSelectionError('Malformed registered adaptor assembly contract')
+        fragments = [x.upper() for x in adaptor['fragments']]
+        if [row.get('adaptor_5p_asset_id'), row.get('adaptor_3p_asset_id')] != adaptor['asset_ids']:
+            raise StructureSelectionError('Structure candidate uses different registered adaptor assets')
+    if seqs[0] != fragments[0]+row.get('left_probe_seq','') or seqs[1] != row.get('right_probe_seq','')+fragments[1]:
+        raise StructureSelectionError('Full-oligo/registered-adaptor arm assembly mismatch')
     key = digest(dict(P1=seqs[0], P2=seqs[1], contract=contract))
     if evidence.get('cache_key') != key or len(evidence.get('strands', [])) != 2:
         raise StructureSelectionError('Invalid pair cache/evidence identity')
@@ -345,7 +358,10 @@ def production_select(*, conn, context, ranked, output_dir, run_id, emit):
     except ValueError as exc:
         raise StructureSelectionError(str(exc)) from exc
     from .scientific_identity import context_identity
-    context_identity(context, run_id)
+    saved_identity_path = output_dir/'r5_scientific_identity.json'
+    saved_schema = json.loads(saved_identity_path.read_text())['schema'] if saved_identity_path.exists() else None
+    from .scientific_identity import SCHEMA as LEGACY_IDENTITY_SCHEMA
+    input_identity = context_identity(context, run_id, schema=saved_schema or LEGACY_IDENTITY_SCHEMA)
     engine = structure_settings['engine']
     history = context.get('history_db_path')
     if engine != 'none' and (not history or not Path(history).is_file()):
@@ -416,14 +432,15 @@ def production_select(*, conn, context, ranked, output_dir, run_id, emit):
             score_contract='weighted_score_v1', cap=None,
         )
     if (output_dir/'r5_scientific_identity.json').exists():
-        from .scientific_identity import SCHEMA as IDENTITY_SCHEMA
-        contract['identity_contract'] = IDENTITY_SCHEMA
+        contract['identity_contract'] = saved_schema
+        if 'adaptor_contract' in input_identity:
+            contract['adaptor_contract'] = input_identity['adaptor_contract']
     schema(conn)
     if (output_dir/'r5_scientific_identity.json').exists():
         saved_identity=json.loads((output_dir/'r5_scientific_identity.json').read_text())
         conn.execute('CREATE TABLE IF NOT EXISTS r5_input_identity (run_id TEXT PRIMARY KEY, schema TEXT NOT NULL, identity_json TEXT NOT NULL)')
         existing=conn.execute('SELECT * FROM r5_input_identity').fetchall()
-        expected_identity=(run_id, IDENTITY_SCHEMA, canonical(saved_identity))
+        expected_identity=(run_id, saved_schema, canonical(saved_identity))
         if existing and (len(existing)!=1 or tuple(existing[0])!=expected_identity):
             raise StructureSelectionError('Input identity replay mismatch')
         if not existing:
@@ -577,8 +594,15 @@ def verify_persisted(root, conn, context, run_id):
     if len(declarations) != 1 or declarations[0]['run_id'] != run_id or declarations[0]['mode'] != MODE or declarations[0]['completed'] != 1:
         raise StructureSelectionError('Incomplete/forged R5 run identity')
     from .scientific_identity import verify as verify_scientific_identity
-    verify_scientific_identity(root, conn, context, run_id)
+    identity_schema = verify_scientific_identity(root, conn, context, run_id)
     contract = json.loads(declarations[0]['contract_json'])
+    from .scientific_identity import context_identity, REGISTERED_SCHEMA
+    if identity_schema == REGISTERED_SCHEMA:
+        expected_adaptor = context_identity(context, run_id, schema=REGISTERED_SCHEMA)['adaptor_contract']
+        if contract.get('adaptor_contract') != expected_adaptor:
+            raise StructureSelectionError('Persisted registered adaptor contract differs from input identity')
+    elif 'adaptor_contract' in contract:
+        raise StructureSelectionError('Historical adaptor identity cannot be upgraded by declaration')
     from split_probe_designer.application.structure_qc_contract import effective_r5_structure_qc_settings
     try:
         structure_settings = effective_r5_structure_qc_settings(context)
@@ -599,6 +623,8 @@ def verify_persisted(root, conn, context, run_id):
         )
         if 'identity_contract' in contract:
             expected_contract['identity_contract'] = contract['identity_contract']
+        if 'adaptor_contract' in contract:
+            expected_contract['adaptor_contract'] = contract['adaptor_contract']
         if contract != expected_contract:
             raise StructureSelectionError('Altered none-mode skip/cap contract')
     elif engine == 'rnastructure':

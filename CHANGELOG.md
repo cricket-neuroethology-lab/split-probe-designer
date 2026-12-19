@@ -12,6 +12,8 @@ behavior of their release period and are not instructions for new runs.
 - Added explicit conda-environment selection and external-tool status checks.
 - Added GUI registration of genome FASTA files, separate Bowtie2/BLAST index
   building, reusable sequence assets, and adaptor pairs.
+- Added frozen selected-adaptor identity so structure evaluation, saved
+  results, FASTA, and Plate export use the same P1/P2 oligonucleotides.
 - Added sequential one-target-per-run batch execution and clearer completed,
   zero-result, failed, and incomplete result states.
 - Added FASTA/SVG export plus a FASTA-to-IDT converter for deterministic XLSX,
@@ -27,8 +29,9 @@ behavior of their release period and are not instructions for new runs.
   or repeat/complexity weight must be positive.
 - Fixed Primer3 chemistry for new runs at 50 mM monovalent salt, 1.5 mM
   divalent salt, 0.6 mM dNTP, 50 nM DNA, Tm formula 1, and salt corrections 1.
-- Kept full-probe structure QC supplementary and post-selection; it does not
-  alter the selected set or rank.
+- Added full-probe structure QC of the selected adaptor/spacer and binding-arm
+  sequences, with rejection and weighted non-overlapping reselection until the
+  selected set is stable.
 - Enforced overlap-free selection on 1-based inclusive candidate intervals.
 
 ### Integrity and provenance

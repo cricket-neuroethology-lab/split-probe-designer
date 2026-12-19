@@ -8,7 +8,7 @@ without a real conda installation, and so shell wrapper scripts
 (`scripts/audit_runtime_environment.py`, `scripts/ensure_runtime_environment.sh`)
 stay thin.
 
-Design constraints (see docs/installer_runtime_baseline_audit_P321.md):
+Design constraints:
 - Conda *discovery* reuses split_probe_designer.external.tool_resolver
   (find_conda_candidates / validate_conda_executable / find_conda_executable)
   rather than re-implementing a second resolver.

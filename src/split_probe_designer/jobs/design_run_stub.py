@@ -6336,9 +6336,9 @@ def main() -> int:
         _validate_run_context_preflight(run_context)
         from .structure_selection import enabled as r5_enabled
         if r5_enabled(run_context):
-            from .scientific_identity import capture, SCHEMA as IDENTITY_SCHEMA
-            capture(output_dir, run_context, run_id)
-            identity['scientific_identity_contract'] = IDENTITY_SCHEMA
+            from .scientific_identity import capture
+            scientific_input = capture(output_dir, run_context, run_id)
+            identity['scientific_identity_contract'] = scientific_input['schema']
             atomic_json(identity_path, identity)
         targets_fasta = output_dir / "targets.fasta"
         if not targets_fasta.exists():

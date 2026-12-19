@@ -10,7 +10,7 @@
 # unit-testable; this script only reacts to the audit's machine-readable
 # output and issues the minimal conda command needed.
 #
-# Safety contract (see docs/installer_runtime_baseline_audit_P321.md):
+# Safety contract:
 #   - never deletes an existing conda environment
 #   - never runs a blanket `conda env update -f environment.yml`
 #     (that could silently upgrade/downgrade unrelated packages)

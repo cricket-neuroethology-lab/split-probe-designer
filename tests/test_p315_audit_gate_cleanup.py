@@ -633,8 +633,8 @@ class UiToEngineConsumptionGateTests(unittest.TestCase):
         """Consolidated gate: as of P315, no currently-editable
         DesignParametersDialog field is a class-D (UI-editable but
         engine-unused) parameter. This test intentionally re-asserts the two
-        confirmed-and-fixed findings from docs/algorithm_audit_v2.md so a
-        future regression (re-adding a dead field, or adding a new one
+        confirmed-and-fixed dead-field findings so a future regression
+        (re-adding a dead field, or adding a new one
         without wiring it up) fails loudly here rather than silently.
         """
         with TemporaryDirectory() as tmp_dir:

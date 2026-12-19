@@ -7,8 +7,7 @@
  * LaunchServices cannot determine an interpreted script's architecture and
  * can prompt to install Rosetta 2, even though every real runtime
  * dependency (the conda env, Bowtie2, BLAST, Primer3, RNAfold, Python
- * itself) is already native arm64 (confirmed in
- * docs/native_launcher_architecture_P323R.md). This tiny native
+ * itself) is already native arm64. This tiny native
  * executable's only job is to give LaunchServices a real Mach-O binary to
  * launch.
  *

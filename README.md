@@ -1,150 +1,150 @@
 # Split Probe Designer
 
-Split Probe Designer is a PyQt5 desktop application for designing, reviewing,
-and exporting split-probe sets. It manages target sequences, reference-genome
-assets, reusable adaptor pairs, design settings, run history, and reproducible
-research records in one local workflow.
+Split Probe Designer (SPD) v2.0.0 is a PyQt5 desktop application for designing,
+reviewing, and exporting paired DNA probes for split-initiator HCR experiments.
+It combines configurable candidate generation, sequence-quality filtering,
+thermodynamic evaluation, reference-genome screening, secondary-structure
+evaluation, non-overlapping probe-pair selection, and reproducible export.
 
-The public release version is **2.0.0**. It is research software, not a
-clinically validated assay-design system.
-
-## Capabilities
-
-- Import target sequences from FASTA or paste a sequence.
-- Register a genomic FASTA, then build its Bowtie2 index and nucleotide BLAST
-  database from the GUI.
-- Register reusable sequence assets and pair 5' and 3' adaptors.
-- Generate split-probe candidates with configurable arm length, sequence
-  filters, Primer3 constraints, and genomic similarity screening.
-- Rank an overlap-free candidate set and preserve saved historical results.
-- Export selected or displayed probes as FASTA or SVG.
-- Convert exported FASTA to IDT 96-well ordering files in XLSX, CSV, or TSV
-  format, with 48 probe pairs per full plate.
-- Retain checksummed run records and compressed search evidence for new runs.
-
-## Scientific Caveat
-
-Genomic screening is a two-stage heuristic process. Bowtie2 screens combined
-tiles, then BLAST evaluates individual arms. BLAST counts qualifying loci only
-among the HSPs it returns; this is not proof of exhaustive genomic matching and
-does not identify or subtract a presumed on-target hit. Designs require
+SPD is research software. Computational designs require researcher review and
 experimental validation.
 
-See [Genomic Reference Screening](docs/f5_returned_hsp_screening.md) for the
-current screening rules.
+## Key features
 
-## Platform Status
+- Import one or more target sequences in FASTA format or paste a sequence.
+- Search fixed or independently variable left/right target-binding arm lengths.
+- Configure gap, GC, Tm, sequence-complexity, and specificity criteria.
+- Evaluate target-binding arms with Primer3.
+- Screen candidates with Bowtie2 and nucleotide BLAST against a
+  researcher-supplied reference.
+- Register reusable 5′/3′ adaptor pairs with terminal spacer sequences.
+- Build P1 as 5′ adaptor/spacer + left binding arm and P2 as right binding arm
+  + 3′ spacer/adaptor.
+- Evaluate the actual selected full-oligonucleotide sequences with ViennaRNA or
+  optional RNAstructure.
+- Reject structure-incompatible pairs and reselect a weighted, overlap-free set
+  from the remaining candidates.
+- Use the GUI or the supported JSON-request headless CLI.
+- Export full-oligonucleotide FASTA, provenance sidecars, SVG views, and IDT
+  96-well ordering files in XLSX, CSV, or TSV format.
+- Preserve checksummed run records and compressed search evidence.
 
-The repository contains launch and installer tooling for:
+The companion Probe Plate Layout Designer (PPLD) is operational plate-layout
+software. It does not change SPD candidate generation, scientific screening,
+or selection. PPLD source is maintained separately from the SPD v2.0.0 release
+source.
 
-- macOS on Apple Silicon (`arm64`)
-- Ubuntu desktop
+## Supported platforms
 
-Automated source, offscreen GUI, and launcher checks have passed for the
-current release candidate. Native qualification status for each published
-asset is stated in its release notes; an unqualified OS or installer must not
-be represented as validated. Windows is not supported.
+- Apple Silicon macOS 14 or newer: qualified with Python 3.11 and the
+  documented Conda environment.
+- Ubuntu x86_64: native qualification is pending; this release does not claim
+  validated Ubuntu support.
+- Intel macOS and Windows: not supported.
 
-## Prerequisites
+## Requirements
 
-- Conda or a compatible conda implementation
-- Git, when acquiring the source repository
-- Network access for the initial environment creation
-- Write access to the repository checkout and to `~/.split-probe-designer`
+- Conda or a compatible Conda implementation
+- Network access for initial dependency acquisition
+- Xcode Command Line Tools for the native macOS launcher
+- A researcher-supplied reference genome for specificity screening
 
-The supplied environment definition installs external dependencies into the
-user's Conda environment. It does not bundle them in the SPD source archive or
-wheel. The validated environment uses Python 3.11, PyQt5 5.15, Bowtie2 2.5.5,
+The environment installs dependencies from their normal package channels. SPD
+does not bundle Python, Conda packages, Qt/PyQt, primer3-py, ViennaRNA,
+RNAstructure, Bowtie2, BLAST+, or their executable environments.
+
+The qualified macOS environment uses Python 3.11, PyQt5 5.15, Bowtie2 2.5.5,
 BLAST+ 2.16.0, Primer3 2.6.1, primer3-py 2.3.0, ViennaRNA 2.7.2, and openpyxl
-3.1.5. RNAstructure 6.6 is optional and is not installed by `environment.yml`.
-See [Environment Setup](docs/environment_setup.md#install-rnastructure-for-structure-qc)
-for the supported external `Fold`, `efn2`, and `DATAPATH` configuration.
+3.1.5. RNAstructure 6.6 is optional and must be installed separately.
 
-The versions above describe the validated macOS environment. See
-[`DEPENDENCY_BUILD_MANIFEST.tsv`](DEPENDENCY_BUILD_MANIFEST.tsv) for build,
-channel, acquisition, redistribution, and platform status.
+## Installation
 
-## Quick Start
+For the release source archive:
 
 ```bash
-git clone https://github.com/cricket-neuroethology-lab/split-probe-designer.git
-cd split-probe-designer
+tar -xzf split-probe-designer-2.0.0-source-<commit>.tar.gz
+cd split-probe-designer-2.0.0
+bash scripts/install_macos_launcher.sh
+```
+
+The thin installer verifies or creates the `split-probe-designer` Conda
+environment and then creates `~/Applications/Split Probe Designer.app`. It does
+not install Conda and does not require administrator privileges.
+
+For a manual source installation:
+
+```bash
 conda env create -f environment.yml
 conda activate split-probe-designer
 python3 scripts/launch_app.py
 ```
 
-The environment helper can check an existing environment and, after explicit
-confirmation, create or narrowly repair it:
+## Quick start
+
+1. Open **Assets / Settings** and verify the external tools.
+2. Register a genomic FASTA and build its Bowtie2 and BLAST indexes.
+3. Register 5′ and 3′ adaptor assets and save an enabled adaptor pair.
+4. Import target FASTA records in **Run Setup**.
+5. Review design, specificity, and structure settings, then start the run.
+6. Inspect the selected non-overlapping pairs in **Results / Viewer**.
+7. Export full-oligonucleotide FASTA and, when needed, Plate CSV/XLSX/TSV.
+
+Invalid or unresolved adaptor definitions are rejected. SPD does not silently
+substitute the historical A161 pair for another selected pair. A run freezes
+its adaptor definitions and scientific settings so later registry edits cannot
+change the in-progress or saved result.
+
+## Headless workflow
+
+The supported CLI accepts a prepared JSON request:
 
 ```bash
-bash scripts/ensure_runtime_environment.sh
+split-probe-headless request.json
 ```
 
-On first launch, use `Assets / Settings` to verify storage and tools, register
-a genome, build both reference indexes, import adaptor assets, and save an
-adaptor pair. The complete procedure is in the
-[User Manual](docs/user_manual.md).
+GUI and headless preparation use the same adaptor-resolution, scientific
+settings, sequence-construction, provenance, and export contracts. See the
+[User Manual](docs/user_manual.md) for request preparation and examples.
 
-## Outputs
+## Inputs and outputs
 
-The GUI exports FASTA and SVG. FASTA exports include a provenance sidecar.
-Convert one or more exported FASTA files to ordering files with:
-
-```bash
-python3 scripts/split_probe_fasta_to_idt_plate.py \
-  target_a.fasta target_b.fasta \
-  --format xlsx --output HCR_IDT
-```
-
-The converter also supports `csv` and `tsv`, always writes a manifest CSV, and
-offers `--dry-run` to preview plate allocation without writing output.
+Inputs include target FASTA records, an optional annotation CSV, registered
+reference assets, registered adaptor pairs, and design settings. Primary
+outputs include saved run databases, full-oligonucleotide FASTA, provenance
+sidecars, SVG views, Plate CSV/XLSX/TSV files, and export manifests.
 
 ## Documentation
 
 - [User Manual](docs/user_manual.md)
 - [Environment Setup](docs/environment_setup.md)
+- [Scientific Algorithm](docs/algorithm_description_for_experimental_researchers.md)
 - [Genomic Reference Screening](docs/f5_returned_hsp_screening.md)
 - [Changelog](CHANGELOG.md)
 
-## Version and Manuscript Relationship
+## Known limitations
 
-Version 2.0.0 is the manuscript-reference application version for the
-comparative computational analyses. Public release assets must identify the
-exact release commit and checksums; this source document does not invent an
-unissued DOI.
-
-SPD v1.4.0 is a separate historical source release used for the experimental
-HCR probe design. Its authentic historical tree retains internal package
-version `0.1.0`; that inconsistency is preserved and documented rather than
-rewritten. It is not the current application version.
-
-SPD v2.1.0 is not part of this release history. PyQt6 and later interface work
-are deferred to v2.0.1.
+Specificity screening is a staged computational process and is not proof of
+exhaustive off-target exclusion. Results depend on the selected reference,
+indexes, external-tool versions, settings, and input sequences. RNAstructure
+is optional and must be configured separately. Native Ubuntu qualification is
+pending. SPD does not predict experimental assay success.
 
 ## License
 
-The SPD v2.0.0 application distribution is licensed under
-**GNU GPL-3.0-only**; see [`LICENSE`](LICENSE).
-
-Source previously made available under the MIT License keeps that permission,
-copyright notice, and disclaimer in [`LICENSES/MIT.txt`](LICENSES/MIT.txt).
-The GPL distribution policy does not erase or overwrite an existing MIT grant.
-The precise relationship is documented in
-[`LICENSE_SCOPE.md`](LICENSE_SCOPE.md).
-
-Third-party software retains its own license. PyQt5, primer3-py, Primer3,
-Bowtie2, BLAST+, ViennaRNA, RNAstructure, openpyxl, Qt, and Python are external
-dependencies and are not relicensed by SPD. The public source archive and
-wheel do not contain primer3-py, ViennaRNA/RNAfold, or RNAstructure. See
-[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and
-[`CORRESPONDING_SOURCE.md`](CORRESPONDING_SOURCE.md).
+SPD v2.0.0 is licensed under **GNU GPL-3.0-only**. Third-party software retains
+its original license and is not relicensed by SPD. See [LICENSE](LICENSE),
+[License Scope](LICENSE_SCOPE.md), [Third-Party Notices](THIRD_PARTY_NOTICES.md),
+and [Corresponding Source](CORRESPONDING_SOURCE.md).
 
 Copyright in the original SPD code is held by Takayuki Watanabe. Historical
-notices are retained as described in `LICENSE_SCOPE.md`.
+MIT permissions remain valid as described in `LICENSE_SCOPE.md`.
 
-## Citation Status
+## Citation
 
-No formal citation record is supplied yet. Until one is published, cite the
-repository name, version, authorship from `pyproject.toml`, and the exact commit
-used. Report issues through the repository's GitHub issue tracker.
+No formal article citation or DOI is currently supplied. Cite “Split Probe
+Designer”, version 2.0.0, Takayuki Watanabe, the repository URL, and the exact
+release tag or commit used. Do not cite an unissued DOI.
+
+## Contact
+
+Report software issues through the repository’s GitHub issue tracker.

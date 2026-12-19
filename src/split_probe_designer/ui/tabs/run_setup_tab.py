@@ -934,10 +934,10 @@ class RunSetupTab(QWidget):
                     "raw_sequence": str(details.get("raw_sequence") or ""),
                     "normalized_sequence": str(details.get("normalized_sequence") or ""),
                     "spacer_seq": str(details.get("spacer_seq") or ""),
-                    "spacer_start_1based": int(details.get("spacer_start_1based")),
-                    "spacer_end_1based": int(details.get("spacer_end_1based")),
+                    "spacer_start_1based": details.get("spacer_start_1based"),
+                    "spacer_end_1based": details.get("spacer_end_1based"),
                     "validation_status": str(details.get("validation_status") or ""),
-                    "is_enabled": int(details.get("is_enabled")),
+                    "is_enabled": details.get("is_enabled"),
                 }
             )
         return rows

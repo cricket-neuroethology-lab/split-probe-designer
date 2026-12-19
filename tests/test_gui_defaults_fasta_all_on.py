@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -22,6 +23,11 @@ class GuiDefaultsAndFastaAllOnTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        working = patch("split_probe_designer.ui.dialogs.design_parameters_dialog.load_design_parameters_working_json", return_value={})
+        working.start()
+        self.addCleanup(working.stop)
 
     def test_fresh_profile_uses_owner_defaults(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import os
 import shutil
 import sqlite3
 import tempfile
@@ -12,10 +13,7 @@ from pathlib import Path
 from split_probe_designer.provenance import MANIFEST, ProvenanceError, _verify_run_science, file_identity
 
 
-FIX2_RUN = Path(
-    "/Users/takayukiwatanabe/Documents/Codex/2026-10-13/files-pasted-by-the-user-split/work/"
-    "mac_tm_first_dedup_fix2_always_on_20261015_011000/runs/ALWAYS_ON/workspace/FIX2_ALWAYS_ON_CLEAN"
-)
+FIX2_RUN = Path(os.environ.get("SPD_FIX2_EVIDENCE_DIR", "tests/fixtures/fix2_e2e_evidence"))
 
 
 def _load(path: Path) -> object:

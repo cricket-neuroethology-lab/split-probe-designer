@@ -11,8 +11,7 @@
 # directly -- a shell-script CFBundleExecutable is not reliably
 # architecture-identifiable by Finder/LaunchServices on Apple Silicon and
 # can trigger a Rosetta 2 install prompt even though every real runtime
-# dependency is already native arm64 (see
-# docs/native_launcher_architecture_P323R.md). The native stub's only job
+# dependency is already native arm64. The native stub's only job
 # is to exec the bundled copy of scripts/launch_split_probe_designer.sh,
 # which keeps all real logic (conda discovery, environment audit, conda
 # run, application launch, logging) in one place.

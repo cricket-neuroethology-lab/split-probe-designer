@@ -1218,7 +1218,8 @@ def _verify_run_science(root: Path) -> dict:
         capture=root/'r5_scientific_identity.json'
         captured=json.loads(capture.read_text()) if capture.is_file() else {}
         annotation_scope=('FIX2_CAPTURED_TARGET_MAPPING_AND_RECOMPUTED_ANNOTATIONS'
-            if captured.get('schema')=='R5_FIX2_SCIENTIFIC_IDENTITY_V2'
+            if captured.get('schema') in ('R5_FIX2_SCIENTIFIC_IDENTITY_V2',
+                                          'R5_REGISTERED_ADAPTOR_SCIENTIFIC_IDENTITY_V1')
             else 'HISTORICAL_TARGET_NAMES_DB_ONLY_NOT_INDEPENDENTLY_CAPTURED')
     verifier_identity = runtime_source_identity()
     executed_identity = {}

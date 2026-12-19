@@ -1,21 +1,15 @@
 # SPD v2.0.0 Release Identity
 
 - Application version: `2.0.0`
-- Manuscript application version: `2.0.0`
-- Remediation baseline commit:
-  `56089f2d7a7e0dfac2f6ef702aa8892bf07e9685`
-- Remediation scope: license, package metadata, public documentation, notices,
-  source-delivery documentation, and regenerated distribution artifacts only.
-- Scientific algorithms/defaults/probe-selection logic: unchanged by the
-  remediation.
-- Final public release commit: recorded in the release manifest after the
-  remediation commit is created and independently audited.
+- Public release tag: `v2.0.0`
+- Application license: `GPL-3.0-only`
+- Distribution model: source, wheel, source distribution, and thin Conda
+  launcher/source archive; third-party runtimes are acquired externally.
 
-SPD v1.4.0 is a separate historical source identity at commit
-`131b23568aa1a8bbd3368802bf07702dff647886`; its internal version remains
-`0.1.0`. SPD v2.1.0 is not asserted. Future PyQt6/D1 work is assigned to
-v2.0.1 and is outside this release.
+The release tag, GitHub Release, attached checksum manifest, and artifact
+filenames identify the exact published source. GitHub-generated source archives
+are supplementary to the attached deterministic source archive.
 
-PPLD is a separate application and is not included in the SPD v2.0.0 source
-distribution, wheel, installer, or release assets. SPD's own IDT plate export
-feature remains part of SPD and is not PPLD.
+SPD v1.4.0 is a separate historical experimental source release. PPLD is a
+companion plate-layout application and is not part of SPD's scientific design
+engine.

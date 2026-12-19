@@ -1,4 +1,4 @@
-"""Independent manuscript identity checks; unsigned evidence is not authentication."""
+"""Frozen scientific input identity checks; unsigned evidence is not authentication."""
 from __future__ import annotations
 import gzip
 import hashlib
@@ -10,6 +10,7 @@ from contextlib import closing
 
 LEGACY_SCHEMA = 'R5_FIX1_SCIENTIFIC_IDENTITY_V1'
 SCHEMA = 'R5_FIX2_SCIENTIFIC_IDENTITY_V2'
+REGISTERED_SCHEMA = 'R5_REGISTERED_ADAPTOR_SCIENTIFIC_IDENTITY_V1'
 DEFAULT_TM = dict(tm_min=61.5, tm_pref=64.0, tm_max=66.5)
 FIXED_CHEMISTRY = dict(salt_monovalent_mM=50.0, salt_divalent_mM=1.5, dntp_mM=.6,
                        dna_concentration_nM=50.0, tm_formula=1, salt_corrections=1)
@@ -43,7 +44,7 @@ def chemistry(primer):
         if key in ('tm_formula', 'salt_corrections') and type(x) is not int:
             fail('Primer3 enum must be an integer: '+key)
 
-def context_identity(context, run_id):
+def _legacy_context_identity(context, run_id):
     if type(context) is not dict or type(context.get('design_defaults_snapshot')) is not dict:
         fail('malformed context/effective snapshot')
     if type(run_id) is not str or not run_id.strip() or context.get('run_id') != run_id:
@@ -73,9 +74,62 @@ def context_identity(context, run_id):
                 primer3={key: primer[key] for key in APPROVED},
                 effective_snapshot=context['design_defaults_snapshot'])
 
+def context_identity(context, run_id, *, schema=SCHEMA):
+    """Validate historical A161 or a selected registered DNA adaptor pair."""
+    if schema in (SCHEMA, LEGACY_SCHEMA):
+        return _legacy_context_identity(context, run_id)
+    if schema != REGISTERED_SCHEMA:
+        fail('unsupported scientific identity schema')
+    if type(context) is not dict or type(context.get('design_defaults_snapshot')) is not dict:
+        fail('malformed context/effective snapshot')
+    if type(run_id) is not str or not run_id.strip() or context.get('run_id') != run_id:
+        fail('context run ID differs')
+    primer = context['design_defaults_snapshot'].get('primer3')
+    chemistry(primer)
+    pair_id = context.get('selected_adaptor_pair_id')
+    ids = [context.get('adaptor_5p_id'), context.get('adaptor_3p_id')]
+    if type(pair_id) is not str or not pair_id.strip():
+        fail('select an enabled registered adaptor pair')
+    if any(type(x) is not str or not x.strip() for x in ids) or ids[0] == ids[1]:
+        fail('invalid adaptor asset identities')
+    assets = context.get('selected_sequence_assets')
+    if type(assets) is not list or len(assets) != 2:
+        fail('missing registered asset snapshot')
+    fragments = []
+    for i, asset in enumerate(assets):
+        side = ('5p', '3p')[i]
+        if type(asset) is not dict:
+            fail('missing registered '+side+' adaptor')
+        raw = asset.get('raw_sequence')
+        if type(raw) is not str or len(raw) < 3 or any(c not in 'ACGTacgt' for c in raw):
+            fail(side+' adaptor requires canonical DNA with one terminal lowercase 2-nt spacer')
+        start, end = ((len(raw)-1, len(raw)) if i == 0 else (1, 2))
+        lower = [j for j, c in enumerate(raw, 1) if c.islower()]
+        if lower != [start, end]:
+            fail(side+' adaptor spacer must be exactly 2 lowercase bases at '+('the 3-prime end' if i == 0 else 'the 5-prime end')+'; re-register a compatible DNA adaptor')
+        expected = dict(asset_id=ids[i], asset_kind='adaptor_'+side,
+                        normalized_sequence=raw.upper(), spacer_seq=raw[start-1:end].upper(),
+                        spacer_start_1based=start, spacer_end_1based=end,
+                        validation_status='valid', is_enabled=1)
+        if any(type(asset.get(k)) is not type(v) or asset[k] != v for k,v in expected.items()):
+            fail(side+' registered sequence/spacer/enabled snapshot differs')
+        fragments.append(raw)
+    records = [dict(asset_id=ids[i], probe_side=side, sequence=fragments[i])
+               for i,side in enumerate(('5p','3p'))]
+    if context.get('adaptor_records') != records:
+        fail('adaptor orientation/sequence/asset identity mismatch')
+    adaptor_contract = dict(schema='REGISTERED_DNA_TERMINAL_SPACER_V1', pair_id=pair_id,
+                            asset_ids=ids, fragments=fragments)
+    return dict(run_id=run_id, pair_id=pair_id, asset_ids=ids,
+                fragments=fragments,
+                fragment_sha256=[hashlib.sha256(x.encode()).hexdigest() for x in fragments],
+                primer3={key: primer[key] for key in APPROVED},
+                effective_snapshot=context['design_defaults_snapshot'],
+                adaptor_contract=adaptor_contract)
+
 def capture(root, context, run_id):
     from split_probe_designer.provenance import atomic_json, file_identity
-    record = context_identity(context, run_id)
+    record = context_identity(context, run_id, schema=REGISTERED_SCHEMA)
     asset_path = Path(context['asset_db_path'])
     # Registry accessors can migrate/write on read; use read-only SQLite.
     with closing(sqlite3.connect(asset_path.as_uri()+'?mode=ro', uri=True)) as db:
@@ -92,7 +146,7 @@ def capture(root, context, run_id):
     import csv
     with (root/'targets.tsv').open(newline='') as stream:
         record['target_mapping'] = list(csv.DictReader(stream,delimiter='\t'))
-    record.update(schema=SCHEMA, context_sha256=file_identity(root/'run_context.json')['sha256'])
+    record.update(schema=REGISTERED_SCHEMA, context_sha256=file_identity(root/'run_context.json')['sha256'])
     atomic_json(root/'r5_scientific_identity.json', record, immutable=True)
     return record
 
@@ -110,7 +164,11 @@ def boulder_records(text):
 
 def verify(root, conn, context, run_id):
     from split_probe_designer.provenance import contained_path, file_identity
-    expected = context_identity(context, run_id)
+    identity = json.loads((root/'run_identity.json').read_text())
+    if type(identity) is not dict:
+        fail('malformed run identity')
+    marker = identity.get('scientific_identity_contract')
+    expected = context_identity(context, run_id, schema=marker if marker is not None else SCHEMA)
     result=json.loads((root/'result_stub.json').read_text())
     if type(result) is not dict or result.get('run_id') != run_id:
         fail('result run identity differs')
@@ -135,7 +193,7 @@ def verify(root, conn, context, run_id):
     path = root/'r5_scientific_identity.json'
     has_input_table=bool(conn.execute("SELECT 1 FROM sqlite_master WHERE name='r5_input_identity'").fetchone())
     if marker is not None or contract_marker is not None or path.exists() or has_input_table:
-        if marker not in (SCHEMA,LEGACY_SCHEMA) or contract_marker != marker or not path.is_file():
+        if marker not in (SCHEMA,LEGACY_SCHEMA,REGISTERED_SCHEMA) or contract_marker != marker or not path.is_file():
             fail('missing/downgraded FIX1 input capture')
         saved = json.loads(path.read_text())
         if type(saved) is not dict:fail('malformed immutable input capture')
@@ -161,7 +219,7 @@ def verify(root, conn, context, run_id):
     for row in rows.values():
         if [row['adaptor_5p_asset_id'],row['adaptor_3p_asset_id']] != expected['asset_ids']:
             fail('candidate uses different adaptor assets')
-        if row['left_augmented_seq'] != FRAGMENTS[0].upper()+row['left_probe_seq'] or row['right_augmented_seq'] != row['right_probe_seq']+FRAGMENTS[1].upper():
+        if row['left_augmented_seq'] != expected['fragments'][0].upper()+row['left_probe_seq'] or row['right_augmented_seq'] != row['right_probe_seq']+expected['fragments'][1].upper():
             fail('candidate full oligo assembly differs')
     needed={cid for cid,row in rows.items() if row['screen_pass']==1}
     seen=set();journal=json.loads((root/'tool_invocations.json').read_text())
