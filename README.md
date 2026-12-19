@@ -6,27 +6,26 @@ Split Probe Designer (SPD) designs paired target-binding arms for split-initiato
 
 The formal public distribution uses a thin Conda-based installation model. It requires network access, an existing Anaconda or Miniconda installation, Xcode Command Line Tools on macOS, and sufficient disk space for environments obtained from the configured upstream channels. Public installer archives must not contain Conda package archives, dependency wheel caches, or prebuilt third-party runtime environments.
 
-1. Download an explicitly qualified thin installer/source package and its SHA-256 manifest from the applicable release. The legacy bundled v2.1.0 unified installer is preserved for audit history but is not a qualified public distribution asset.
-2. Verify the ZIP against `SHA256SUMS.txt`, then extract it.
-3. Double-click **Install Split Probe Designer.command** and wait for `READY`.
-4. Open **Split Probe Designer.app** and **Probe Plate Layout Designer.app** from `~/Applications/Split Probe Designer 2.1.0/Applications`.
+1. Download an explicitly qualified source package or thin installer and its SHA-256 manifest from the applicable release. The legacy bundled v2.1.0 unified installer is preserved for private audit history but is not a qualified public distribution asset.
+2. Verify the archive against its published SHA-256 value, then extract it.
+3. Follow the instructions supplied with that specific qualified artifact. Do not substitute the excluded legacy bundled installer.
 
-The installer creates separate managed Conda environments for SPD and PPLD and does not alter existing environments. The applications are ad-hoc signed, not Developer ID signed, and not notarized. Use the normal Finder or System Settings approval for the downloaded installer if macOS requests it; do not disable macOS security controls.
+The current public-release candidate includes source artifacts and dependency locks. A formal thin installer must be published only after its own artifact and platform qualification is complete; this README does not represent the excluded legacy bundled installer as qualified.
 
 See the [installation guide](docs/INSTALLATION.md) for Conda discovery, verification, recovery, and advanced package installation.
 
 ## First run
 
-In SPD, open **Assets / Settings**. On first launch the installer-managed profile fills in bundled tool paths. Click **Test All**, then **Save**. Register the intended genome FASTA, build its Bowtie2 index and BLAST database, register an adaptor pair, and confirm that both resources are enabled before designing. Imported adaptor FASTA records start as Kind **Other**; assign **5' adaptor** and **3' adaptor** manually with **Apply Kind** or **Save Selected**. The terminal spacer is exactly two lowercase bases: at the end of a 5′ adaptor and the start of a 3′ adaptor.
+In SPD, open **Assets / Settings**. Configure the externally installed tool paths, click **Test All**, then **Save**. Register the intended genome FASTA, build its Bowtie2 index and BLAST database, register an adaptor pair, and confirm that both resources are enabled before designing. Imported adaptor FASTA records start as Kind **Other**; assign **5' adaptor** and **3' adaptor** manually with **Apply Kind** or **Save Selected**. The terminal spacer is exactly two lowercase bases: at the end of a 5′ adaptor and the start of a 3′ adaptor.
 
 Load target FASTA on **Run Setup**, review **Design Parameters...**, run the design, inspect the final selected pairs, and export FASTA. Open PPLD, choose **Import FASTA...**, validate the layout, choose **Save Layout**, and use **Export...** to create Plate CSV, TSV, or XLSX files. Saving a layout and exporting plate files are separate operations.
 
 ## Headless operation
 
-The unified installer creates `~/Applications/Split Probe Designer 2.1.0/bin/split-probe-headless`. In SPD, choose **CLI Batch Design → Export Settings...** to save `spd_config.json`, then run:
+After installing the SPD package in a qualified environment, use its `split-probe-headless` entry point. In SPD, choose **CLI Batch Design → Export Settings...** to save `spd_config.json`, then run:
 
 ```sh
-"$HOME/Applications/Split Probe Designer 2.1.0/bin/split-probe-headless" design \
+split-probe-headless design \
   --config spd_config.json \
   --fasta target_a.fa target_b.fa \
   --output results
@@ -38,9 +37,9 @@ The command accepts one or more FASTA files, processes records sequentially, and
 
 | Platform | Distribution status |
 |---|---|
-| Apple Silicon macOS 14+ | Unified installer supplied and tested |
+| Apple Silicon macOS 14+ | Source/PPLD dependency-lock qualification completed; no bundled unified installer is qualified for public distribution |
 | Intel macOS | Installer does not support this architecture |
-| Ubuntu and other Linux | No unified installer is supplied; the wheel entry point and command syntax are documented, but native Ubuntu execution was not tested for this release |
+| Ubuntu and other Linux | Solver/download lock qualification completed for Ubuntu x86_64; native Ubuntu execution was not tested for this release |
 | Python 3.11 | Used by the supplied environments |
 | Python 3.10 | Declared by SPD package metadata, but not tested for this release |
 
