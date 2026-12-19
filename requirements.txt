@@ -15,4 +15,4 @@
 # Read support is required, not just write: the CLI's own verification
 # step re-opens a generated workbook to check well mapping.
 openpyxl>=3.1
-primer3-py>=2.3,<3
+primer3-py==2.3.0

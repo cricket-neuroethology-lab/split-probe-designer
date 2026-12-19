@@ -12,20 +12,12 @@ dependencies:
 
   # external tools installed via conda
   - bowtie2=2.5.5
-  # [P322C] Unpinned from the previously declared blast=2.17.0: the
-  # current release-validated environment actually resolves blast=2.16.0
-  # (conda solver did not honor the 2.17.0 pin in practice), and the full
-  # test suite plus a real end-to-end pipeline run both pass against 2.16.0. No
-  # blastn/makeblastdb option used by this codebase is 2.17-specific.
-  # Left unpinned (matching viennarna below) rather than re-pinned to
-  # 2.16.0, since the exact version was never a deliberate contract --
-  # trade-off: a future `conda env create` may resolve a different patch
-  # version than the one actually validated; re-run the test suite after
-  # any environment.yml-driven env (re)creation to confirm.
-  - blast
+  # Exact scientific dependency versions used for the v2.0.0 qualification.
+  # Keep these pins aligned with the runtime qualification records.
+  - blast=2.16.0
   - primer3=2.6.1
   - primer3-py=2.3.0
-  - viennarna
+  - viennarna=2.7.2
 
   - pip:
       - -r requirements.txt

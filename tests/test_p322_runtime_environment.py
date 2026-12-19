@@ -303,17 +303,17 @@ class EnvironmentYmlContractTests(unittest.TestCase):
             "bowtie2=2.5.5",
             "primer3=2.6.1",
             "primer3-py=2.3.0",
-            "viennarna",
+            "blast=2.16.0",
+            "viennarna=2.7.2",
         ):
             self.assertIn(expected, deps, f"{expected!r} missing from environment.yml dependencies")
 
-    def test_blast_present_without_a_forced_exact_pin(self) -> None:
-        # [P322C] blast is intentionally unpinned (see comment in
-        # environment.yml); this guards against silently re-pinning it to
-        # an unvalidated version without updating the rationale.
+    def test_scientific_tool_versions_are_release_pinned(self) -> None:
+        # The public environment must reproduce the versions used by the
+        # v2.0.0 scientific qualification rather than accepting solver drift.
         deps = self.spec["dependencies"]
-        self.assertIn("blast", deps)
-        self.assertNotIn("blast=2.17.0", deps)
+        self.assertIn("blast=2.16.0", deps)
+        self.assertIn("viennarna=2.7.2", deps)
 
     def test_pyyaml_not_declared(self) -> None:
         # [P322C] pyyaml was removed because nothing in src/ imports it.
