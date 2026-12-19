@@ -1,13 +1,20 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 [project]
 name = "probe-plate-layout-designer"
 version = "0.4.0"
 description = "Independent paired-probe FASTA to 96-well plate layout designer"
 requires-python = ">=3.11"
+authors = [{name = "Takayuki Watanabe"}]
 dependencies = ["PyQt6>=6.6,<7", "openpyxl>=3.1,<4"]
-license = {text = "MIT"}
+license = "GPL-3.0-only"
+license-files = ["LICENSE", "LICENSE_SCOPE.md", "THIRD_PARTY_NOTICES.md", "CORRESPONDING_SOURCE.md"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
 [project.scripts]
 probe-plate-layout-designer = "probe_plate_layout.gui:main"
 [tool.setuptools.packages.find]

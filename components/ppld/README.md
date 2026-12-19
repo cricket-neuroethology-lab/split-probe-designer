@@ -2,9 +2,9 @@
 
 Probe Plate Layout Designer (PPLD) imports one or more compatible probe FASTA files, preserves record order, validates complete P1/P2 pairs, places pairs automatically on 96-well plates, and exports Plate CSV, TSV, or XLSX files. It is bundled with Split Probe Designer 2.1.0 as a separate application with its own environment and history database.
 
-## Install on macOS
+## Installation
 
-Use the SPD 2.1.0 unified installer. After it reports `READY`, open **Probe Plate Layout Designer.app** from `~/Applications/Split Probe Designer 2.1.0/Applications`. No manual Python path or environment configuration is needed for an installer-managed copy. RNAstructure configuration belongs to SPD and does not change the independent PPLD workflow.
+The public source release does not bundle Python, Conda packages, Qt, PyQt, or another prebuilt runtime. Create a separate Conda environment with network access to the configured channels, install the declared dependencies from their normal distribution sources, and then install the PPLD wheel or source tree. RNAstructure configuration belongs to SPD and does not change the independent PPLD workflow.
 
 For advanced manual installation, use Python 3.11 or newer and install the supplied wheel in a separate environment:
 
@@ -28,4 +28,4 @@ PPLD supports multiple plates, multiple FASTA inputs, P2-first records, and same
 
 History is stored at `~/Library/Application Support/Probe Plate Layout Designer/history.sqlite3` unless `PPLD_HISTORY_DB` selects another absolute path.
 
-See the [PPLD User Manual](docs/USER_MANUAL.md) and the repository [MIT License](LICENSE).
+See the [PPLD User Manual](docs/USER_MANUAL.md), [license scope](LICENSE_SCOPE.md), and [GPL-3.0-only license](LICENSE). Third-party dependencies retain their original licenses.

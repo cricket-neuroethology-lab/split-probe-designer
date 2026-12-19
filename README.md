@@ -4,9 +4,9 @@ Split Probe Designer (SPD) designs paired target-binding arms for split-initiato
 
 ## Install on macOS
 
-The supplied installer supports Apple Silicon Macs running macOS 14 or newer. It requires an existing Anaconda or Miniconda installation, Xcode Command Line Tools, and at least 8 GiB of free disk space.
+The formal public distribution uses a thin Conda-based installation model. It requires network access, an existing Anaconda or Miniconda installation, Xcode Command Line Tools on macOS, and sufficient disk space for environments obtained from the configured upstream channels. Public installer archives must not contain Conda package archives, dependency wheel caches, or prebuilt third-party runtime environments.
 
-1. Download `Split_Probe_Designer_v2.1.0_unified_installer_macOS_arm64.zip` and `SHA256SUMS.txt` from the [v2.1.0 release](https://github.com/cricket-neuroethology-lab/split-probe-designer/releases/tag/v2.1.0).
+1. Download an explicitly qualified thin installer/source package and its SHA-256 manifest from the applicable release. The legacy bundled v2.1.0 unified installer is preserved for audit history but is not a qualified public distribution asset.
 2. Verify the ZIP against `SHA256SUMS.txt`, then extract it.
 3. Double-click **Install Split Probe Designer.command** and wait for `READY`.
 4. Open **Split Probe Designer.app** and **Probe Plate Layout Designer.app** from `~/Applications/Split Probe Designer 2.1.0/Applications`.
@@ -61,4 +61,4 @@ Specificity and structure results depend on the selected references, indexes, to
 
 ## License and support
 
-The software is distributed under the [MIT License](LICENSE). Report reproducible problems through the repository issue tracker with the application version, operating system, tool versions, and a minimal non-sensitive example.
+The current SPD and PPLD application source is distributed under [GPL-3.0-only](LICENSE), as authorized by the copyright owner Takayuki Watanabe. This change does not revoke historical MIT grants or alter old commits, tags, or source archives. Third-party code and dependencies retain their original licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Report reproducible problems through the repository issue tracker with the application version, operating system, tool versions, and a minimal non-sensitive example.

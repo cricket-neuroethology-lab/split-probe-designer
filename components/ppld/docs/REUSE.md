@@ -16,6 +16,11 @@ mechanism. Geometry follows the audited vertical formula and the owner's
 horizontal contract; existing rank sorting, ASCII renaming and uppercase
 normalization are intentionally excluded to satisfy the explicit new contract.
 
-Historical SPD MIT license is retained in THIRD_PARTY_SPD_LICENSE.txt. New
-package contains no SPD database, provenance publication or production runtime
-imports. Generic exports use Plate, Well, Name, Sequence.
+The historical SPD MIT permission text remains in
+`THIRD_PARTY_SPD_LICENSE.txt` as provenance for the earlier reuse baseline.
+Takayuki Watanabe owns the original SPD and PPLD code and has authorized the
+current PPLD application distribution under GPL-3.0-only. The historical MIT
+grant is not revoked and the current GPL notice is not applied retroactively to
+old commits, tags, or archives. The new package contains no SPD database,
+provenance publication, or production runtime imports. Generic exports use
+Plate, Well, Name, Sequence.
