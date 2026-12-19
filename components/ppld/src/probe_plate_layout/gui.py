@@ -15,6 +15,7 @@ from .session import Session, DuplicateImport
 from .history import HistorySchemaError, HistoryStore, default_history_path
 from .naming import output_name
 from .viewer import PlateViewer
+from .design_system import apply_design_system, mark_card
 
 MIME = 'application/x-ppld-source-ids-v1'
 COLUMNS = ['Order', 'FASTA File', 'Target Label', 'Complete Pairs', 'Sequences', 'Assigned Plates',
@@ -371,6 +372,7 @@ class MainWindow(QMainWindow):
         splitter = QSplitter(Qt.Orientation.Vertical)
         layout.addWidget(splitter, 1)
         upper = QWidget()
+        mark_card(upper)
         top = QVBoxLayout(upper)
         buttons = QHBoxLayout()
         self.import_button = QPushButton('Import FASTA…')
@@ -405,6 +407,7 @@ class MainWindow(QMainWindow):
         controls.addWidget(self.source_naming)
         top.addLayout(controls)
         lower = QWidget()
+        mark_card(lower)
         lower_layout = QVBoxLayout(lower)
         navigation = QHBoxLayout()
         self.previous_button = QPushButton('Previous')
@@ -1057,6 +1060,8 @@ def main(argv=None):
     paths = sys.argv[1:] if argv is None else argv
     app = QApplication.instance() or QApplication([sys.argv[0]])
     app.setApplicationName('Probe Plate Layout Designer')
+    app.setOrganizationName('Split Probe Designer')
+    apply_design_system(app)
     window = MainWindow()
     window.show()
     if paths:

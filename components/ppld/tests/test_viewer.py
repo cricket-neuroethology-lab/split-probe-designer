@@ -4,9 +4,9 @@ import itertools
 import tempfile
 import unittest
 
-from PyQt6.QtCore import QEvent, QPoint, Qt
+from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtGui import QColor, QPalette
+from PyQt6.QtGui import QColor, QMouseEvent, QPalette
 from PyQt6.QtWidgets import QApplication
 
 from probe_plate_layout.gui import MainWindow
@@ -24,6 +24,21 @@ class ViewerTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix="ppld-viewer-")
         self.root = Path(self.tmp.name)
         self.addCleanup(self.tmp.cleanup)
+
+    @staticmethod
+    def send_native_hover(widget, point):
+        """Deliver a Qt mouse event without relying on Cocoa cursor injection."""
+        local = QPointF(point)
+        global_position = QPointF(widget.mapToGlobal(point))
+        event = QMouseEvent(
+            QEvent.Type.MouseMove,
+            local,
+            global_position,
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.sendEvent(widget, event)
 
     def viewer(self, plan, plate="Plate_01", selected=None):
         widget = PlateViewer()
@@ -89,6 +104,9 @@ class ViewerTests(unittest.TestCase):
         window = MainWindow(history_path=self.root / 'history-hover.sqlite3')
         window.resize(1300, 900)
         window.show()
+        window.raise_()
+        window.activateWindow()
+        self.assertTrue(QTest.qWaitForWindowActive(window, 1000))
         window.timer.stop()
         self.addCleanup(window.close)
         src = source(self.root, ["Target"], "hover.fa")
@@ -104,11 +122,11 @@ class ViewerTests(unittest.TestCase):
                      "Complete synthesized sequence: aaCG", "Sequence length: 4"]:
             self.assertIn(text, details)
         center = window.plate._center(1, 0)
-        QTest.mouseMove(window.plate, QPoint(round(center.x()), round(center.y())))
+        self.send_native_hover(window.plate, QPoint(round(center.x()), round(center.y())))
         APP.processEvents()
         self.assertIn("Arm: P2", window.details.toPlainText())
         center = window.plate._center(7, 11)
-        QTest.mouseMove(window.plate, QPoint(round(center.x()), round(center.y())))
+        self.send_native_hover(window.plate, QPoint(round(center.x()), round(center.y())))
         APP.processEvents()
         self.assertIn("Status: Empty", window.details.toPlainText())
         window.plate.leaveEvent(QEvent(QEvent.Type.Leave))
