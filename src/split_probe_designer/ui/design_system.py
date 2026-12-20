@@ -222,7 +222,8 @@ def _stylesheet(c: dict[str, str]) -> str:
         QPushButton:pressed, QToolButton:pressed {{ border-color: {c['accent']}; }}
         QPushButton:disabled, QToolButton:disabled {{ color: {c['text_disabled']}; background: {c['surface_alt']}; }}
         QPushButton[actionRole="primary"] {{ background: {c['accent']}; color: {c['accent_text']}; border-color: {c['accent']}; font-weight: 600; }} QPushButton[actionRole="destructive"] {{ color: {c['error']}; }}
-        QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QAbstractSpinBox {{ min-height: {METRICS.control_height}px; background: {c['surface']}; color: {c['text']}; border: 1px solid {c['border']}; border-radius: {METRICS.control_radius}px; }}
+        QLineEdit, QComboBox, QAbstractSpinBox {{ min-height: {METRICS.control_height}px; }}
+        QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QAbstractSpinBox {{ background: {c['surface']}; color: {c['text']}; border: 1px solid {c['border']}; border-radius: {METRICS.control_radius}px; }}
         QLineEdit, QComboBox, QAbstractSpinBox {{ padding: 0 {METRICS.spacing_s}px; }}
         QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus, QAbstractSpinBox:focus, QPushButton:focus, QToolButton:focus {{ border: 2px solid {c['focus']}; }}
         QGroupBox {{ background: {c['surface']}; border: 1px solid {c['border']}; border-radius: {METRICS.surface_radius}px; margin-top: {METRICS.spacing_m}px; padding-top: {METRICS.spacing_s}px; }}

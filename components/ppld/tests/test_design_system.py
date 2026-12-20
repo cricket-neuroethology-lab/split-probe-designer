@@ -117,6 +117,39 @@ class DesignSystemTests(unittest.TestCase):
             finally:
                 window.close()
 
+    def test_workspace_sizing_protects_plate_and_history_details(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            window = MainWindow(Path(tmp) / "history.sqlite3")
+            try:
+                window.resize(1024, 768)
+                window.show()
+                APP.processEvents()
+                lower = window.workspace_splitter.widget(1)
+                self.assertGreaterEqual(
+                    window.workspace_splitter.sizes()[1], lower.minimumSizeHint().height()
+                )
+                self.assertGreaterEqual(window.details.height(), window.details.minimumHeight())
+                self.assertGreaterEqual(
+                    window.details.minimumHeight(),
+                    window.details.fontMetrics().lineSpacing() * 4,
+                )
+                window.workspace_splitter.setSizes([10_000, 1])
+                APP.processEvents()
+                self.assertGreaterEqual(
+                    window.workspace_splitter.sizes()[1], lower.minimumSizeHint().height()
+                )
+                window.tabs.setCurrentIndex(1)
+                APP.processEvents()
+                self.assertGreaterEqual(
+                    window.history_details.height(), window.history_details.minimumHeight()
+                )
+                before = window.workspace_splitter.sizes()
+                apply_theme(APP, "dark")
+                APP.processEvents()
+                self.assertEqual(window.workspace_splitter.sizes(), before)
+            finally:
+                window.close()
+
     def test_collapsible_card_persists_only_presentation_state(self):
         card = CollapsibleCard(
             'Plate settings', settings=self.settings, settings_key='cards/plate_settings'

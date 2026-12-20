@@ -782,6 +782,8 @@ class ResultsTab(QWidget):
 
         self._viewer_splitter.addWidget(self._minimap_widget)
         self._viewer_splitter.addWidget(self._base_viewer_widget)
+        self._viewer_splitter.setStretchFactor(0, 0)
+        self._viewer_splitter.setStretchFactor(1, 1)
         # [P1B_VIEWER_SPACING] begin: reduce excessive initial height below the legend
         self._viewer_splitter.setSizes([92, 208])
         # [P1B_VIEWER_SPACING] end
@@ -791,6 +793,8 @@ class ResultsTab(QWidget):
 
         self._workspace_splitter.addWidget(top_panel)
         self._workspace_splitter.addWidget(bottom_panel)
+        self._workspace_splitter.setStretchFactor(0, 1)
+        self._workspace_splitter.setStretchFactor(1, 1)
         self._workspace_splitter.setSizes([420, 320])
 
 

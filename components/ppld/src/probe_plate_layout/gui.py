@@ -423,9 +423,14 @@ class MainWindow(QMainWindow):
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
         self.details.setUndoRedoEnabled(False)
+        self.details.setMinimumHeight(
+            self.details.fontMetrics().lineSpacing() * 4 + 2 * self.details.frameWidth()
+        )
         self.details.setMaximumHeight(135)
         lower_layout.addWidget(self.details)
         splitter.addWidget(lower)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 1)
         splitter.setSizes([280, 520])
         self.summary = QLabel()
         self.summary.setWordWrap(True)
@@ -548,6 +553,10 @@ class MainWindow(QMainWindow):
         self.history_details = QPlainTextEdit()
         self.history_details.setReadOnly(True)
         self.history_details.setUndoRedoEnabled(False)
+        self.history_details.setMinimumHeight(
+            self.history_details.fontMetrics().lineSpacing() * 4
+            + 2 * self.history_details.frameWidth()
+        )
         self.history_details.setMaximumHeight(135)
         outer.addWidget(self.history_details)
         self.history_search_button.clicked.connect(self.refresh_history)

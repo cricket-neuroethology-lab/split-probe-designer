@@ -148,12 +148,16 @@ class RunSetupTab(QWidget):
         root_layout.setSpacing(12)
 
         self.main_splitter = QSplitter(Qt.Orientation.Vertical)
-        self.main_splitter.addWidget(self._build_target_input_group())
-        self.main_splitter.addWidget(self._build_lower_panel())
-        self.main_splitter.setStretchFactor(0, 5)
-        self.main_splitter.setStretchFactor(1, 1)
+        target_input_group = self._build_target_input_group()
+        lower_panel = self._build_lower_panel()
+        self.main_splitter.addWidget(target_input_group)
+        self.main_splitter.addWidget(lower_panel)
+        # The table absorbs window growth; configuration and validation retain
+        # their content-derived minimum height.
+        self.main_splitter.setStretchFactor(0, 1)
+        self.main_splitter.setStretchFactor(1, 0)
         self.main_splitter.setChildrenCollapsible(False)
-        self.main_splitter.setSizes([560, 180])
+        self.main_splitter.setSizes([560, lower_panel.minimumSizeHint().height()])
 
         root_layout.addWidget(self.main_splitter, 1)
         root_layout.addWidget(self._build_action_row(), 0)
@@ -239,9 +243,11 @@ class RunSetupTab(QWidget):
         self.target_input_splitter.addWidget(table_container)
         self.target_input_splitter.addWidget(preview_container)
         self.target_input_splitter.setChildrenCollapsible(False)
-        self.target_input_splitter.setStretchFactor(0, 6)
-        self.target_input_splitter.setStretchFactor(1, 1)
-        self.target_input_splitter.setSizes([420, 90])
+        self.target_input_splitter.setStretchFactor(0, 1)
+        self.target_input_splitter.setStretchFactor(1, 0)
+        self.target_input_splitter.setSizes(
+            [420, preview_container.minimumSizeHint().height()]
+        )
 
         self.target_drop_frame = FastaDropFrame()
         self.target_drop_frame.filesDropped.connect(self._load_fasta_paths)

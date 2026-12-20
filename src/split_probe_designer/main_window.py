@@ -23,7 +23,9 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle("split-probe-designer")
         self.resize(1280, 900)
-        self.setMinimumSize(960, 640)
+        # Results controls plus the non-scrollable scientific viewer need this
+        # height to keep both regions operational without changing v2.0 layout.
+        self.setMinimumSize(960, 840)
 
         self._tab_widget = QTabWidget(self)
         self._tab_widget.setDocumentMode(True)
