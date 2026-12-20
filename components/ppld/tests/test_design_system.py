@@ -71,26 +71,49 @@ class DesignSystemTests(unittest.TestCase):
         after = build_plan([item]).assignments
         self.assertEqual(before, after)
 
-    def test_workspace_is_responsive_and_theme_preserves_state(self):
+    def test_v04_vertical_workspace_and_theme_preserve_state(self):
         with tempfile.TemporaryDirectory() as tmp:
             window = MainWindow(Path(tmp) / "history.sqlite3")
             try:
                 window.show()
                 window.resize(1300, 800)
                 APP.processEvents()
-                self.assertEqual(window.workspace_splitter.orientation(), QtCore.Qt.Orientation.Horizontal)
+                self.assertEqual(window.workspace_splitter.orientation(), QtCore.Qt.Orientation.Vertical)
                 window.resize(900, 700)
                 APP.processEvents()
                 self.assertEqual(window.workspace_splitter.orientation(), QtCore.Qt.Orientation.Vertical)
                 window.tabs.setCurrentIndex(1)
                 before = window.workspace_splitter.sizes()
                 orientation = window.orientation.currentIndex()
-                window.input_settings_card.set_expanded(False)
                 apply_theme(APP, "dark")
                 self.assertEqual(window.tabs.currentIndex(), 1)
                 self.assertEqual(window.workspace_splitter.sizes(), before)
-                self.assertFalse(window.input_settings_card.is_expanded())
                 self.assertEqual(window.orientation.currentIndex(), orientation)
+            finally:
+                window.close()
+
+    def test_v04_layout_has_no_clipped_buttons_in_light_and_dark(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            window = MainWindow(Path(tmp) / "history.sqlite3")
+            try:
+                window.resize(1360, 920)
+                window.show()
+                for theme in ("light", "dark"):
+                    apply_theme(APP, theme)
+                    for tab_index in range(window.tabs.count()):
+                        window.tabs.setCurrentIndex(tab_index)
+                        APP.processEvents()
+                        failures = []
+                        for button in window.findChildren(QtWidgets.QPushButton):
+                            if not button.isVisible() or not button.text():
+                                continue
+                            required = button.fontMetrics().horizontalAdvance(button.text()) + 16
+                            if button.width() < required:
+                                failures.append((button.text(), button.width(), required))
+                        self.assertEqual(failures, [], f"{theme} clipped buttons: {failures}")
+                self.assertEqual(
+                    window.workspace_splitter.orientation(), QtCore.Qt.Orientation.Vertical
+                )
             finally:
                 window.close()
 

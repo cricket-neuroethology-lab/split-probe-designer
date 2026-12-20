@@ -1,14 +1,12 @@
 from __future__ import annotations
 
 import unittest
-from pathlib import Path
-import tempfile
 
-from PyQt6.QtCore import QSettings, Qt
-from PyQt6.QtWidgets import QApplication, QLabel
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QApplication, QHBoxLayout
 
 from split_probe_designer.main_window import MainWindow
-from split_probe_designer.ui.design_system import CollapsibleCard, apply_theme
+from split_probe_designer.ui.design_system import apply_theme
 
 
 class GuiWorkflowLayoutTests(unittest.TestCase):
@@ -20,29 +18,25 @@ class GuiWorkflowLayoutTests(unittest.TestCase):
         self.window = MainWindow()
         self.addCleanup(self.window.close)
 
-    def test_research_workflow_navigation_preserves_every_product_tab(self) -> None:
+    def test_v200_tab_order_and_labels_are_restored(self) -> None:
         labels = [self.window._tab_widget.tabText(index) for index in range(3)]
         self.assertEqual(
             labels,
-            [
-                "1  Inputs & References",
-                "2  Design & Run",
-                "3  Results, Export & History",
-            ],
+            ["Run Setup", "Results / Viewer", "Assets / Settings"],
         )
         self.assertIs(self.window._tab_widget.currentWidget(), self.window._run_setup_tab)
 
-    def test_run_and_results_workspaces_respond_without_losing_widgets(self) -> None:
+    def test_v200_vertical_splitters_do_not_reorient_on_resize(self) -> None:
         run = self.window._run_setup_tab
         results = self.window._results_tab
         self.window.show()
         self.window.resize(1400, 900)
         self.window._tab_widget.setCurrentWidget(run)
         self.app.processEvents()
-        self.assertEqual(run.main_splitter.orientation(), Qt.Orientation.Horizontal)
+        self.assertEqual(run.main_splitter.orientation(), Qt.Orientation.Vertical)
         self.window._tab_widget.setCurrentWidget(results)
         self.app.processEvents()
-        self.assertEqual(results._workspace_splitter.orientation(), Qt.Orientation.Horizontal)
+        self.assertEqual(results._workspace_splitter.orientation(), Qt.Orientation.Vertical)
         self.window.resize(960, 700)
         self.window._tab_widget.setCurrentWidget(run)
         self.app.processEvents()
@@ -52,6 +46,15 @@ class GuiWorkflowLayoutTests(unittest.TestCase):
         self.assertEqual(results._workspace_splitter.orientation(), Qt.Orientation.Vertical)
         self.assertIsNotNone(run.run_config_panel)
         self.assertIsNotNone(results._table)
+
+    def test_v200_run_configuration_and_validation_are_direct_siblings(self) -> None:
+        run = self.window._run_setup_tab
+        lower_panel = run.main_splitter.widget(1)
+        self.assertIsInstance(lower_panel.layout(), QHBoxLayout)
+        self.assertIs(lower_panel.layout().itemAt(0).widget(), run.run_config_panel)
+        self.assertIs(lower_panel.layout().itemAt(1).widget(), run.validation_group)
+        self.assertFalse(hasattr(run, "design_configuration_card"))
+        self.assertFalse(hasattr(run, "validation_card"))
 
     def test_theme_switch_preserves_navigation_and_splitter_geometry(self) -> None:
         self.window._tab_widget.setCurrentWidget(self.window._results_tab)
@@ -64,17 +67,11 @@ class GuiWorkflowLayoutTests(unittest.TestCase):
         apply_theme(self.app, "light")
         self.assertEqual(splitter.sizes(), before)
 
-    def test_run_setup_cards_preserve_values_across_collapse_and_theme(self) -> None:
+    def test_theme_switch_preserves_run_configuration_values(self) -> None:
         run = self.window._run_setup_tab
         selected = run.adaptor_pair_combo.currentIndex()
-        run.design_configuration_card.set_expanded(False)
-        self.assertFalse(run.design_configuration_card.is_expanded())
-        self.assertEqual(run.adaptor_pair_combo.currentIndex(), selected)
         apply_theme(self.app, "dark")
-        self.assertFalse(run.design_configuration_card.is_expanded())
         self.assertEqual(run.adaptor_pair_combo.currentIndex(), selected)
-        run.design_configuration_card.set_expanded(True)
-        self.assertTrue(run.design_configuration_card.is_expanded())
 
     def test_theme_switch_preserves_active_worker_identity_without_rerun(self) -> None:
         run = self.window._run_setup_tab
@@ -89,19 +86,6 @@ class GuiWorkflowLayoutTests(unittest.TestCase):
             self.assertIs(run._design_run_process, original_process)
         finally:
             run._active_design_run_id = original_run_id
-
-    def test_collapsible_card_persists_only_presentation_state(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            settings = QSettings(str(Path(tmp) / "ui.ini"), QSettings.Format.IniFormat)
-            first = CollapsibleCard("Advanced", settings=settings, settings_key="cards/advanced")
-            first.content_layout.addWidget(QLabel("Scientific controls"))
-            first.set_expanded(False)
-            self.assertFalse(first.is_expanded())
-            first.close()
-            second = CollapsibleCard("Advanced", settings=settings, settings_key="cards/advanced")
-            self.addCleanup(second.close)
-            self.assertFalse(second.is_expanded())
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -658,7 +658,7 @@ class ResultsTab(QWidget):
         root_layout.setContentsMargins(12, 12, 12, 12)
         root_layout.setSpacing(8)
 
-        self._workspace_splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        self._workspace_splitter = QSplitter(Qt.Orientation.Vertical, self)
         self._workspace_splitter.setChildrenCollapsible(False)
         root_layout.addWidget(self._workspace_splitter, 1)
 
@@ -791,23 +791,7 @@ class ResultsTab(QWidget):
 
         self._workspace_splitter.addWidget(top_panel)
         self._workspace_splitter.addWidget(bottom_panel)
-        self._workspace_splitter.setStretchFactor(0, 3)
-        self._workspace_splitter.setStretchFactor(1, 2)
-        self._workspace_splitter.setSizes([760, 500])
-
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        self._update_responsive_layout()
-
-    def showEvent(self, event) -> None:  # noqa: N802
-        super().showEvent(event)
-        self._update_responsive_layout()
-
-    def _update_responsive_layout(self) -> None:
-        desired = Qt.Orientation.Horizontal if self.width() >= 1120 else Qt.Orientation.Vertical
-        if self._workspace_splitter.orientation() != desired:
-            self._workspace_splitter.setOrientation(desired)
-            self._workspace_splitter.setSizes([760, 500] if desired == Qt.Orientation.Horizontal else [420, 340])
+        self._workspace_splitter.setSizes([420, 320])
 
 
     def _apply_table_columns(self) -> None:

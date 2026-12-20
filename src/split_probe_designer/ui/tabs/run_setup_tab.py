@@ -64,7 +64,6 @@ from split_probe_designer.io.fasta_io import (
     load_fasta_file,
 )
 from split_probe_designer.source_identity import require_current_source_qualified
-from split_probe_designer.ui.design_system import CollapsibleCard
 from split_probe_designer.ui.dialogs.paste_sequence_dialog import PasteSequenceDialog
 from split_probe_designer.ui.widgets.fasta_drop_frame import FastaDropFrame
 from split_probe_designer.ui.widgets.run_config_selector_panel import RunConfigSelectorPanel
@@ -148,13 +147,13 @@ class RunSetupTab(QWidget):
         root_layout.setContentsMargins(12, 12, 12, 12)
         root_layout.setSpacing(12)
 
-        self.main_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.main_splitter = QSplitter(Qt.Orientation.Vertical)
         self.main_splitter.addWidget(self._build_target_input_group())
         self.main_splitter.addWidget(self._build_lower_panel())
-        self.main_splitter.setStretchFactor(0, 3)
-        self.main_splitter.setStretchFactor(1, 2)
+        self.main_splitter.setStretchFactor(0, 5)
+        self.main_splitter.setStretchFactor(1, 1)
         self.main_splitter.setChildrenCollapsible(False)
-        self.main_splitter.setSizes([720, 460])
+        self.main_splitter.setSizes([560, 180])
 
         root_layout.addWidget(self.main_splitter, 1)
         root_layout.addWidget(self._build_action_row(), 0)
@@ -258,7 +257,7 @@ class RunSetupTab(QWidget):
 
     def _build_lower_panel(self) -> QWidget:
         container = QWidget()
-        layout = QVBoxLayout(container)
+        layout = QHBoxLayout(container)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
 
@@ -268,29 +267,10 @@ class RunSetupTab(QWidget):
         self.run_config_panel.adaptor_pair_combo.currentIndexChanged.connect(lambda _idx: self.refresh_validation_summary())
         self.run_config_panel.resource_combo.currentIndexChanged.connect(lambda _idx: self.refresh_validation_summary())
 
-        self.design_configuration_card = CollapsibleCard(
-            "Design configuration",
-            summary="Genome resources, adaptor pair, and scientific parameter profile.",
-            settings_key="workspace/run_setup/design_configuration_expanded",
-        )
-        self.design_configuration_card.content_layout.addWidget(self.run_config_panel)
         self.validation_group = self._build_validation_group()
-        self.validation_card = CollapsibleCard(
-            "Validation and execution summary",
-            summary="Review the resolved configuration before starting a run.",
-            settings_key="workspace/run_setup/validation_expanded",
-        )
-        self.validation_card.content_layout.addWidget(self.validation_group)
-        layout.addWidget(self.design_configuration_card, 1)
-        layout.addWidget(self.validation_card, 1)
+        layout.addWidget(self.run_config_panel, 1)
+        layout.addWidget(self.validation_group, 2)
         return container
-
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        desired = Qt.Orientation.Horizontal if self.width() >= 1120 else Qt.Orientation.Vertical
-        if self.main_splitter.orientation() != desired:
-            self.main_splitter.setOrientation(desired)
-            self.main_splitter.setSizes([720, 460] if desired == Qt.Orientation.Horizontal else [500, 300])
 
     def _open_design_parameters_dialog(self) -> None:
         from split_probe_designer.ui.dialogs.design_parameters_dialog import DesignParametersDialog
@@ -428,16 +408,6 @@ class RunSetupTab(QWidget):
     def _set_summary_text(self, text: str) -> None:
         display = str(text or "")
         self.summary_label.setPlainText(display)
-        card = getattr(self, "validation_card", None)
-        if card is not None:
-            first_line = display.splitlines()[0] if display else "Validation has not run yet."
-            card.set_summary(first_line)
-        config_card = getattr(self, "design_configuration_card", None)
-        panel = getattr(self, "run_config_panel", None)
-        if config_card is not None and panel is not None:
-            adaptor = panel.adaptor_pair_combo.currentText() or "No adaptor pair selected"
-            resource = panel.resource_combo.currentText() or "No genome resource selected"
-            config_card.set_summary(f"Genome: {resource} • Adaptor: {adaptor}")
 
     def _build_validation_summary_text(self, summary: str, *, selector_state: dict[str, object] | None = None) -> str:
         selector_state = selector_state or self._selector_requirement_state()
