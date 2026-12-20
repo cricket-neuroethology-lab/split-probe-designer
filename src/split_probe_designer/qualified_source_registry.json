@@ -798,9 +798,24 @@
       "source_digest_sha256": "e5da8b097425aed5ca7823da5c6fc90f816d376540fa8834722549b928795160",
       "source_identity_schema": "SPD_SOURCE_IDENTITY_V3",
       "verification_contract": "SPD_V210_D1_THEME_TOGGLE_FINAL_BORDER_POLISH_V1"
+    },
+    {
+      "assurance": "QUALIFIED_FINAL_V210_PUBLIC_WHEEL_SOURCE_AND_METADATA",
+      "evidence_schema": "F6_FINAL_BYTES_V1",
+      "execution_contract_schema": "SPD_EXECUTION_CONTRACT_V2",
+      "identity_scheme": "INSTALLED_PACKAGE",
+      "package_metadata_sha256": "ba78fbf09fccc7926e4031bf18f8549eaa1f50078094ab526f61fdf9beae4237",
+      "package_version": "2.1.0",
+      "qualification_status": "QUALIFIED",
+      "release_id": "V210_PUBLIC_RELEASE_WHEEL",
+      "require_dirty_state": "NOT_APPLICABLE",
+      "source_digest_schema": "SPD_PACKAGE_SOURCE_DIGEST_V3",
+      "source_digest_sha256": "e5da8b097425aed5ca7823da5c6fc90f816d376540fa8834722549b928795160",
+      "source_identity_schema": "SPD_SOURCE_IDENTITY_V3",
+      "verification_contract": "SPD_V210_PUBLIC_RELEASE_V1"
     }
   ],
-  "generation": 43,
+  "generation": 44,
   "schema": "SPD_QUALIFIED_SOURCE_REGISTRY_V1",
   "trust_boundary": "Locally pinned qualification metadata; consistency and release qualification, not third-party cryptographic authorship."
 }
