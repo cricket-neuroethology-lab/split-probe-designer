@@ -8,7 +8,10 @@ from importlib.util import find_spec
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("PYTHONPYCACHEPREFIX", "/private/tmp/spd_v200_test_pycache")
+os.environ.setdefault(
+    "PYTHONPYCACHEPREFIX",
+    str(Path(tempfile.gettempdir()) / "spd_v200_test_pycache"),
+)
 
 
 def _complete_run_context(*, half_len_max_nt: int = 27) -> dict[str, object]:

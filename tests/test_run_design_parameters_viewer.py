@@ -6,7 +6,7 @@ import unittest
 from dataclasses import dataclass
 from importlib.util import find_spec
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 from unittest.mock import patch
 
 from split_probe_designer.db.asset_db import (
@@ -177,7 +177,7 @@ class RunDesignParametersViewerTests(unittest.TestCase):
                     "scoring": {},
                 },
             },
-            asset_db_path=Path("/tmp/nonexistent-assets.sqlite3"),
+            asset_db_path=Path(gettempdir()) / "spd-nonexistent-assets.sqlite3",
         )
         self.addCleanup(dialog.close)
 
@@ -207,7 +207,7 @@ class RunDesignParametersViewerTests(unittest.TestCase):
                     "scoring": {},
                 },
             },
-            asset_db_path=Path("/tmp/nonexistent-assets.sqlite3"),
+            asset_db_path=Path(gettempdir()) / "spd-nonexistent-assets.sqlite3",
         )
         self.addCleanup(dialog.close)
 

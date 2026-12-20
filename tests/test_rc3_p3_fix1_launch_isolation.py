@@ -91,6 +91,8 @@ class IsolationPathTests(unittest.TestCase):
                 unwritable.chmod(0o700)
 
     def test_spaces_unicode_and_macos_system_aliases_are_supported(self) -> None:
+        # Deliberately exercise the macOS /tmp -> /private/tmp filesystem
+        # alias. These are OS contract roots, not development workspaces.
         with TemporaryDirectory(dir="/private/tmp") as tmp_dir:
             tmp_path = Path(tmp_dir)
             real_home = tmp_path / "real-home"

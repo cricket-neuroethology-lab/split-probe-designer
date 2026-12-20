@@ -32,17 +32,18 @@ class ExplicitHistoryDbPathTests(unittest.TestCase):
         tab = ResultsTab()
         self.addCleanup(tab.close)
 
-        explicit_path = "/tmp/p317_explicit_history/history.sqlite3"
-        tab.set_history_context(history_db_path=explicit_path, run_id="RUN_X")
-        self.assertEqual(tab._history_db_path, explicit_path)
-        self.assertEqual(tab._history_db_path_edit.text(), explicit_path)
+        with TemporaryDirectory() as tmp_dir:
+            explicit_path = str(Path(tmp_dir) / "history.sqlite3")
+            tab.set_history_context(history_db_path=explicit_path, run_id="RUN_X")
+            self.assertEqual(tab._history_db_path, explicit_path)
+            self.assertEqual(tab._history_db_path_edit.text(), explicit_path)
 
-        # A subsequent refresh (e.g. a manual "Refresh" action, or any
-        # internal call to refresh_results()) must not silently fall back
-        # to the auto-resolved default -- this was the P316 finding.
-        tab.refresh_results()
-        self.assertEqual(tab._history_db_path, explicit_path)
-        self.assertEqual(tab._history_db_path_edit.text(), explicit_path)
+            # A subsequent refresh (e.g. a manual "Refresh" action, or any
+            # internal call to refresh_results()) must not silently fall back
+            # to the auto-resolved default -- this was the P316 finding.
+            tab.refresh_results()
+            self.assertEqual(tab._history_db_path, explicit_path)
+            self.assertEqual(tab._history_db_path_edit.text(), explicit_path)
 
     def test_default_path_used_when_no_explicit_path_supplied(self) -> None:
         from split_probe_designer.ui.tabs.results_tab import ResultsTab
@@ -76,14 +77,17 @@ class ExplicitHistoryDbPathTests(unittest.TestCase):
         tab = ResultsTab()
         self.addCleanup(tab.close)
 
-        tab.set_history_context(history_db_path="/tmp/p317_explicit2/history.sqlite3", run_id="RUN_X")
-        self.assertEqual(tab._history_db_path, "/tmp/p317_explicit2/history.sqlite3")
+        with TemporaryDirectory() as tmp_dir:
+            explicit_path = str(Path(tmp_dir) / "history.sqlite3")
+            tab.set_history_context(history_db_path=explicit_path, run_id="RUN_X")
+            self.assertEqual(tab._history_db_path, explicit_path)
 
-        # The Saved Runs / Restore Targets flows call _apply_auto_history_db_path()
-        # directly wanting the default regardless of any prior explicit context.
-        tab._apply_auto_history_db_path()
-        tab.refresh_results()
-        self.assertEqual(tab._history_db_path, tab._default_history_db_path())
+            # The Saved Runs / Restore Targets flows call
+            # _apply_auto_history_db_path() directly wanting the default
+            # regardless of any prior explicit context.
+            tab._apply_auto_history_db_path()
+            tab.refresh_results()
+            self.assertEqual(tab._history_db_path, tab._default_history_db_path())
 
 
 # ---------------------------------------------------------------------------

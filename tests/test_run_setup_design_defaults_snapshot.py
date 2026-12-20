@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 from importlib.util import find_spec
+from tempfile import gettempdir
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -221,7 +222,9 @@ class DesignDefaultsSnapshotMergeTests(unittest.TestCase):
 
     def test_gui_run_snapshot_uses_canonical_adaptor_identity_schema(self) -> None:
         tab = self._tab()
-        tab._runtime_context = lambda: SimpleNamespace(asset_db_path="/tmp/assets.sqlite3")
+        tab._runtime_context = lambda: SimpleNamespace(
+            asset_db_path=f"{gettempdir()}/synthetic-assets.sqlite3"
+        )
         tab._selected_adaptor_ids = lambda: {"5p": "P1", "3p": "P2"}
         legacy_rows = [
             {"record_id": "P1", "probe_side": "5p", "sequence": "GGTACGCGAaa"},

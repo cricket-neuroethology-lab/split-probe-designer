@@ -65,7 +65,8 @@ class FinalizationTests(unittest.TestCase):
             verify_run(self.root)
 
     def test_traversal_absolute_and_symlink_paths_rejected(self):
-        for name in ["../outside", "/tmp/outside"]:
+        absolute_outside = str(Path(self.temp.name).anchor + "outside")
+        for name in ["../outside", absolute_outside]:
             with self.assertRaises(ProvenanceError):
                 contained_path(self.root, name)
         (self.root / "link").symlink_to(self.root / "result_stub.json")

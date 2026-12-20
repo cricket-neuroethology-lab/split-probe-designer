@@ -103,8 +103,8 @@ class InputRecordOrderTests(unittest.TestCase):
         for orientation in ['Horizontal','Vertical']:
             p=build_plan(sources,PlacementPolicy(orientation,'Continuous','Allow'));self.exact(p,sources);eid,_=self.store.export_current(self.root/orientation,ExportPlan(p));self.assertTrue(self.store.verify_export(eid));self.assertEqual(len(p.assignments),16)
     def legacy_layout(self, key):
-        # Exact layout row from a real F2-generated disposable fixture. No event
-        # receipt/inode is forged or rebound when constructing this private DB.
+        # Exact layout row from a portable F2 compatibility fixture. No event
+        # receipt/inode is forged or rebound when constructing the test DB.
         fixture=json.loads((Path(__file__).parent/'fixtures/record_order/legacy_f2_layouts.json').read_text())[key];row=fixture['layout']
         with sqlite3.connect(self.store.path) as con:
             columns=','.join(row);marks=','.join('?' for _ in row)
