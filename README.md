@@ -36,6 +36,11 @@ The included Probe Plate Layout Designer (PPLD) v0.4.0 is a companion
 application for automatic 96-well plate layout. It does not change SPD
 candidate generation, scientific screening, or selection.
 
+SPD and PPLD provide persistent Light and Dark interface themes. Use the
+capsule switch at the right side of the main tab row, or choose the equivalent
+command under **View > Theme**. Changing the theme does not rerun a design or
+change scientific results or exports.
+
 ![PPLD Working Layout](docs/screenshots/ppld_main.png)
 
 ## Supported platforms

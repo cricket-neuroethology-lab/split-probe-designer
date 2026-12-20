@@ -141,10 +141,13 @@ under `~/.split-probe-designer` unless you choose other locations in the
 
 ### 3.4 Interface theme and workspace layout
 
-Choose **View > Theme > Light** or **Dark** at any time. The change is applied
-immediately and is remembered for the next launch. It changes application and
-on-screen scientific-display colours only; it does not rerun a design or alter
-FASTA, CSV, SQLite, provenance, or publication SVG output.
+Use the capsule switch at the right side of the main tab row at any time. The
+white knob on the left indicates Light mode; the black knob on the right
+indicates Dark mode. **View > Theme > Light** and **Dark** provide the same
+commands. The change is applied immediately and is remembered for the next
+launch. It changes application and on-screen scientific-display colours only;
+it does not rerun a design or alter FASTA, CSV, SQLite, provenance, or
+publication SVG output.
 
 The Design & Run workspace groups configuration and validation into
 independently collapsible cards. A collapsed card keeps a compact summary of

@@ -6,8 +6,11 @@ PPLD v0.4.0 is included with the Split Probe Designer v2.1.0 source distribution
 
 For advanced manual package installation, PPLD requires Python 3.11 or newer, PyQt6 6.6 or newer and below 7, and openpyxl 3.1 or newer. Install `probe_plate_layout_designer-0.4.0-py3-none-any.whl` in its own environment and run `probe-plate-layout-designer`.
 
-Use **View > Theme > Light** or **Dark** to change the interface without
-changing plate assignments or export colours. The Working Layout tab uses
+Use the capsule switch at the right side of the main tab row to change the
+interface. The white knob on the left indicates Light mode and the black knob
+on the right indicates Dark mode. **View > Theme > Light** and **Dark** provide
+the same commands. Theme changes do not change plate assignments or export
+colours. The Working Layout tab uses
 collapsible **Input and layout settings** and **Plate preview** cards. Their
 expanded state and the selected theme persist; collapsing a card does not
 modify imported FASTA order, naming, spanning, or placement settings.
