@@ -6,11 +6,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from PyQt6 import QtCore, QtWidgets
+from PyQt6 import QtCore, QtGui, QtWidgets
 
 from split_probe_designer.main_window import MainWindow
 from split_probe_designer.ui.design_system import apply_theme, install_theme_menu
-from split_probe_designer.ui.theme_switch import ThemeSegmentedSwitch
+from split_probe_designer.ui.theme_switch import ThemeToggleSwitch
 
 
 class ThemeSwitchR3Tests(unittest.TestCase):
@@ -18,36 +18,33 @@ class ThemeSwitchR3Tests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
-    def test_vector_icons_are_invariant_across_interface_themes(self) -> None:
-        switch = ThemeSegmentedSwitch("light")
+    def test_capsule_geometry_and_mode_specific_knob_contract(self) -> None:
+        switch = ThemeToggleSwitch("light")
         self.addCleanup(switch.close)
-        apply_theme(self.app, "light")
-        light_colors = {
-            mode: switch.button(mode).circle_colors() for mode in ("light", "dark")
-        }
-        apply_theme(self.app, "dark")
-        dark_colors = {
-            mode: switch.button(mode).circle_colors() for mode in ("light", "dark")
-        }
-        self.assertEqual(light_colors, dark_colors)
-        self.assertEqual(light_colors["light"], ("#FFFFFF", "#000000"))
-        self.assertEqual(light_colors["dark"], ("#000000", "#FFFFFF"))
+        self.assertIsInstance(switch, QtWidgets.QAbstractButton)
+        self.assertEqual(switch.TRACK_WIDTH, 44)
+        self.assertEqual(switch.TRACK_HEIGHT, 24)
+        self.assertEqual(switch.KNOB_DIAMETER, 18)
+        self.assertEqual(switch.INNER_PADDING, 3)
+        self.assertEqual(switch.size(), QtCore.QSize(44, 24))
 
-    def test_icon_only_segments_are_accessible_and_exclusive(self) -> None:
-        switch = ThemeSegmentedSwitch("light")
+    def test_single_toggle_is_accessible_keyboard_operable_and_contextual(self) -> None:
+        switch = ThemeToggleSwitch("light")
         self.addCleanup(switch.close)
-        self.assertEqual(switch.size(), QtCore.QSize(64, 30))
-        for mode, name in (("light", "Light mode"), ("dark", "Dark mode")):
-            button = switch.button(mode)
-            self.assertEqual(button.text(), "")
-            self.assertEqual(button.size(), QtCore.QSize(30, 28))
-            self.assertEqual(button.toolTip(), name)
-            self.assertEqual(button.accessibleName(), name)
-            self.assertEqual(button.focusPolicy(), QtCore.Qt.FocusPolicy.StrongFocus)
-        switch.button("dark").click()
+        self.assertEqual(switch.text(), "")
+        self.assertEqual(switch.accessibleName(), "Color theme")
+        self.assertEqual(switch.toolTip(), "Switch to dark mode")
+        self.assertEqual(switch.focusPolicy(), QtCore.Qt.FocusPolicy.StrongFocus)
+        switch.click()
         self.assertEqual(switch.theme(), "dark")
-        self.assertFalse(switch.button("light").isChecked())
-        self.assertTrue(switch.button("dark").isChecked())
+        self.assertEqual(switch.toolTip(), "Switch to light mode")
+        event = QtGui.QKeyEvent(
+            QtCore.QEvent.Type.KeyPress,
+            QtCore.Qt.Key.Key_Return,
+            QtCore.Qt.KeyboardModifier.NoModifier,
+        )
+        self.app.sendEvent(switch, event)
+        self.assertEqual(switch.theme(), "light")
 
     def test_switch_uses_existing_theme_contract_and_preserves_tab_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -63,8 +60,12 @@ class ThemeSwitchR3Tests(unittest.TestCase):
             install_theme_menu(window, self.app, settings)
             self.addCleanup(window.close)
             switch = window._d1_theme_switch
-            self.assertIs(tabs.cornerWidget(QtCore.Qt.Corner.TopRightCorner), switch)
-            switch.button("dark").click()
+            self.assertIs(
+                tabs.cornerWidget(QtCore.Qt.Corner.TopRightCorner),
+                window._d1_theme_switch_corner,
+            )
+            self.assertIs(switch.parent(), window._d1_theme_switch_corner)
+            switch.click()
             self.app.processEvents()
             self.assertEqual(self.app.property("spdInterfaceTheme"), "dark")
             self.assertEqual(settings.value("appearance/interface_theme"), "dark")
@@ -82,14 +83,15 @@ class ThemeSwitchR3Tests(unittest.TestCase):
             self.addCleanup(window.close)
             self.assertIs(
                 window._tab_widget.cornerWidget(QtCore.Qt.Corner.TopRightCorner),
-                window._d1_theme_switch,
+                window._d1_theme_switch_corner,
             )
+            self.assertIs(window._d1_theme_switch.parent(), window._d1_theme_switch_corner)
             self.assertEqual(window._tab_widget.count(), 3)
 
     def test_integrated_ppld_uses_the_shared_component(self) -> None:
-        from probe_plate_layout.design_system import ThemeSegmentedSwitch as PpldSwitch
+        from probe_plate_layout.design_system import ThemeToggleSwitch as PpldSwitch
 
-        self.assertIs(PpldSwitch, ThemeSegmentedSwitch)
+        self.assertIs(PpldSwitch, ThemeToggleSwitch)
 
 
 if __name__ == "__main__":

@@ -5,9 +5,9 @@ from enum import Enum
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 try:
-    from split_probe_designer.ui.theme_switch import ThemeSegmentedSwitch
+    from split_probe_designer.ui.theme_switch import ThemeToggleSwitch
 except ModuleNotFoundError:  # Independent PPLD installation.
-    from .theme_switch import ThemeSegmentedSwitch
+    from .theme_switch import ThemeToggleSwitch
 
 
 class ThemeMode(str, Enum):
@@ -84,7 +84,7 @@ def install_theme_menu(window, app, settings=None):
     group.setExclusive(True)
     active = normalized_theme(app.property('ppldInterfaceTheme'))
     actions = {}
-    theme_switch = ThemeSegmentedSwitch(active, window)
+    theme_switch = ThemeToggleSwitch(active, window)
 
     def select_theme(selected):
         normalized = apply_theme(app, selected, settings=store)
@@ -101,7 +101,14 @@ def install_theme_menu(window, app, settings=None):
     theme_switch.themeSelected.connect(lambda selected: actions[selected].trigger())
     tabs = getattr(window, 'tabs', None)
     if isinstance(tabs, QtWidgets.QTabWidget):
-        tabs.setCornerWidget(theme_switch, QtCore.Qt.Corner.TopRightCorner)
+        corner = QtWidgets.QWidget(tabs)
+        corner.setFixedSize(ThemeToggleSwitch.TRACK_WIDTH + ThemeToggleSwitch.RIGHT_MARGIN, 30)
+        corner_layout = QtWidgets.QHBoxLayout(corner)
+        corner_layout.setContentsMargins(0, 3, ThemeToggleSwitch.RIGHT_MARGIN, 3)
+        corner_layout.setSpacing(0)
+        corner_layout.addWidget(theme_switch)
+        tabs.setCornerWidget(corner, QtCore.Qt.Corner.TopRightCorner)
+        window._d1_theme_switch_corner = corner
     window._d1_theme_action_group = group
     window._d1_theme_actions = actions
     window._d1_theme_switch = theme_switch
@@ -196,11 +203,6 @@ def _stylesheet(c):
         QLabel[statusRole="warning"] {{ color: {c['warning']}; }} QLabel[statusRole="error"] {{ color: {c['error']}; }} QLabel[statusRole="success"] {{ color: {c['success']}; }}
         QPushButton, QToolButton {{ min-height: {METRICS.control_height}px; padding: 0 {METRICS.spacing_m}px; background: {c['surface']}; color: {c['text']}; border: 1px solid {c['border']}; border-radius: {METRICS.control_radius}px; }}
         QToolButton[d1CardToggle="true"] {{ border: 0; text-align: left; font-weight: 600; padding: 0; }}
-        QWidget[d1ThemeSwitch="true"] {{ background: transparent; }}
-        QToolButton[d1ThemeSegment="true"] {{ min-height: 28px; padding: 0; background: transparent; border: 1px solid transparent; border-radius: {METRICS.control_radius}px; }}
-        QToolButton[d1ThemeSegment="true"]:hover {{ background: {c['surface_alt']}; border-color: transparent; }}
-        QToolButton[d1ThemeSegment="true"]:checked {{ background: {c['selection']}; border-color: {c['accent']}; }}
-        QToolButton[d1ThemeSegment="true"]:focus {{ border: 2px solid {c['focus']}; }}
         QPushButton:hover, QToolButton:hover {{ border-color: {c['border_strong']}; background: {c['surface_alt']}; }} QPushButton:disabled, QToolButton:disabled {{ color: {c['text_disabled']}; background: {c['surface_alt']}; }}
         QPushButton[actionRole="primary"] {{ background: {c['accent']}; color: {c['accent_text']}; border-color: {c['accent']}; font-weight: 600; }} QPushButton[actionRole="destructive"] {{ color: {c['error']}; }}
         QLineEdit, QComboBox, QAbstractSpinBox {{ min-height: {METRICS.control_height}px; }}

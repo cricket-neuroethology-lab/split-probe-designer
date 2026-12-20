@@ -150,7 +150,7 @@ class DesignSystemTests(unittest.TestCase):
             finally:
                 window.close()
 
-    def test_theme_switch_is_icon_only_accessible_and_in_tab_corner(self):
+    def test_theme_toggle_is_accessible_and_in_tab_corner(self):
         old_organization = APP.organizationName()
         old_application = APP.applicationName()
         old_format = QtCore.QSettings.defaultFormat()
@@ -167,22 +167,23 @@ class DesignSystemTests(unittest.TestCase):
             try:
                 switch = window._d1_theme_switch
                 self.assertIs(
-                    window.tabs.cornerWidget(QtCore.Qt.Corner.TopRightCorner), switch
+                    window.tabs.cornerWidget(QtCore.Qt.Corner.TopRightCorner),
+                    window._d1_theme_switch_corner,
                 )
-                self.assertEqual(switch.size(), QtCore.QSize(64, 30))
-                for mode, name in (("light", "Light mode"), ("dark", "Dark mode")):
-                    button = switch.button(mode)
-                    self.assertEqual(button.text(), "")
-                    self.assertEqual(button.toolTip(), name)
-                    self.assertEqual(button.accessibleName(), name)
-                    self.assertEqual(button.size(), QtCore.QSize(30, 28))
+                self.assertIs(switch.parent(), window._d1_theme_switch_corner)
+                self.assertIsInstance(switch, QtWidgets.QAbstractButton)
+                self.assertEqual(switch.size(), QtCore.QSize(44, 24))
+                self.assertEqual(switch.text(), "")
+                self.assertEqual(switch.toolTip(), "Switch to dark mode")
+                self.assertEqual(switch.accessibleName(), "Color theme")
                 before = window.workspace_splitter.sizes()
                 window.tabs.setCurrentIndex(1)
-                switch.button("dark").click()
+                switch.click()
                 APP.processEvents()
                 self.assertEqual(window.tabs.currentIndex(), 1)
                 self.assertEqual(window.workspace_splitter.sizes(), before)
                 self.assertEqual(switch.theme(), "dark")
+                self.assertEqual(switch.toolTip(), "Switch to light mode")
             finally:
                 window.close()
                 APP.setOrganizationName(old_organization)
