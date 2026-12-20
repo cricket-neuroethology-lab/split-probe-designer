@@ -733,9 +733,22 @@
       "source_digest_sha256": "31fc910dcb3665cef8d0fe6d6a18b0e096bf661f9f463393adc2144d51213e72",
       "source_identity_schema": "SPD_SOURCE_IDENTITY_V3",
       "verification_contract": "SPD_V210_D1_LAYOUT_SIZING_R2_V1"
+    },
+    {
+      "assurance": "QUALIFIED_LOCAL_D1_MONOCHROME_THEME_SWITCH_NATIVE_REGRESSION",
+      "evidence_schema": "F6_FINAL_BYTES_V1",
+      "execution_contract_schema": "SPD_EXECUTION_CONTRACT_V2",
+      "identity_scheme": "GIT_CHECKOUT",
+      "package_version": "2.1.0",
+      "qualification_status": "QUALIFIED",
+      "release_id": "V210_D1_MONOCHROME_THEME_SWITCH_R3_CHECKOUT",
+      "source_digest_schema": "SPD_PACKAGE_SOURCE_DIGEST_V3",
+      "source_digest_sha256": "0e59a44a2ad3e975509731995053399044c8ecbec937d992e32f92c8d5b75d9c",
+      "source_identity_schema": "SPD_SOURCE_IDENTITY_V3",
+      "verification_contract": "SPD_V210_D1_MONOCHROME_THEME_SWITCH_R3_V1"
     }
   ],
-  "generation": 38,
+  "generation": 39,
   "schema": "SPD_QUALIFIED_SOURCE_REGISTRY_V1",
   "trust_boundary": "Locally pinned qualification metadata; consistency and release qualification, not third-party cryptographic authorship."
 }

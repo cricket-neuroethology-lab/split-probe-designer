@@ -150,6 +150,45 @@ class DesignSystemTests(unittest.TestCase):
             finally:
                 window.close()
 
+    def test_theme_switch_is_icon_only_accessible_and_in_tab_corner(self):
+        old_organization = APP.organizationName()
+        old_application = APP.applicationName()
+        old_format = QtCore.QSettings.defaultFormat()
+        APP.setOrganizationName("PPLD-R3-Tests")
+        APP.setApplicationName("PPLD-R3-Tests")
+        with tempfile.TemporaryDirectory() as tmp:
+            QtCore.QSettings.setDefaultFormat(QtCore.QSettings.Format.IniFormat)
+            QtCore.QSettings.setPath(
+                QtCore.QSettings.Format.IniFormat,
+                QtCore.QSettings.Scope.UserScope,
+                tmp,
+            )
+            window = MainWindow(Path(tmp) / "history.sqlite3")
+            try:
+                switch = window._d1_theme_switch
+                self.assertIs(
+                    window.tabs.cornerWidget(QtCore.Qt.Corner.TopRightCorner), switch
+                )
+                self.assertEqual(switch.size(), QtCore.QSize(64, 30))
+                for mode, name in (("light", "Light mode"), ("dark", "Dark mode")):
+                    button = switch.button(mode)
+                    self.assertEqual(button.text(), "")
+                    self.assertEqual(button.toolTip(), name)
+                    self.assertEqual(button.accessibleName(), name)
+                    self.assertEqual(button.size(), QtCore.QSize(30, 28))
+                before = window.workspace_splitter.sizes()
+                window.tabs.setCurrentIndex(1)
+                switch.button("dark").click()
+                APP.processEvents()
+                self.assertEqual(window.tabs.currentIndex(), 1)
+                self.assertEqual(window.workspace_splitter.sizes(), before)
+                self.assertEqual(switch.theme(), "dark")
+            finally:
+                window.close()
+                APP.setOrganizationName(old_organization)
+                APP.setApplicationName(old_application)
+                QtCore.QSettings.setDefaultFormat(old_format)
+
     def test_collapsible_card_persists_only_presentation_state(self):
         card = CollapsibleCard(
             'Plate settings', settings=self.settings, settings_key='cards/plate_settings'

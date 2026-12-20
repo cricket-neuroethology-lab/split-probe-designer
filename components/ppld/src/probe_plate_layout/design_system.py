@@ -4,6 +4,11 @@ from enum import Enum
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
+try:
+    from split_probe_designer.ui.theme_switch import ThemeSegmentedSwitch
+except ModuleNotFoundError:  # Independent PPLD installation.
+    from .theme_switch import ThemeSegmentedSwitch
+
 
 class ThemeMode(str, Enum):
     LIGHT = 'light'
@@ -79,15 +84,27 @@ def install_theme_menu(window, app, settings=None):
     group.setExclusive(True)
     active = normalized_theme(app.property('ppldInterfaceTheme'))
     actions = {}
+    theme_switch = ThemeSegmentedSwitch(active, window)
+
+    def select_theme(selected):
+        normalized = apply_theme(app, selected, settings=store)
+        actions[normalized].setChecked(True)
+        theme_switch.set_theme(normalized)
+
     for mode, label in (('light', 'Light'), ('dark', 'Dark')):
         action = theme_menu.addAction(label)
         action.setCheckable(True)
         action.setChecked(mode == active)
         group.addAction(action)
-        action.triggered.connect(lambda checked=False, selected=mode: apply_theme(app, selected, settings=store))
+        action.triggered.connect(lambda checked=False, selected=mode: select_theme(selected))
         actions[mode] = action
+    theme_switch.themeSelected.connect(lambda selected: actions[selected].trigger())
+    tabs = getattr(window, 'tabs', None)
+    if isinstance(tabs, QtWidgets.QTabWidget):
+        tabs.setCornerWidget(theme_switch, QtCore.Qt.Corner.TopRightCorner)
     window._d1_theme_action_group = group
     window._d1_theme_actions = actions
+    window._d1_theme_switch = theme_switch
     return actions
 
 
@@ -179,6 +196,11 @@ def _stylesheet(c):
         QLabel[statusRole="warning"] {{ color: {c['warning']}; }} QLabel[statusRole="error"] {{ color: {c['error']}; }} QLabel[statusRole="success"] {{ color: {c['success']}; }}
         QPushButton, QToolButton {{ min-height: {METRICS.control_height}px; padding: 0 {METRICS.spacing_m}px; background: {c['surface']}; color: {c['text']}; border: 1px solid {c['border']}; border-radius: {METRICS.control_radius}px; }}
         QToolButton[d1CardToggle="true"] {{ border: 0; text-align: left; font-weight: 600; padding: 0; }}
+        QWidget[d1ThemeSwitch="true"] {{ background: transparent; }}
+        QToolButton[d1ThemeSegment="true"] {{ min-height: 28px; padding: 0; background: transparent; border: 1px solid transparent; border-radius: {METRICS.control_radius}px; }}
+        QToolButton[d1ThemeSegment="true"]:hover {{ background: {c['surface_alt']}; border-color: transparent; }}
+        QToolButton[d1ThemeSegment="true"]:checked {{ background: {c['selection']}; border-color: {c['accent']}; }}
+        QToolButton[d1ThemeSegment="true"]:focus {{ border: 2px solid {c['focus']}; }}
         QPushButton:hover, QToolButton:hover {{ border-color: {c['border_strong']}; background: {c['surface_alt']}; }} QPushButton:disabled, QToolButton:disabled {{ color: {c['text_disabled']}; background: {c['surface_alt']}; }}
         QPushButton[actionRole="primary"] {{ background: {c['accent']}; color: {c['accent_text']}; border-color: {c['accent']}; font-weight: 600; }} QPushButton[actionRole="destructive"] {{ color: {c['error']}; }}
         QLineEdit, QComboBox, QAbstractSpinBox {{ min-height: {METRICS.control_height}px; }}
