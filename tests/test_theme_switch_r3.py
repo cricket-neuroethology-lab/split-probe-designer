@@ -64,6 +64,7 @@ class ThemeSwitchR3Tests(unittest.TestCase):
                 tabs.cornerWidget(QtCore.Qt.Corner.TopRightCorner),
                 window._d1_theme_switch_corner,
             )
+            self.assertFalse(tabs.tabBar().drawBase())
             self.assertIs(switch.parent(), window._d1_theme_switch_corner)
             switch.click()
             self.app.processEvents()
@@ -85,6 +86,7 @@ class ThemeSwitchR3Tests(unittest.TestCase):
                 window._tab_widget.cornerWidget(QtCore.Qt.Corner.TopRightCorner),
                 window._d1_theme_switch_corner,
             )
+            self.assertFalse(window._tab_widget.tabBar().drawBase())
             self.assertIs(window._d1_theme_switch.parent(), window._d1_theme_switch_corner)
             self.assertEqual(window._tab_widget.count(), 3)
 

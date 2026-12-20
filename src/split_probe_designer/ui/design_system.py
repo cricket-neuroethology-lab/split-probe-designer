@@ -121,6 +121,9 @@ def install_theme_menu(
     theme_switch.themeSelected.connect(lambda selected: actions[selected].trigger())
     tabs = getattr(window, "_tab_widget", None)
     if isinstance(tabs, QtWidgets.QTabWidget):
+        # The native QTabBar base is redundant with the styled pane border and
+        # otherwise appears as a bright line above the corner theme control.
+        tabs.tabBar().setDrawBase(False)
         corner = QtWidgets.QWidget(tabs)
         corner.setFixedSize(ThemeToggleSwitch.TRACK_WIDTH + ThemeToggleSwitch.RIGHT_MARGIN, 30)
         corner_layout = QtWidgets.QHBoxLayout(corner)
@@ -249,7 +252,7 @@ def _stylesheet(c: dict[str, str]) -> str:
         QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus, QAbstractSpinBox:focus, QPushButton:focus, QToolButton:focus {{ border: 2px solid {c['focus']}; }}
         QGroupBox {{ background: {c['surface']}; border: 1px solid {c['border']}; border-radius: {METRICS.surface_radius}px; margin-top: {METRICS.spacing_m}px; padding-top: {METRICS.spacing_s}px; }}
         QGroupBox::title {{ subcontrol-origin: margin; left: {METRICS.spacing_m}px; padding: 0 {METRICS.spacing_xs}px; font-weight: 600; }}
-        QTabWidget::pane {{ border: 1px solid {c['border']}; background: {c['surface']}; }} QTabBar::tab {{ padding: {METRICS.spacing_s}px {METRICS.spacing_l}px; color: {c['text_secondary']}; }} QTabBar::tab:selected {{ color: {c['accent']}; border-bottom: 2px solid {c['accent']}; font-weight: 600; }}
+        QTabWidget::pane {{ border: 1px solid {c['border']}; background: {c['surface']}; }} QTabBar::tab {{ border: 0; padding: {METRICS.spacing_s}px {METRICS.spacing_l}px; color: {c['text_secondary']}; }} QTabBar::tab:selected {{ color: {c['accent']}; border-bottom: 2px solid {c['accent']}; font-weight: 600; }}
         QHeaderView::section {{ background: {c['surface_alt']}; color: {c['text_secondary']}; padding: {METRICS.spacing_s}px; border: 0; border-bottom: 1px solid {c['border']}; }}
         QTableView {{ gridline-color: {c['border']}; selection-background-color: {c['selection']}; selection-color: {c['selection_text']}; }}
         QProgressBar {{ border: 1px solid {c['border']}; border-radius: {METRICS.control_radius}px; text-align: center; }} QProgressBar::chunk {{ background: {c['accent']}; border-radius: {METRICS.control_radius - 1}px; }}

@@ -101,6 +101,9 @@ def install_theme_menu(window, app, settings=None):
     theme_switch.themeSelected.connect(lambda selected: actions[selected].trigger())
     tabs = getattr(window, 'tabs', None)
     if isinstance(tabs, QtWidgets.QTabWidget):
+        # Avoid the native QTabBar base line above the corner theme control;
+        # the D1 pane and selected-tab borders remain responsible for framing.
+        tabs.tabBar().setDrawBase(False)
         corner = QtWidgets.QWidget(tabs)
         corner.setFixedSize(ThemeToggleSwitch.TRACK_WIDTH + ThemeToggleSwitch.RIGHT_MARGIN, 30)
         corner_layout = QtWidgets.QHBoxLayout(corner)
@@ -208,7 +211,7 @@ def _stylesheet(c):
         QLineEdit, QComboBox, QAbstractSpinBox {{ min-height: {METRICS.control_height}px; }}
         QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QAbstractSpinBox {{ background: {c['surface']}; color: {c['text']}; border: 1px solid {c['border']}; border-radius: {METRICS.control_radius}px; }}
         QLineEdit, QComboBox, QAbstractSpinBox {{ padding: 0 {METRICS.spacing_s}px; }} QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus, QAbstractSpinBox:focus, QPushButton:focus {{ border: 2px solid {c['focus']}; }}
-        QTabWidget::pane {{ border: 1px solid {c['border']}; background: {c['surface']}; }} QTabBar::tab {{ padding: {METRICS.spacing_s}px {METRICS.spacing_l}px; color: {c['text_secondary']}; }} QTabBar::tab:selected {{ color: {c['accent']}; border-bottom: 2px solid {c['accent']}; font-weight: 600; }}
+        QTabWidget::pane {{ border: 1px solid {c['border']}; background: {c['surface']}; }} QTabBar::tab {{ border: 0; padding: {METRICS.spacing_s}px {METRICS.spacing_l}px; color: {c['text_secondary']}; }} QTabBar::tab:selected {{ color: {c['accent']}; border-bottom: 2px solid {c['accent']}; font-weight: 600; }}
         QHeaderView::section {{ background: {c['surface_alt']}; color: {c['text_secondary']}; padding: {METRICS.spacing_s}px; border: 0; border-bottom: 1px solid {c['border']}; }} QTableView {{ gridline-color: {c['border']}; selection-background-color: {c['selection']}; selection-color: {c['selection_text']}; }}
         QToolTip, QMenu {{ background: {c['surface_elevated']}; color: {c['text']}; border: 1px solid {c['border_strong']}; }} QMenu::item:selected, QMenuBar::item:selected {{ background: {c['selection']}; color: {c['selection_text']}; }} QMenuBar {{ background: {c['window']}; color: {c['text']}; }}
     """

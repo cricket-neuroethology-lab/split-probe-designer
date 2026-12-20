@@ -170,6 +170,7 @@ class DesignSystemTests(unittest.TestCase):
                     window.tabs.cornerWidget(QtCore.Qt.Corner.TopRightCorner),
                     window._d1_theme_switch_corner,
                 )
+                self.assertFalse(window.tabs.tabBar().drawBase())
                 self.assertIs(switch.parent(), window._d1_theme_switch_corner)
                 self.assertIsInstance(switch, QtWidgets.QAbstractButton)
                 self.assertEqual(switch.size(), QtCore.QSize(44, 24))
